@@ -55,12 +55,24 @@ export function createScene(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingEnabled = false;
   const rect = (x: number, y: number, w: number, h: number, c: string) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
-  const sprite = (name: string, tx: number, ty: number, dy = 0) => {
+  const sprite = (name: string, tx: number, ty: number, dy = 0, dx = 0, flash = 0) => {
     const s = SPRITES[name]; if (!s) return;
-    const w = s.map[0].length, h = s.map.length, ox = tx * T + ((T - w) >> 1), oy = ty * T + T - 2 - h + dy;
+    const w = s.map[0].length, h = s.map.length, ox = tx * T + ((T - w) >> 1) + dx, oy = ty * T + T - 2 - h + dy;
     rect(ox + 1, ty * T + T - 2, w - 2, 1, "rgba(0,0,0,.35)");
     s.map.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== " ") rect(ox + x, oy + y, 1, 1, s.pal[ch]); }));
+    // struck: a white flash over it
+    if (flash > 0) { ctx.globalAlpha = flash; s.map.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== " ") rect(ox + x, oy + y, 1, 1, "#ffffff"); })); ctx.globalAlpha = 1; }
   };
+
+  // ── fighting, shown: you lunge and swing, what you hit flashes and is knocked back, numbers rise,
+  // the dead go up in dust; what hits you lunges at you ──
+  type Lunge = { dx: number; dy: number; t0: number };
+  let youLunge: Lunge | null = null;
+  const foeFx = new Map<number, Lunge & { flash: number }>();
+  const texts: { x: number; y: number; text: string; color: string; t0: number }[] = [];
+  const dust: { x: number; y: number; t0: number }[] = [];
+  const slashes: { x: number; y: number; dx: number; dy: number; t0: number }[] = [];
+  const ease = (t0: number, now: number, ms: number) => { const k = (now - t0) / ms; return k >= 1 ? 0 : Math.sin(Math.min(1, k) * Math.PI); };
   // you, in your own colours, wearing what you've brought up (the same look as at Stillwater)
   let look: Look | null = null;
   // the shared character (games/sprite.ts), facing the way you last moved, the lamp in your hand
@@ -69,7 +81,8 @@ export function createScene(canvas: HTMLCanvasElement) {
   function you(tx: number, ty: number, now: number) {
     if (lastX >= 0 && tx !== lastX) facingLeft = tx < lastX;
     lastX = tx;
-    const pts = drawCharacter(dotA(1), tx * T + 3, ty * T + 1, { key: myKey, look: look ?? undefined, pose: "stand", left: facingLeft, now });
+    const l = youLunge ? ease(youLunge.t0, now, 200) : 0, ox = youLunge ? Math.round(youLunge.dx * l * 4) : 0, oy = youLunge ? Math.round(youLunge.dy * l * 4) : 0;
+    const pts = drawCharacter(dotA(1), tx * T + 3 + ox, ty * T + 1 + oy, { key: myKey, look: look ?? undefined, pose: "stand", left: facingLeft, now });
     const lx = pts.front.x - (facingLeft ? 1 : 0), ly = pts.front.y;
     const torch = !!run && run.torch > 0;
     if (torch) { rect(lx, ly - 1, 1, 5, "#6b4a30"); const fl = Math.floor(now / 120) % 2; rect(lx - 1, ly - 3 - fl, 3, 2, "#f08436"); rect(lx, ly - 4 - fl, 1, 2, "#f8d35e"); }
@@ -124,7 +137,8 @@ export function createScene(canvas: HTMLCanvasElement) {
       if (t.kind === "chest" && t.id?.endsWith(".eye") && !t.taken) { const g = ctx.createRadialGradient(t.x * T + 8, t.y * T + 9, 1, t.x * T + 8, t.y * T + 9, 14 + Math.sin(now / 400) * 2); g.addColorStop(0, "rgba(246,231,168,.35)"); g.addColorStop(1, "rgba(246,231,168,0)"); ctx.fillStyle = g; ctx.fillRect(t.x * T - 8, t.y * T - 8, 32, 32); }
     }
     for (const m of f.monsters) if (m.hp > 0 && vis.has(`${m.x},${m.y}`)) {
-      sprite(m.kind, m.x, m.y, m.awake ? Math.round(Math.sin(now / 180 + m.id) * 0.6) : 0);
+      const fx = foeFx.get(m.id), l = fx ? ease(fx.t0, now, 220) : 0, fl = fx ? Math.max(0, 1 - (now - fx.t0) / fx.flash) : 0;
+      sprite(m.kind, m.x, m.y, (m.awake ? Math.round(Math.sin(now / 180 + m.id) * 0.6) : 0) + (fx ? Math.round(fx.dy * l * 3) : 0), fx ? Math.round(fx.dx * l * 3) : 0, fl * 0.85);
       if (!m.awake && m.guard) { const k = Math.floor(now / 600) % 3; ctx.fillStyle = "rgba(220,220,235,.8)"; ctx.font = "6px monospace"; ctx.fillText("z", m.x * T + 12 + k, m.y * T + 2 - k * 2); }
     }
     heads = [];
@@ -148,6 +162,30 @@ export function createScene(canvas: HTMLCanvasElement) {
       heads.push({ key: g.key, name: g.name, x: (x * T + 8 - o.x) / (VW * T), y: (y * T - o.y) / (VH * T) });
     });
     you(run.x, run.y, now);
+    // the swing: a quick arc of light in front of you
+    for (const sl of slashes) {
+      const k = (now - sl.t0) / 160; if (k > 1) continue;
+      const cx = sl.x * T + 8 + sl.dx * 9, cy = sl.y * T + 8 + sl.dy * 9;
+      for (let i = 0; i < 5; i++) { const a = (i / 4 - 0.5) * 1.6 + Math.atan2(sl.dy, sl.dx) + (k - 0.5) * 1.2; rect(cx + Math.cos(a) * 5 - sl.dx * 3, cy + Math.sin(a) * 5 - sl.dy * 3, 1, 1, `rgba(255,245,220,${0.9 * (1 - k)})`); }
+    }
+    // dust where something died
+    for (const d of dust) {
+      const k = (now - d.t0) / 500; if (k > 1) continue;
+      for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283 + d.x; rect(d.x * T + 8 + Math.cos(a) * k * 9, d.y * T + 10 + Math.sin(a) * k * 6 - k * 4, 1, 1, `rgba(200,190,175,${0.8 * (1 - k)})`); }
+    }
+    // numbers rising: what you did, and what was done to you
+    ctx.font = "bold 7px ui-monospace, Menlo, monospace"; ctx.textAlign = "center";
+    for (const t of texts) {
+      const k = (now - t.t0) / 900; if (k > 1) continue;
+      const x = t.x * T + 8, y = t.y * T + 2 - k * 10;
+      ctx.globalAlpha = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+      ctx.fillStyle = "#14121a"; for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) ctx.fillText(t.text, x + ox, y + oy);
+      ctx.fillStyle = t.color; ctx.fillText(t.text, x, y);
+      ctx.globalAlpha = 1;
+    }
+    while (texts.length && now - texts[0].t0 > 1000) texts.shift();
+    while (dust.length && now - dust[0].t0 > 600) dust.shift();
+    while (slashes.length && now - slashes[0].t0 > 200) slashes.shift();
     // the lamp's warm light, flickering a little
     // (a torch: bigger, warmer, and it dances more)
     const torch = run.torch > 0, cx = run.x * T + 8, cy = run.y * T + 8;
@@ -168,6 +206,20 @@ export function createScene(canvas: HTMLCanvasElement) {
     setLook(l: Look | null, key = "") { look = l; myKey = key; },
     heads: () => heads,
     hurt() { hurtAt = performance.now(); },
+    // a swing of yours: at (x, y) from where you stand; dmg 0 is a miss
+    swing(from: { x: number; y: number }, at: { x: number; y: number; id: number }, dmg: number, killed: boolean) {
+      const now = performance.now(), dx = Math.sign(at.x - from.x), dy = Math.sign(at.y - from.y);
+      youLunge = { dx, dy, t0: now }; slashes.push({ x: from.x, y: from.y, dx, dy, t0: now });
+      if (dmg > 0) { foeFx.set(at.id, { dx, dy, t0: now + 60, flash: 200 }); texts.push({ x: at.x, y: at.y, text: String(dmg), color: killed ? "#f3b45c" : "#fff3c9", t0: now + 60 }); }
+      else texts.push({ x: at.x, y: at.y, text: "miss", color: "#a9a3b5", t0: now + 60 });
+      if (killed) dust.push({ x: at.x, y: at.y, t0: now + 120 });
+    },
+    // something going for you: it lunges, and what it did shows over you
+    struck(by: { x: number; y: number; id: number }, you: { x: number; y: number }, dmg: number) {
+      const now = performance.now() + 240;
+      foeFx.set(by.id, { dx: Math.sign(you.x - by.x), dy: Math.sign(you.y - by.y), t0: now, flash: 1 });
+      texts.push({ x: you.x, y: you.y, text: dmg > 0 ? `-${dmg}` : "miss", color: dmg > 0 ? "#ff6b5e" : "#a9a3b5", t0: now + 80 });
+    },
     // the square under a point on the canvas (in CSS pixels)
     at(clientX: number, clientY: number) {
       const b = canvas.getBoundingClientRect(), o = cam ? view() : { x: 0, y: 0 };

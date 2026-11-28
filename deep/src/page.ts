@@ -145,8 +145,21 @@ function move(m: string): string[] {
   if (m === "x" && !onRope(r)) return [];
   if (m === "q" && !r.food.length) return [];
   if (m === "t" && (!r.torches || r.torch > 0)) return [];
-  const hp = r.hp;
+  const hp = r.hp, me0 = { x: r.x, y: r.y };
+  const before = new Map(r.floor.monsters.map(o => [o.id, { hp: o.hp, x: o.x, y: o.y }]));
+  const target = d[m] ? r.floor.monsters.find(o => o.hp > 0 && o.x === r.x + d[m][0] && o.y === r.y + d[m][1]) : undefined;
   const ev = step(r, m);
+  // the fight, shown: your swing, then whatever came for you
+  if (target) { const b = before.get(target.id)!, dmg = b.hp - target.hp; scene.swing(me0, { x: b.x, y: b.y, id: target.id }, dmg, target.hp <= 0); }
+  const attacks = ev.map(l => /^The (\w+) (hits|misses)/.exec(l)).filter(Boolean) as RegExpExecArray[];
+  if (attacks.length) {
+    const lost = Math.max(0, hp - r.hp), hits = attacks.filter(a => a[2] === "hits").length, used = new Set<number>();
+    for (const a of attacks) {
+      const o = r.floor.monsters.find(o => !used.has(o.id) && o.kind === a[1] && o.hp > 0 && Math.abs(o.x - r.x) + Math.abs(o.y - r.y) === 1);
+      if (!o) continue; used.add(o.id);
+      scene.struck({ x: o.x, y: o.y, id: o.id }, { x: r.x, y: r.y }, a[2] === "hits" ? Math.max(1, Math.round(lost / Math.max(1, hits))) : 0);
+    }
+  }
   here.parts[part()] += m; save();
   look(here);
   here.log.push(...ev); here.log = here.log.slice(-40);

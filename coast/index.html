@@ -50,10 +50,11 @@
   .bar .fishpic { width: 56px; image-rendering: pixelated; flex: none; }
   .bar.got { animation: rise .45s ease-out; }
   @keyframes rise { from { transform: translateY(8px); opacity: .3; } to { transform: none; opacity: 1; } }
-  #log { margin: 12px 4px 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+  #log { margin: 12px 0 0; padding: 9px 14px 10px; list-style: none; font-size: 14px; color: #a9b6b4; background: var(--sea); border-radius: 3px; box-shadow: 0 0 0 2px #0a1317, inset 0 0 0 2px #2b4652; }
+  #log:empty { display: none; }
   #log li { padding: 3px 0; }
-  #log b { color: var(--ink); font-weight: 600; }
-  #log em { font-style: normal; color: var(--accent); }
+  #log b { color: var(--foam); font-weight: 600; }
+  #log em { font-style: normal; color: var(--gold); }
   .r-rare b, .r-legendary b { color: var(--rare) !important; } .r-legendary b { color: var(--legendary) !important; }
   #said { margin: 8px 4px 0; color: var(--muted); font-size: 13px; }
   .working::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
@@ -96,10 +97,11 @@
   .float .fish { color: #fff; } .float .fish.uncommon { color: #9be0a8; } .float .fish.scarce { color: #9cc6f5; } .float .fish.rare { color: #d3b5f7; } .float .fish.legendary { color: var(--gold); font-size: 15px; } .float .fish.junk { color: #c2baa8; }
   .float .lvl { font-size: 18px; color: var(--gold); }
   @keyframes rise { from { transform: translateY(8px); opacity: .3; } to { transform: none; opacity: 1; } }
-  #log { margin: 12px 4px 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+  #log { margin: 12px 0 0; padding: 9px 14px 10px; list-style: none; font-size: 14px; color: #a9b6b4; background: var(--sea); border-radius: 3px; box-shadow: 0 0 0 2px #0a1317, inset 0 0 0 2px #2b4652; }
+  #log:empty { display: none; }
   #log li { padding: 3px 0; }
-  #log b { color: var(--ink); font-weight: 600; }
-  #log em { font-style: normal; color: var(--accent); }
+  #log b { color: var(--foam); font-weight: 600; }
+  #log em { font-style: normal; color: var(--gold); }
   .r-rare b, .r-legendary b { color: var(--rare) !important; } .r-legendary b { color: var(--legendary) !important; }
   #said { margin: 8px 4px 0; color: var(--muted); font-size: 13px; }
   .working::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
