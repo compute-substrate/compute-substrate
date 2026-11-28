@@ -16,7 +16,8 @@ const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined });
-const me = await writingKey("coast");
+// one key for both games: on the same site, you're the same person at the water and down below
+const me = await writingKey("stillwater-lamplight");
 const mine = me.address.toLowerCase();
 const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : friendlyName(a);
 const Who = (a?: string) => { const w = who(a); return w[0].toUpperCase() + w.slice(1); };
@@ -64,7 +65,7 @@ async function refresh() {
     banner($("news"), W.messages, tip, a => who(a));
     $("shoal").hidden = W.eventNow !== "shoal";
     await update(); drawTab(); drawTalk(); celebrate();
-    keepSafe($("keepsafe"), me, { who: "Your fisher", game: "Stillwater", file: "stillwater-fisher.txt", show: myXp() > 0 });
+    keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: myXp() > 0 });
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
 }
 

@@ -6,9 +6,9 @@ import type { BrowserKey } from "../kit/src/index";
 export function keepSafe(el: HTMLElement, me: BrowserKey, o: { who: string; game: string; file: string; show: boolean }) {
   if (me.doorway || !o.show) { el.hidden = true; return; }
   el.hidden = false;
-  el.innerHTML = `${o.who} lives in this browser only. <a href="https://doorway.place" target="_blank" rel="noopener">Open ${o.game} in Doorway</a> to keep it on every device, or <button type="button" data-k="save">save a copy</button>. <button type="button" data-k="load">Bring back a saved copy</button>`;
+  el.innerHTML = `${o.who === "You" ? "Everything you've done here lives" : `${o.who} lives`} in this browser only. <a href="https://doorway.place" target="_blank" rel="noopener">Open ${o.game} in Doorway</a> to keep it on every device, or <button type="button" data-k="save">save a copy</button>. <button type="button" data-k="load">Bring back a saved copy</button>`;
   el.querySelector<HTMLButtonElement>("[data-k=save]")!.onclick = () => {
-    const text = `${o.game}\n\nThis file is ${o.who.toLowerCase()}. Anyone who has it can play as you, so keep it somewhere private.\nTo bring it back: open ${o.game}, choose "Bring back a saved copy", and pick this file.\n\n${me.backup()}\n`;
+    const text = `${o.game}\n\nThis file is ${o.who === "You" ? "you, in both games" : o.who.toLowerCase()}. Anyone who has it can play as you, so keep it somewhere private.\nTo bring it back: open ${o.game}, choose "Bring back a saved copy", and pick this file.\n\n${me.backup()}\n`;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     a.download = o.file; a.click();

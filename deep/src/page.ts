@@ -15,7 +15,8 @@ const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined });
-const me = await writingKey("deep");
+// one key for both games: on the same site, you're the same person at the water and down below
+const me = await writingKey("stillwater-lamplight");
 const mine = me.address.toLowerCase();
 const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : friendlyName(a);
 const Who = (a?: string) => { const w = who(a); return w[0].toUpperCase() + w.slice(1); };
@@ -59,7 +60,7 @@ async function refresh() {
     tip = W.tip; gos = W.gos; ends = W.ends; hist = W.deep;
     banner($("news"), W.messages, tip, a => who(a));
     await sync(); drawTab();
-    keepSafe($("keepsafe"), me, { who: "Your name in Lamplight", game: "Lamplight", file: "lamplight-name.txt", show: !!myGo() });
+    keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: !!myGo() });
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
 }
 

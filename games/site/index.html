@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stillwater and Lamplight</title>
+<meta name="description" content="Two games in one world. Fish at Stillwater, a coast everyone shares, whether you're watching or not. Go down into Lamplight, one dungeon for everyone, where every relic comes up once.">
+<link rel="icon" href="stillwater.svg" type="image/svg+xml">
+<style>
+  :root { --ink: #eeebe6; --muted: #a5a2aa; --gold: #e8c26a; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #0f0e13; color: var(--ink); font: 16px/1.5 -apple-system, "Segoe UI", Inter, Helvetica, Arial, sans-serif; display: flex; flex-direction: column; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: calc(100vh - 50px); }
+  a.game { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; padding: max(40px, 8vh) max(24px, 6vw); color: inherit; text-decoration: none; overflow: hidden; }
+  a.game::before { content: ""; position: absolute; inset: 0; transition: opacity .3s steps(3); opacity: .9; }
+  .stillwater::before { background: linear-gradient(180deg, #2a5a6e 0%, #1c3a52 45%, #132128 100%); }
+  .lamplight::before { background: radial-gradient(circle at 50% 38%, rgba(243,180,92,.22), transparent 42%), linear-gradient(180deg, #1c1a22 0%, #0f0e13 100%); }
+  a.game:hover::before { opacity: 1; }
+  a.game > * { position: relative; }
+  .mark { width: 84px; height: 84px; image-rendering: pixelated; margin-bottom: auto; border-radius: 18px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+  h1 { margin: 0; font: 800 clamp(34px, 5vw, 54px)/1.05 -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: -.02em; }
+  p { margin: 0; max-width: 34ch; min-height: 6em; color: #c9cfd0; }
+  .lamplight p { color: #c4bfc9; }
+  .play { margin-top: 10px; align-self: flex-start; padding: 11px 22px; border-radius: 3px; background: var(--gold); color: #1a1408; font-weight: 800; box-shadow: inset 0 -3px 0 #b88a32; }
+  .lamplight .play { background: #f3b45c; box-shadow: inset 0 -3px 0 #b97f31; }
+  .one { margin: 0; max-width: none; min-height: 0; padding: 14px max(16px, env(safe-area-inset-left)); text-align: center; font-size: 14px; color: var(--muted); background: #0f0e13; border-bottom: 1px solid #24222b; }
+  .one b { color: var(--ink); font-weight: 700; }
+  @media (max-width: 720px) {
+    main { grid-template-columns: 1fr; }
+    a.game { min-height: 56vh; padding-top: 110px; }
+    body { display: block; }
+  }
+</style>
+</head>
+<body>
+<p class="one"><b>Two games, one world.</b> Fishing at Stillwater brings draughts down into Lamplight, and you're the same person in both.</p>
+<main>
+  <a class="game stillwater" href="stillwater/">
+    <img class="mark" src="stillwater.svg" alt="">
+    <h1>Stillwater</h1>
+    <p>A coast everyone fishes together. Sit down for an hour or the night; every block is a cast, whether you're watching or not. Come back to your haul.</p>
+    <span class="play">Go to the water</span>
+  </a>
+  <a class="game lamplight" href="lamplight/">
+    <img class="mark" src="lamplight.svg" alt="">
+    <h1>Lamplight</h1>
+    <p>One dungeon, the same for everyone, twenty floors deep. Every relic in it comes up once, and there's one thing at the bottom.</p>
+    <span class="play">Go down</span>
+  </a>
+</main>
+</body>
+</html>
