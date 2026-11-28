@@ -88,6 +88,8 @@
   .dot.common { background: var(--common); } .dot.uncommon { background: var(--uncommon); } .dot.scarce { background: var(--scarce); } .dot.rare { background: var(--rare); } .dot.legendary { background: var(--legendary); }
   .dot.one { background: var(--legendary); box-shadow: 0 0 8px var(--legendary); }
   @media (max-width: 560px) { .stats { grid-template-columns: repeat(2, 1fr); } td, th { padding-left: 10px; padding-right: 10px; } }
+  .keepsafe { margin: 22px 4px 0; font-size: 13px; color: var(--muted); max-width: 70ch; }
+  .keepsafe a, .keepsafe button { color: inherit; text-decoration: underline; text-underline-offset: 3px; background: none; padding: 0; font: inherit; border-radius: 0; }
   footer { margin-top: 34px; color: var(--muted); font-size: 13px; max-width: 70ch; }
   @media (max-width: 560px) { .bar { flex-wrap: wrap; justify-content: flex-end; font-size: 13px; } .bar .text { flex-basis: 100%; } }
 </style>
@@ -104,6 +106,7 @@
     <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out.</p>
     <p id="said" aria-live="polite"></p>
     <ul id="log"></ul>
+    <p id="keepsafe" class="keepsafe" hidden></p>
   </section>
   <section id="recordsview" hidden>
     <header><h1>Hiscores</h1><a href="#">Back down</a></header>

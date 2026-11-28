@@ -6,6 +6,7 @@ import { connect, writingKey, claimInvite, openInvites, welcome, friendlyName, d
 import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf, copiesOf, RELICS, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, BOTTOM, BOTTOM_NAME, EMPTY, type Run } from "./dungeon";
 import { createScene, visible } from "./scene";
 import * as R from "./rules";
+import { keepSafe } from "../../games/keepsafe";
 
 const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -55,6 +56,7 @@ async function refresh() {
     gos = g; ends = [...u, ...f];
     hist = await R.history(g, ends, block);
     await sync(); drawTab();
+    keepSafe($("keepsafe"), me, { who: "Your name in Lamplight", game: "Lamplight", file: "lamplight-name.txt", show: !!myGo() });
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
 }
 

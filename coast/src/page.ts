@@ -8,6 +8,7 @@ import { rarity, FISH, type Catch } from "./fish";
 import { createScene, drawMap, tintRGB, type Person } from "./scene";
 import { fishImage } from "./fishart";
 import * as R from "./rules";
+import { keepSafe } from "../../games/keepsafe";
 
 const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -59,6 +60,7 @@ async function refresh() {
     sitRecs = s; keepRecs = k;
     C = await R.coast(s, k, block, tip);
     await update(); drawTab();
+    keepSafe($("keepsafe"), me, { who: "Your fisher", game: "Stillwater", file: "stillwater-fisher.txt", show: myXp() > 0 });
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
 }
 
