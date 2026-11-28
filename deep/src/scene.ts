@@ -79,10 +79,11 @@ export function createScene(canvas: HTMLCanvasElement) {
   let facingLeft = false, lastX = -1, myKey = "";
   const dotA = (base: number) => (x: number, y: number, c: string, a = 1) => { ctx.globalAlpha = base * a; ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); ctx.globalAlpha = 1; };
   function you(tx: number, ty: number, now: number) {
-    if (lastX >= 0 && tx !== lastX) facingLeft = tx < lastX;
+    if (lastX >= 0 && Math.abs(tx - lastX) > 1e-3) facingLeft = tx < lastX;
     lastX = tx;
+    const walking = now < walkingUntil;
     const l = youLunge ? ease(youLunge.t0, now, 200) : 0, ox = youLunge ? Math.round(youLunge.dx * l * 4) : 0, oy = youLunge ? Math.round(youLunge.dy * l * 4) : 0;
-    const pts = drawCharacter(dotA(1), tx * T + 3 + ox, ty * T + 1 + oy, { key: myKey, look: look ?? undefined, pose: "stand", left: facingLeft, now });
+    const pts = drawCharacter(dotA(1), Math.round(tx * T) + 3 + ox, Math.round(ty * T) + 1 + oy - (walking && Math.floor(now / 65) % 2 ? 1 : 0), { key: myKey, look: look ?? undefined, pose: "stand", left: facingLeft, now, step: walking ? (Math.floor(now / 130) % 2) as 0 | 1 : undefined });
     const lx = pts.front.x - (facingLeft ? 1 : 0), ly = pts.front.y;
     const torch = !!run && run.torch > 0;
     if (torch) { rect(lx, ly - 1, 1, 5, "#6b4a30"); const fl = Math.floor(now / 120) % 2; rect(lx - 1, ly - 3 - fl, 3, 2, "#f08436"); rect(lx, ly - 4 - fl, 1, 2, "#f8d35e"); }
@@ -97,11 +98,29 @@ export function createScene(canvas: HTMLCanvasElement) {
   let cam: { x: number; y: number } | null = null;
   const view = () => ({ x: Math.round(Math.max(0, Math.min(FW * T - VW * T, cam!.x - (VW * T) / 2 + T / 2))), y: Math.round(Math.max(0, Math.min(FH * T - VH * T, cam!.y - (VH * T) / 2 + T / 2))) });
 
+  // where things are drawn: sliding from square to square rather than jumping, a step at a time
+  // (a step takes STEP_MS; anything further than a couple of squares, like a new floor, just jumps)
+  const STEP_MS = 130;
+  let shown: { x: number; y: number } | null = null, lastNow = 0, walkingUntil = 0;
+  const foeShown = new Map<number, { x: number; y: number }>();
+  const slide = (p: { x: number; y: number } | null | undefined, tx: number, ty: number, dt: number) => {
+    if (!p || Math.abs(p.x - tx) + Math.abs(p.y - ty) > 2.5) return { x: tx, y: ty };
+    const d = Math.hypot(tx - p.x, ty - p.y);
+    if (d < 1e-3) return { x: tx, y: ty };
+    const k = Math.min(1, dt / STEP_MS / d);
+    return { x: p.x + (tx - p.x) * k, y: p.y + (ty - p.y) * k };
+  };
   function draw(now: number) {
+    const dt = lastNow ? Math.min(100, now - lastNow) : 0; lastNow = now;
+    if (run) {
+      const was = shown; shown = slide(shown, run.x, run.y, dt);
+      if (was && (Math.abs(was.x - shown.x) + Math.abs(was.y - shown.y)) > 1e-4) walkingUntil = now + 60;
+      for (const m of run.floor.monsters) foeShown.set(m.id, slide(foeShown.get(m.id), m.x, m.y, dt));
+    }
     rect(0, 0, canvas.width, canvas.height, C.void);
     if (!run) { raf = requestAnimationFrame(draw); return; }
     const f = run.floor, vis = visible(run);
-    const want = { x: run.x * T, y: run.y * T };
+    const want = { x: (shown?.x ?? run.x) * T, y: (shown?.y ?? run.y) * T };
     if (!cam || Math.abs(cam.x - want.x) + Math.abs(cam.y - want.y) > 8 * T) cam = { ...want };
     cam.x += (want.x - cam.x) * 0.2; cam.y += (want.y - cam.y) * 0.2;
     const o = view();
@@ -138,7 +157,8 @@ export function createScene(canvas: HTMLCanvasElement) {
     }
     for (const m of f.monsters) if (m.hp > 0 && vis.has(`${m.x},${m.y}`)) {
       const fx = foeFx.get(m.id), l = fx ? ease(fx.t0, now, 220) : 0, fl = fx ? Math.max(0, 1 - (now - fx.t0) / fx.flash) : 0;
-      sprite(m.kind, m.x, m.y, (m.awake ? Math.round(Math.sin(now / 180 + m.id) * 0.6) : 0) + (fx ? Math.round(fx.dy * l * 3) : 0), fx ? Math.round(fx.dx * l * 3) : 0, fl * 0.85);
+      const ms = foeShown.get(m.id) ?? m, mx = Math.round((ms.x - m.x) * T), my = Math.round((ms.y - m.y) * T);
+      sprite(m.kind, m.x, m.y, my + (m.awake ? Math.round(Math.sin(now / 180 + m.id) * 0.6) : 0) + (fx ? Math.round(fx.dy * l * 3) : 0), mx + (fx ? Math.round(fx.dx * l * 3) : 0), fl * 0.85);
       if (!m.awake && m.guard) { const k = Math.floor(now / 600) % 3; ctx.fillStyle = "rgba(220,220,235,.8)"; ctx.font = "6px monospace"; ctx.fillText("z", m.x * T + 12 + k, m.y * T + 2 - k * 2); }
     }
     heads = [];
@@ -161,7 +181,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       drawCharacter(dotA(0.72 * fade * (0.85 + Math.sin(now / 300 + i) * 0.15)), x * T + 3, y * T + 1 + dy, { key: g.by ?? g.key, pose: "stand", ghost: true, left: (b.x < a.x) || (a.x < prev.x && b.x === a.x), now });
       heads.push({ key: g.key, name: g.name, x: (x * T + 8 - o.x) / (VW * T), y: (y * T - o.y) / (VH * T) });
     });
-    you(run.x, run.y, now);
+    you(shown?.x ?? run.x, shown?.y ?? run.y, now);
     // the swing: a quick arc of light in front of you
     for (const sl of slashes) {
       const k = (now - sl.t0) / 160; if (k > 1) continue;
@@ -188,7 +208,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     while (slashes.length && now - slashes[0].t0 > 200) slashes.shift();
     // the lamp's warm light, flickering a little
     // (a torch: bigger, warmer, and it dances more)
-    const torch = run.torch > 0, cx = run.x * T + 8, cy = run.y * T + 8;
+    const torch = run.torch > 0, cx = (shown?.x ?? run.x) * T + 8, cy = (shown?.y ?? run.y) * T + 8;
     const rad = reach * 13.5 + Math.sin(now / 130) * (torch ? 4 : 2) + Math.sin(now / 47) * (torch ? 3 : 1.5);
     const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
     g.addColorStop(0, torch ? "rgba(255,170,80,.22)" : "rgba(255,196,120,.12)"); g.addColorStop(1, "rgba(255,150,70,0)");

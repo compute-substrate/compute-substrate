@@ -36,6 +36,11 @@ const SIT = [
   "..oLLLLLLBo",
   "...oooooooo",
 ];
+// walking: the last rows (legs and boots) in two steps, feet apart then passing
+const STRIDE = [
+  ["..oLooLo..", ".oBo..oBo.", ".oo....oo."],
+  ["...oLLo...", "...oBBo...", "...oooo..."],
+];
 export const SPRITE_W = 10, SPRITE_H = STAND.length;
 const hexRGB = (h: string): RGB => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const k = (c: RGB, f: number): RGB => [Math.min(255, Math.round(c[0] * f)), Math.min(255, Math.round(c[1] * f)), Math.min(255, Math.round(c[2] * f))];
@@ -49,9 +54,10 @@ const HAIR_TOP = ["..........", "...oooo...", "..oaaaao.."];
 export type Pose = "stand" | "sit";
 export type Points = { front: { x: number; y: number }; back: { x: number; y: number }; top: { x: number; y: number } };
 // draws someone with their top-left at (x, y), facing right unless `left`. `put` draws one pixel.
-export function drawCharacter(put: (x: number, y: number, c: string, a?: number) => void, x: number, y: number, o: { key: string; look?: Look; pose?: Pose; left?: boolean; now?: number; ghost?: boolean }): Points {
+export function drawCharacter(put: (x: number, y: number, c: string, a?: number) => void, x: number, y: number, o: { key: string; look?: Look; pose?: Pose; left?: boolean; now?: number; ghost?: boolean; step?: 0 | 1 }): Points {
   const crowned = !!o.look?.wear.head && !/mask|helm|hood|feather/.test(o.look.wear.head.name);
-  const map = (o.pose === "sit" ? SIT : STAND).map((r, i) => crowned && i < 3 ? HAIR_TOP[i] : r), W = 11;
+  const base = o.pose === "sit" ? SIT : STAND, n = base.length;
+  const map = base.map((r, i) => crowned && i < 3 ? HAIR_TOP[i] : o.step !== undefined && o.pose !== "sit" && i >= n - 3 ? STRIDE[o.step][i - (n - 3)] : r), W = 11;
   const f = (cx: number) => o.left ? x + W - 1 - cx : x + cx;
   const coat: RGB = o.look?.coat ?? [216, 72, 58], hat: RGB = o.look?.hat ?? [59, 74, 92];
   const skin = SKINS[pickOf(o.key, 3, SKINS.length)], hair = HAIRS[pickOf(o.key, 5, HAIRS.length)];
