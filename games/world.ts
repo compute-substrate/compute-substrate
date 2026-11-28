@@ -1,6 +1,6 @@
 // One world: Stillwater and Lamplight read each other's records. Lamplight needs everyone's fishing
-// level (a descent brings a draught for every ten), and both show the same world messages: firsts,
-// records, masteries, the deepest anyone has been, and the hours when something happened.
+// logs and cooked fish (a descent brings torches and food), and both show the same world messages: firsts,
+// records, masteries and the deepest anyone has been.
 import * as Coast from "../coast/src/rules";
 import * as Deep from "../deep/src/rules";
 import { relicName, copiesOf, BOTTOM, BOTTOM_NAME } from "../deep/src/dungeon";
@@ -50,8 +50,8 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
   const ends = [...ups, ...falls, ...downs];
   const cooking = (who: string, at = tip) => Coast.levelFor(coast.cookXpOf(who.toLowerCase(), at));
   const food = (who: string, at: number) => coast.foodOf(who.toLowerCase(), at).map(c => ({ sit: c.sit, height: c.height, heal: c.heal }));
-  const deep = await Deep.history(gos, ends, block, fishing, logs, food);
-  const foodNow = (who: string) => Deep.foodFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: Math.max(tip + 1, Deep.FOOD_FROM), time: 0, author: who }], food).get("0x" + "f".repeat(64)) ?? [];
+  const deep = await Deep.history(gos, ends, block, logs, food);
+  const foodNow = (who: string) => Deep.foodFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: Math.max(tip + 1, 0), time: 0, author: who }], food).get("0x" + "f".repeat(64)) ?? [];
   const torchesNow = (who: string) => Deep.torchesFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: tip + 1, time: 0, author: who }], logs).get("0x" + "f".repeat(64)) ?? 0;
   const evAt = async (h: number) => { const b = await block(hourStart(h)).catch(() => null); return b ? eventOf(b.hash) : null; };
   const messages: Message[] = [];
@@ -81,12 +81,7 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
   }
   for (const [id, x] of deep.home) if (copiesOf(relicName(id)) === 1)
     messages.push({ height: x.height, game: "lamplight", big: true, text: id === BOTTOM ? `@${x.by} brought up the ${BOTTOM_NAME}. There is only one, and it is theirs.` : `@${x.by} brought up the ${relicName(id)}, the only one.` });
-  // the hours something happened, over the last three days
-  for (let h = hourStart(Math.max(0, tip - 72 * HOUR)); h <= tip; h += HOUR) {
-    const e = await evAt(h);
-    if (e === "shoal") messages.push({ height: h, game: "stillwater", text: "A shoal came in at Stillwater. Rare fish are biting, for the hour." });
-    if (e === "sleep") messages.push({ height: h, game: "lamplight", text: "The deep is sleeping. Its monsters won't stir until you're beside them, for the hour." });
-  }
+  // (the hours when something's on, a shoal or a sleeping deep, show in the games themselves, not here)
   messages.sort((a, b) => b.height - a.height);
   return { tip, sits, keeps, says, chops, gos, ends, coast, deep, fishing, woodcutting, torchesNow, foodNow, cooking, messages, eventNow: await evAt(tip), eventOf: evAt };
 }

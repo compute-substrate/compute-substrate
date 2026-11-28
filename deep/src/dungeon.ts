@@ -175,7 +175,7 @@ function floorOf(depth: number, state: State): Floor {
 
 // ── a run ──
 export type Run = {
-  seed: string; state: State; from: number; turn: number; draughts: number; sleep: boolean; floor: Floor; x: number; y: number; hp: number; dmg: number;
+  seed: string; state: State; from: number; turn: number; sleep: boolean; floor: Floor; x: number; y: number; hp: number; dmg: number;
   carried: string[]; deepest: number; over: null | "out" | "dead" | "dark"; killedBy?: string;
   // the light: oil burnt from the lamp (a turn each, except while a torch burns), torches carried, and
   // how long the lit one has left
@@ -188,18 +188,17 @@ export const TORCH = 120;           // turns a torch burns, bright, sparing the 
 export const MAX_TORCHES = 3;       // torches a descent can bring (made from logs chopped at Stillwater)
 export const TORCH_LOGS = 10;       // logs a torch takes
 export const LIGHT = 't';           // the move that lights one (not one of MOVES: it packs on its own)
-export const MOVES = "nsewzxq"; // north, south, east, west, wait, climb out (on the rope), drink a draught you brought
-// what a descent brings with it: draughts from the fishing (one for every ten levels), and whether the
+export const MOVES = "nsewzxq"; // north, south, east, west, wait, climb out (on the rope), eat something you brought
+// what a descent brings with it: food and torches from Stillwater, and whether the
 // deep was sleeping when it was drawn
-export type Start = { draughts?: number; sleep?: boolean; torches?: number; food?: number[] };
-export const draughtsFor = (fishingLevel: number) => Math.min(9, Math.floor(fishingLevel / 10));
+export type Start = { sleep?: boolean; torches?: number; food?: number[] };
 const DIR: Record<string, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
 
 // a descent starts at the top, or down someone's rope to any floor no deeper than theirs
 export function start(seed: string, state: State = EMPTY, from = 1, o: Start = {}): Run {
   const d = Math.max(1, Math.min(from, deepestStart(state)));
   const floor = floorOf(d, state);
-  return { seed, state, from: d, turn: 0, draughts: Math.max(0, Math.min(9, o.draughts ?? 0)), sleep: !!o.sleep, floor, x: floor.rope.x, y: floor.rope.y, hp: MAX_HP, dmg: 0, carried: [], deepest: d, over: null, burnt: 0, torches: Math.max(0, Math.min(MAX_TORCHES, o.torches ?? 0)), torch: 0, food: [...(o.food ?? [])].slice(0, MAX_FOOD).map(n => Math.max(1, Math.min(MAX_HP, Math.round(n)))).sort((a, b) => b - a) };
+  return { seed, state, from: d, turn: 0, sleep: !!o.sleep, floor, x: floor.rope.x, y: floor.rope.y, hp: MAX_HP, dmg: 0, carried: [], deepest: d, over: null, burnt: 0, torches: Math.max(0, Math.min(MAX_TORCHES, o.torches ?? 0)), torch: 0, food: [...(o.food ?? [])].slice(0, MAX_FOOD).map(n => Math.max(1, Math.min(MAX_HP, Math.round(n)))).sort((a, b) => b - a) };
 }
 // how much light there is, 0 to 1: the lamp's oil left, or full while a torch burns
 export const lightOf = (r: Run) => r.torch > 0 ? 1 : Math.max(0, 1 - r.burnt / LAMP);
@@ -220,8 +219,6 @@ export function step(run: Run, m: string): string[] {
   if (m === "q" && run.food.length) {
     const heal = run.food.shift()!, was = run.hp; run.hp = Math.min(MAX_HP, run.hp + heal);
     ev.push(`You eat some of your fish.${run.hp > was ? ` Strength ${run.hp}.` : ""}${run.food.length ? ` ${run.food.length} left.` : " That was the last."}`);
-  } else if (m === "q") {
-    if (run.draughts > 0) { run.draughts--; run.hp = Math.min(MAX_HP, run.hp + 6); ev.push(run.draughts ? `You drink one of your draughts. ${run.draughts} left.` : "You drink your last draught."); }
   } else if (m === "x" && onRope(run)) { run.over = "out"; ev.push(run.carried.length ? `You climb out with ${run.carried.length} relic${run.carried.length === 1 ? "" : "s"}.` : "You climb out."); return ev; }
   if (DIR[m]) {
     const nx = run.x + DIR[m][0], ny = run.y + DIR[m][1];

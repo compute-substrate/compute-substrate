@@ -28,7 +28,7 @@ function bot(seeds: string[] | string, leaveAt: number, state: State = EMPTY, fr
   while (!r.over && r.turn < LAMP - 1) {
     if (atStairs(r) && r.floor.depth < leaveAt && ss[parts.length]) { descend(r, ss[parts.length]); parts.push(""); continue; }
     const fl = r.floor;
-    if (r.hp <= 5 && r.draughts > 0) { go("q"); continue; }
+    if (r.hp <= 5 && r.food.length > 0) { go("q"); continue; }
     const foe = fl.monsters.find(o => o.hp > 0 && Math.abs(o.x - r.x) + Math.abs(o.y - r.y) === 1);
     // fight small things; walk away from big ones (a monster that has to follow you can't hit you)
     if (foe && !(foe.guard && !foe.awake) && (foe.hp <= 4 + r.dmg || ["rat", "bat", "goblin"].includes(foe.kind))) { go(foe.x > r.x ? "e" : foe.x < r.x ? "w" : foe.y > r.y ? "s" : "n"); continue; }
@@ -134,20 +134,10 @@ ok(he.returns.length === 1, "nobody goes down a rope deeper than anyone has been
 ok(R.goFrom("go") === 1 && R.goFrom("go 7") === 7 && R.goFrom("go 0") === null && R.goFrom("go 07") === null, "go, or go down to a floor");
 // the bottom: hard, not impossible
 const bottomSt = { ...EMPTY, rope: { depth: DEPTH, by: alice } };
-let got = 0; for (let s = 0; s < 300; s++) { const r = play(seedsOf(`bottom${s}`), bot(`bottom${s}`, DEPTH, bottomSt, DEPTH, { draughts: 9 }), bottomSt, DEPTH, { draughts: 9 }); if (r.over === "out" && r.carried.includes(BOTTOM)) got++; }
-console.log(`  starting on the bottom floor with nine draughts, a careful bot came back with the one thing ${got} times in 300`);
+let got = 0; for (let s = 0; s < 300; s++) { const r = play(seedsOf(`bottom${s}`), bot(`bottom${s}`, DEPTH, bottomSt, DEPTH, { food: [9, 9, 9, 9, 9, 9] }), bottomSt, DEPTH, { food: [9, 9, 9, 9, 9, 9] }); if (r.over === "out" && r.carried.includes(BOTTOM)) got++; }
+console.log(`  starting on the bottom floor with six big fish to eat, a careful bot came back with the one thing ${got} times in 300`);
 ok(got < 60, "the one thing is hard to get (a bot that fights whatever blocks its way rarely or never does; people can lead monsters away)");
-// what a descent brings: draughts from fishing, and the deep asleep in some hours
-const withDraughts = start("brought", EMPTY, 1, { draughts: 3 });
-withDraughts.hp = 4; step(withDraughts, "q");
-ok(withDraughts.hp === 10 && withDraughts.draughts === 2, "a draught brought from the water: drink it whenever you like");
-const none = start("none"); none.hp = 4; step(none, "q");
-ok(none.hp === 4 + 0 && none.turn === 1, "with none, drinking is only a wasted turn");
-const { draughtsFor } = await import("./src/dungeon.ts");
-ok(draughtsFor(1) === 0 && draughtsFor(10) === 1 && draughtsFor(48) === 4 && draughtsFor(99) === 9, "one draught for every ten fishing levels");
-const fish = (lvl: number): R.Fishing => () => lvl;
-const sGo = { ...goRec(3000, 9000, alice) }, sw = await R.startOf(sGo, block, fish(35));
-ok(sw.draughts === 3, "the goer's fishing level, when the going-down landed, decides how many they bring");
+// what a descent brings: the deep asleep in some hours
 const awake = plan(3).monsters.length, asleep = (() => { const r = start("s", EMPTY, 3, { sleep: true }); for (let i = 0; i < 8; i++) step(r, "z"); return r.floor.monsters.filter(m => m.awake).length; })();
 ok(asleep === 0 && awake > 0, "when the deep sleeps, monsters don't stir until you're beside them");
 ok(MOVES.length === 7 && unpack(pack("qqnsewzx")) === "qqnsewzx", "seven moves, still two to a character");
@@ -170,16 +160,15 @@ const logs: R.Logs = (_w, h) => (h >= 9000 ? 75 : 25);
 const tg = [goRec(100, 8000, alice), goRec(101, 8100, alice), goRec(102, 9100, alice), goRec(103, 9200, alice), goRec(104, 9300, alice)];
 const tf = R.torchesFor(tg, logs);
 ok(tg.map(g => tf.get(g.id.toLowerCase())).join() === "2,0,3,2,0", `${TORCH_LOGS} logs a torch; each going-down takes what it can, and what's taken is gone`);
-// food: fish cooked at Stillwater, eaten with Q, best first; goings-down before FOOD_FROM keep their draughts
+// food: fish cooked at Stillwater, eaten with Q, best first
 const fedRun = start("fed", EMPTY, 1, { food: [3, 8, 5] }); fedRun.hp = 2; step(fedRun, "q");
 ok(fedRun.hp === 10 && fedRun.food.join() === "5,3", "eating takes the most filling fish first");
 const { MAX_FOOD } = await import("./src/dungeon.ts");
-const dishes: R.Food = (_w, h) => Array.from({ length: h >= R.FOOD_FROM + 200 ? 10 : 4 }, (_, i) => ({ sit: "0xs", height: i, heal: 3 + (i % 5) }));
-const fg = [goRec(200, R.FOOD_FROM - 1, alice), goRec(201, R.FOOD_FROM + 10, alice), goRec(202, R.FOOD_FROM + 300, alice), goRec(203, R.FOOD_FROM + 301, alice)];
+const dishes: R.Food = (_w, h) => Array.from({ length: h >= 9200 ? 10 : 4 }, (_, i) => ({ sit: "0xs", height: i, heal: 3 + (i % 5) }));
+const fg = [goRec(201, 9010, alice), goRec(202, 9300, alice), goRec(203, 9301, alice)];
 const ff = R.foodFor(fg, dishes);
-ok(!ff.has(fg[0].id.toLowerCase()) && ff.get(fg[1].id.toLowerCase())!.length === 4 && ff.get(fg[2].id.toLowerCase())!.length === MAX_FOOD && ff.get(fg[3].id.toLowerCase())!.length === 0, "each going-down takes what's cooked and not yet taken, up to six");
-const oldGo = await R.startOf(goRec(204, R.FOOD_FROM - 1, alice), block, fish(35), 0, [9]), newGo = await R.startOf(goRec(205, R.FOOD_FROM, alice), block, fish(35), 0, [9]);
-ok(oldGo.draughts === 3 && !oldGo.food?.length && newGo.draughts === 0 && newGo.food?.join() === "9", "before the change, draughts as they were; after it, food");
+ok(ff.get(fg[0].id.toLowerCase())!.length === 4 && ff.get(fg[1].id.toLowerCase())!.length === MAX_FOOD && ff.get(fg[2].id.toLowerCase())!.length === 0, "each going-down takes what's cooked and not yet taken, up to six");
+ok((await R.startOf(goRec(205, 9000, alice), block, 2, [9])).food?.join() === "9", "a descent starts with what it brought");
 ok(MOVES.length === 7 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "and the small things");
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all deep checks passed");

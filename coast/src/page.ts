@@ -510,7 +510,7 @@ async function trouble(e: any) {
 }
 
 // ── the hiscores, on their own page (#records) ──
-let tab = "fishing";
+let tab = "overall";
 const route = () => { const rec = location.hash === "#records"; $("game").hidden = rec; $("recordsview").hidden = !rec; if (rec) drawTab(); scrollTo(0, 0); };
 addEventListener("hashchange", route);
 document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab!; drawTab(); });
@@ -518,16 +518,24 @@ function drawTab() {
   if ($("recordsview").hidden) return;
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
   const kept = C?.kept ?? [], b = R.boards(kept), fishers = (C?.fishers ?? []).map(f => ({ f, xp: C!.xpOf(f, tip) })).sort((x, y) => y.xp - x.xp);
+  // overall: every skill's level added up (the experience breaks a tie)
+  const everyone = [...new Set([...(C?.fishers ?? []), ...(C?.choppers ?? []), ...(C?.cooks ?? [])])].map(f => {
+    const xs = [C!.xpOf(f, tip), C!.wcXpOf(f, tip), C!.cookXpOf(f, tip)];
+    return { f, xs, total: xs.reduce((n, x) => n + R.levelFor(x), 0), xp: xs.reduce((n, x) => n + x, 0) };
+  }).sort((x, y) => y.total - x.total || y.xp - x.xp);
   const top = b.overall[0];
   $("stats").innerHTML = [
-    ["Fishers", num(fishers.length)],
+    ["Players", num(everyone.length)],
     ["Fish kept", num(kept.length)],
     ["Biggest ever", top ? `${cap(top.catch.species.name)}, ${cm(top.catch.cm)}` : "None yet"],
-    ["Highest level", fishers[0] ? `${R.levelFor(fishers[0].xp)}` : "None yet"],
+    ["Highest total", everyone[0] ? `${everyone[0].total}` : "None yet"],
   ].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
   const rank = (i: number) => `<td class="rank r${i + 1}">${i + 1}</td>`;
   const pic = (name: string, size = 0.5) => `<img class="tpic" src="${fishImage(name, size)}" alt="">`;
-  if (tab === "fishing") {
+  if (tab === "overall") {
+    $("tabview").innerHTML = everyone.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Total</th><th>Fishing</th><th>Woodcutting</th><th>Cooking</th><th>Experience</th></tr></thead><tbody>${everyone.map((x, i) =>
+      `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${x.total}</td>${x.xs.map(v => `<td>${R.levelFor(v)}</td>`).join("")}<td>${num(x.xp)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody is on the board yet. The first name here is still free.</p>`;
+  } else if (tab === "fishing") {
     $("tabview").innerHTML = fishers.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Kept</th></tr></thead><tbody>${fishers.map((x, i) =>
       `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${kept.filter(k => k.by === x.f).length}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has fished here yet. The first name on this board is still free.</p>`;
   } else if (tab === "woodcutting") {

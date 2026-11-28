@@ -46,6 +46,8 @@
   .hud .slot svg { width: 24px; height: 24px; } .hud .slot b { position: absolute; top: 1px; left: 3px; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #f6dc96; text-shadow: 0 1px 0 #000, 1px 0 0 #000; }
   .hud .slot.got { animation: got .35s steps(3); }
   @keyframes got { 50% { transform: scale(1.18); box-shadow: inset 0 0 0 2px #f3b45c; } } @keyframes low { 50% { opacity: .35; } }
+  .sleepsign { position: absolute; bottom: 10px; left: 10px; padding: 4px 10px; border-radius: 3px; background: #2a2540; color: #cfc6ff; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .12em; text-transform: uppercase; box-shadow: inset 0 0 0 2px #4a4170; animation: doze 2.4s steps(2) infinite; }
+  @keyframes doze { 50% { opacity: .6; } }
   .soundbtn { position: absolute; top: 10px; right: 10px; background: rgba(10,9,14,.7); color: #d9d3c6; padding: 5px 12px; font-size: 13px; font-weight: 500; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .ghostname { position: absolute; transform: translate(-50%, -100%); font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #cfe0ff; opacity: .75; text-shadow: 0 1px 0 #000, 0 0 4px rgba(0,0,0,.9); white-space: nowrap; }
@@ -123,10 +125,9 @@
 <main>
   <section id="game">
     <header><h1>Lamplight</h1><nav class="links"><a href="#" id="howto">How it works</a><a href="../stillwater/">Stillwater</a><a href="#records">Hiscores</a></nav></header>
-    <p id="standing" class="small standing"></p>
     <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
-      <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div><div class="hud" id="hud" hidden></div><button id="sound" class="soundbtn"></button></div>
+      <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div><div class="hud" id="hud" hidden></div><span class="sleepsign" id="sleepsign" hidden>The deep is asleep</span><button id="sound" class="soundbtn"></button></div>
       <div class="bar" id="bar"></div>
     </div>
     <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out. Q eats the food you brought, and T lights a torch.</p>
