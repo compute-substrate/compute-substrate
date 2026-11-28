@@ -64,9 +64,14 @@ export function drawCharacter(put: (x: number, y: number, c: string, a?: number)
   const P = (cx: number, cy: number, c: RGB | string, a = 1) => put(f(cx), y + cy, typeof c === "string" ? c : css(ghostly(c)), a);
   const w = o.look?.wear ?? {};
   // a cape, behind
-  if (w.back) { const c = hexRGB(w.back.cape ?? w.back.color); for (let cy = 6; cy < map.length - (o.pose === "sit" ? 1 : 2); cy++) { P(0, cy, cy === map.length - (o.pose === "sit" ? 2 : 3) ? k(c, 0.6) : c); P(1, cy, k(c, 0.85)); } }
+  if (w.back) {
+    const c = hexRGB(w.back.cape ?? w.back.color), last = map.length - (o.pose === "sit" ? 2 : 3);
+    for (let cy = 6; cy <= last; cy++) { P(0, cy, cy === last ? k(c, 0.6) : c); P(1, cy, k(c, 0.85)); }
+    // the Fathom cape: every skill's colour along the hem, glinting now and then
+    if (w.back.trim) { const t = o.now ? Math.floor(o.now / 500) : 0; w.back.trim.forEach((h, i) => { const tc = hexRGB(h), cy = last - i; P(0, cy, (t + i) % 6 === 0 ? k(tc, 1.35) : tc); P(1, cy, k(tc, 0.85)); }); }
+  }
   map.forEach((row, cy) => [...row].forEach((ch, cx) => { if (ch !== ".") P(cx, cy, pal[ch]); }));
-  if (w.back) for (let cx = 2; cx < 8; cx++) P(cx, 6, hexRGB(w.back.cape ?? w.back.color));
+  if (w.back) for (let cx = 2; cx < 8; cx++) P(cx, 6, hexRGB(w.back.trim ? w.back.trim[0] : w.back.cape ?? w.back.color));
   if (w.head) {
     const c = hexRGB(w.head.color), n = w.head.name;
     if (/mask/.test(n)) { for (let cx = 3; cx < 7; cx++) P(cx, 4, c); P(5, 4, pal.o); }

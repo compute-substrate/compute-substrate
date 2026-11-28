@@ -77,6 +77,10 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
       messages.push({ height: lo, game: "stillwater", big: m === 99, text: m === 99 ? `@${f} has mastered ${skill}: level 99.` : `@${f} reached ${skill} level ${m}.` });
     }
   }
+  // all three at 99: the Fathom cape
+  const at99 = new Map<string, number[]>();
+  for (const m of messages) { const x = /^@(0x[0-9a-f]{40}) has mastered/.exec(m.text); if (x) at99.set(x[1], [...(at99.get(x[1]) ?? []), m.height]); }
+  for (const [f, hs] of at99) if (hs.length >= 3) messages.push({ height: Math.max(...hs), game: "stillwater", big: true, text: `@${f} has mastered every skill. They wear the Fathom cape.` });
   // Lamplight: deeper than anyone, and the relics there are only one of
   for (const [d, x] of deep.firstTo) if (d > 1) {
     const r = [...deep.returns, ...deep.falls].find(e => e.by === x.by && e.at === x.at);

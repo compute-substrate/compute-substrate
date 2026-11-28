@@ -192,9 +192,24 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     }
   }
 
+  // cooking: you put the rod down, walk to the fire, hold your fish over it a while, and walk back.
+  // (Your line stays in the water the whole time: cooking is part of the post, not a stop.)
+  const COOK_MS = 6500;
+  let cookPos: { x: number; y: number } | null = null;
+  function cookWalk(p: Person, now: number) {
+    const s = standFor(w, p.spot), t = now - cookAt;
+    const home = { x: s.x * T + 3, y: s.y * T + 1 }, fire = { x: (w.fire.x - 1) * T + 4, y: w.fire.y * T - 2 };
+    const go = Math.min(1, t / 1300), back = Math.max(0, (t - (COOK_MS - 1300)) / 1300), k = back > 0 ? 1 - back : go;
+    const e = k * k * (3 - 2 * k), walking = (go < 1 || back > 0);
+    const x = home.x + (fire.x - home.x) * e, y = home.y + (fire.y - home.y) * e - (walking && Math.floor(now / 150) % 2 ? 1 : 0);
+    cookPos = { x: x + 5, y };
+    drawCharacter(dot, x, y, { key: p.key ?? "", look: p.look, pose: "stand", left: back > 0 ? home.x < fire.x : fire.x < home.x, now });
+  }
+
   // someone fishing: sitting on the shore, facing the water, rod out over it
   function person(p: Person, now: number) {
     if (p.chop) return chopper(p, now);
+    if (p.self && now - cookAt < COOK_MS) return cookWalk(p, now);
     const s = standFor(w, p.spot), left = p.spot.x < s.x;
     const pts = drawCharacter(dot, s.x * T + 3, s.y * T + 3, { key: p.key ?? "", look: p.look, pose: "sit", left, now });
     glow(p, pts.back, now);
@@ -252,7 +267,8 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     fire(now);
     for (const p of people) if (!p.self) person(p, now);
     for (const p of people) if (p.self) person(p, now);
-    heads = people.filter(p => p.key).map(p => { const t = topOf(p); return { key: p.key!, self: p.self, x: (t.x - ox) / (VW * T), y: (t.y - 2 - oy) / (VH * T) }; });
+    if (now - cookAt >= COOK_MS) cookPos = null;
+    heads = people.filter(p => p.key).map(p => { const t = p.self && cookPos ? cookPos : topOf(p); return { key: p.key!, self: p.self, x: (t.x - ox) / (VW * T), y: (t.y - 2 - oy) / (VH * T) }; });
     if (picked && !people.some(p => p.self)) {
       const blink = Math.floor(now / 500) % 2;
       ctx.strokeStyle = `rgba(255,255,255,${blink ? 0.9 : 0.5})`; ctx.lineWidth = 1;

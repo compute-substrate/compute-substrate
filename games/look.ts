@@ -4,7 +4,7 @@
 // Nothing here can be bought or sold: anyone can see where every piece came from.
 import { slotOf, colorOf, rarityOf, relicName, isBottom, type Slot } from "../deep/src/dungeon";
 
-export type Piece = { id: string; name: string; color: string; cape?: string };
+export type Piece = { id: string; name: string; color: string; cape?: string; trim?: string[] };
 export type Look = { coat: [number, number, number]; hat: [number, number, number]; wear: Partial<Record<Slot, Piece>> };
 export const CAPES: Record<string, string> = { fishing: "#e8c26a", woodcutting: "#7cc25a", cooking: "#e0763a" };
 
@@ -28,9 +28,12 @@ export function lookOf(who: string, owned: [string, number][], skills: Record<st
     if (!had || score > had.score || (score === had.score && at < had.at)) best.set(slot, { id, name, score, at });
   }
   for (const [slot, b] of best) wear[slot] = { id: b.id, name: b.name, color: colorOf(b.name) };
-  // a 99 cape over any cloak: the first skill mastered, in its colour
+  // one 99: that skill's cape; two: a white mastery cape; all three: the Fathom cape, the deep's
+  // dark blue with every skill's colour along its hem
   const mastered = Object.keys(CAPES).filter(k => (skills[k] ?? 0) >= 99);
-  if (mastered.length) wear.back = { id: `cape:${mastered[0]}`, name: `${mastered[0]} cape`, color: CAPES[mastered[0]], cape: mastered.length > 1 ? "#f3ecf6" : CAPES[mastered[0]] };
+  if (mastered.length === 1) wear.back = { id: `cape:${mastered[0]}`, name: `${mastered[0]} cape`, color: CAPES[mastered[0]], cape: CAPES[mastered[0]] };
+  else if (mastered.length === 2) wear.back = { id: "cape:mastery", name: "mastery cape", color: "#f3ecf6", cape: "#f3ecf6" };
+  else if (mastered.length >= 3) wear.back = { id: "cape:fathom", name: "Fathom cape", color: "#1f3a5a", cape: "#1f3a5a", trim: Object.values(CAPES) };
   return { coat, hat, wear };
 }
 
