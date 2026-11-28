@@ -58,9 +58,11 @@ async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
 
 let W: World | null = null;
 let tip = 0, sitRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;
-let picked: { x: number; y: number } | null = null;
+let picked: { x: number; y: number } | null = null, sitting = false; // sitting: a sit on its way out
 const scene = createScene($("scene") as HTMLCanvasElement, R.world);
 
+const OFFLINE = "Couldn't reach the network just now. It tries again by itself.";
+let misses = 0;
 async function refresh() {
   try {
     W = await loadWorld(net as any, block, "stillwater");
@@ -70,7 +72,12 @@ async function refresh() {
     $("shoal").hidden = W.eventNow !== "shoal";
     await update(); drawTab(); drawTalk(); celebrate();
     keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: myXp() > 0 });
-  } catch { say("Couldn't reach the network just now. It tries again by itself."); }
+    misses = 0; if ($("said").textContent === OFFLINE) say("");
+  } catch (e) {
+    // one miss is nothing (it tries again by itself); say so only when it keeps missing
+    console.error(e);
+    if (++misses >= 3) say(OFFLINE);
+  }
 }
 
 // ── you, and everyone by the water ──
@@ -116,14 +123,20 @@ async function castsOf(s: R.Sitting, from: number, to: number) {
   return out;
 }
 
+let shownLevel = 0;
 async function update() {
   scene.setPeople(people()); hud();
+  const lvl = myLevel();
+  if (shownLevel && lvl > shownLevel && !haulOpen) { floatUp([[`Level ${lvl}`, "lvl"]]); sound.level(); }
+  shownLevel = lvl;
   const s = mySitting(), p = pendingSit();
   // a haul waiting: casts you haven't seen, from a sitting you can still keep from
   if (s && !haulOpen && tip > seenOf(s) + 3 && tip <= s.end + R.KEEP_WITHIN && seenOf(s) < s.end) {
     const last = Math.min(tip, s.end);
+    shownLevel = 0; // the haul shows its own level-ups
     return openHaul(s, seenOf(s), last, await castsOf(s, seenOf(s), last));
   }
+  if (sitting) { bar("sitting", `<div class="text"><b class="working">Sitting down</b> <span>Getting your line ready.</span></div>`); return; }
   if (p) { const sp = R.parseSit(p.text)!; scene.focus(sp.x, sp.y); scene.pick(null); bar("pending", `<div class="text"><b class="working">Settling in</b> <span>Usually a minute or two. Then every couple of minutes is a cast, even with this page closed.</span></div>`); drawLog(null); return; }
   if (!active(s)) {
     lastBlockSeen = 0;
@@ -134,8 +147,9 @@ async function update() {
       if (myLevel() < need) bar("locked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>Fishing here needs level ${need}. You're level ${myLevel()}. The shallows are open to everyone.</span></div>`);
       else {
         bar("picked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>${esc(waterSaid(w))}</span></div><button class="quiet" id="sithour">An hour</button><button id="sitnight">Sit for the night</button>`);
-        $("sithour").onclick = () => sitDown(picked!, 1);
-        $("sitnight").onclick = () => sitDown(picked!, R.MAX_HOURS);
+        const spot = picked;
+        $("sithour").onclick = () => sitDown(spot, 1);
+        $("sitnight").onclick = () => sitDown(spot, R.MAX_HOURS);
       }
     } else bar("find", `<div class="text">Click the water near the shore to sit down and fish. <span>Every cast is experience, even while you're away.</span></div>`);
     drawLog(null);
@@ -145,7 +159,14 @@ async function update() {
   const last = Math.min(tip, s!.end), left = s!.end - tip;
   const casts = await castsOf(s!, Math.max(s!.height, last - 30), last);
   setSeen(s!, last); // you're watching
-  if (lastBlockSeen && last > lastBlockSeen && casts[0]?.c) { scene.bite(); sound.bite(); }
+  if (lastBlockSeen && last > lastBlockSeen) {
+    // each new cast over your head: the experience, and whatever bit
+    casts.filter(x => x.h > lastBlockSeen).reverse().slice(-4).forEach((x, i) => setTimeout(() => {
+      const c = x.c;
+      floatUp(c ? [[c.species.junk ? cap(a(c.species.name)) : `${cap(c.species.name)} ${cm(c.cm)}`, `fish ${rarity(c.species)}`], [`+${R.XP_CAST} xp`, "xp"]] : [[`+${R.XP_CAST} xp`, "xp"]]);
+    }, i * 1100));
+    if (casts[0]?.c) { scene.bite(); sound.bite(); }
+  }
   lastBlockSeen = last;
   const open = casts.filter(x => x.c && !x.c.species.junk && !isKept(s!.id, x.h) && !decided.has(`${s!.id}:${x.h}`));
   const now = open[0];
@@ -171,6 +192,20 @@ function drawLog(h: { sit: string; casts: { h: number; c: Catch | null }[] } | n
     const fate = c.species.junk ? "" : k ? " <em>kept</em>" : decided.has(`${h!.sit}:${x.h}`) ? ", let go" : "";
     return `<li class="r-${rarity(c.species)}"><b>${esc(cap(a(c.species.name)))}</b>, ${cm(c.cm)}${fate}</li>`;
   }).join("");
+}
+
+// ── what rises over your head: experience, a catch, a level ──
+function floatUp(lines: [string, string][]) {
+  const h = scene.heads().find(x => x.self);
+  if (!h || document.hidden) return;
+  const el = document.createElement("div");
+  el.className = "float";
+  for (const [text, kind] of lines) { const l = document.createElement("span"); l.className = kind; l.textContent = text; el.appendChild(l); }
+  // over whatever you said, not on top of it
+  const over = labels.get(mine)?.offsetHeight ?? 0;
+  el.style.left = `${h.x * 100}%`; el.style.top = `calc(${h.y * 100}% - ${over + 4}px)`;
+  $("labels").appendChild(el);
+  setTimeout(() => el.remove(), 2600);
 }
 
 // ── names and words: over each fisher, and the talk under the water ──
@@ -297,7 +332,7 @@ function closeHaul() { $("haul").classList.remove("on"); setTimeout(() => { $("h
 // ── choosing a spot ──
 ($("scene") as HTMLCanvasElement).addEventListener("click", e => {
   const t = scene.at(e.clientX, e.clientY);
-  if (active(mySitting()) || pendingSit()) return;
+  if (sitting || active(mySitting()) || pendingSit()) return;
   picked = castable(R.world, t.x, t.y) ? t : null;
   update();
 });
@@ -307,15 +342,18 @@ $("closemap").onclick = () => mapDlg.close();
 ($("map") as HTMLCanvasElement).addEventListener("click", e => {
   const c = $("map") as HTMLCanvasElement, b = c.getBoundingClientRect();
   const x = Math.floor((e.clientX - b.left) / b.width * (c.width / 6)), y = Math.floor((e.clientY - b.top) / b.height * (c.height / 6));
-  if (!castable(R.world, x, y) || active(mySitting()) || pendingSit()) { scene.focus(x, y); mapDlg.close(); return; }
+  if (sitting || !castable(R.world, x, y) || active(mySitting()) || pendingSit()) { scene.focus(x, y); mapDlg.close(); return; }
   picked = { x, y }; mapDlg.close(); update();
 });
 
 // ── writing ──
 async function sitDown(spot: { x: number; y: number }, hours: number) {
-  say("Sitting down…");
-  try { await write(R.SIT, R.sitText(spot.x, spot.y, hours)); picked = null; say(""); await refresh(); }
+  if (sitting) return;
+  sitting = true; update();
+  try { await write(R.SIT, R.sitText(spot.x, spot.y, hours)); picked = null; }
   catch (e: any) { await trouble(e); }
+  finally { sitting = false; }
+  await refresh();
 }
 async function keep(s: R.Sitting, heights: number[], refreshAfter = true): Promise<boolean> {
   say("Keeping…");
@@ -323,6 +361,7 @@ async function keep(s: R.Sitting, heights: number[], refreshAfter = true): Promi
     await write(R.KEEP, R.keepText(s.id, heights.slice(0, R.MAX_KEEP)));
     for (const h of heights) decide(`${s.id}:${h}`);
     sound.kept();
+    if (refreshAfter) { const c = await R.castWith(s, heights[0], block).catch(() => null); if (c) floatUp([[`+${num(R.XP_KEEP[rarity(c.species)])} xp`, "xp big"]]); }
     say(heights.length > 1 ? "Kept. They're yours for good, in a minute or two." : "Kept. It's yours for good, in a minute or two.");
     if (refreshAfter) await refresh();
     return true;
@@ -332,7 +371,7 @@ async function trouble(e: any) {
   if (e?.handled) return;
   const m = String(e?.message ?? e);
   if (/Declined/.test(m)) return say("");
-  if (!/Not enough CSD/.test(m)) return say(m);
+  if (!/Not enough CSD/.test(m)) { console.error(e); return say(/fetch|network|load failed/i.test(m) ? OFFLINE : "That didn't go through. Try once more."); }
   if (me.doorway) { $("said").innerHTML = `You've run out for now. <button id="topUp">Top up in Doorway</button>, then try again.`; $("topUp").onclick = () => doorwayAdd(); return; }
   try {
     const open = await openInvites(net as any, INVITES);

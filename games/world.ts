@@ -80,18 +80,17 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
   return { tip, sits, keeps, says, gos, ends, coast, deep, fishing, messages, eventNow: await evAt(tip), eventOf: evAt };
 }
 
-// The banner over a game: the newest world messages in turn, a big one marked
+// The banner over a game: the newest world message, standing still. A new one slides in once.
 export function banner(el: HTMLElement, messages: Message[], tip: number, name: (a: string) => string) {
   const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
-  const recent = messages.filter(m => m.height > tip - 3 * 24 * HOUR).slice(0, 8);
-  const ago = (h: number) => { const m = Math.max(0, tip - h) * 2; return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : m < 120 ? "an hour ago" : m < 48 * 60 ? `${Math.floor(m / 60)} hours ago` : `${Math.floor(m / 1440)} days ago`; };
-  const line = (m: Message) => `<span class="src ${m.game}">${m.game === "stillwater" ? "Stillwater" : "Lamplight"}</span><span class="what">${esc(m.text).replace(/@(0x[0-9a-fA-F]{40})/g, (_, a) => `<b>${esc(name(a))}</b>`)}</span><span class="when">${ago(m.height)}</span>`;
-  const st = el as HTMLElement & { _i?: number; _t?: number; _list?: Message[] };
-  clearInterval(st._t);
-  if (!recent.length) { el.hidden = true; return; }
+  const m = messages.find(m => m.height > tip - 3 * 24 * HOUR);
+  if (!m) { el.hidden = true; return; }
+  const ago = (h: number) => { const n = Math.max(0, tip - h) * 2; return n < 2 ? "just now" : n < 60 ? `${n} minutes ago` : n < 120 ? "an hour ago" : n < 48 * 60 ? `${Math.floor(n / 60)} hours ago` : `${Math.floor(n / 1440)} days ago`; };
+  const st = el as HTMLElement & { _was?: string };
+  const key = `${m.height}|${m.text}`, fresh = st._was !== undefined && st._was !== key;
   el.hidden = false;
-  st._list = recent; st._i = 0;
-  const show = () => { const m = st._list![st._i! % st._list!.length]; el.className = `news${m.big ? " big" : ""}`; el.innerHTML = line(m); el.firstElementChild?.parentElement?.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 250, easing: "steps(3)" }); st._i!++; };
-  show();
-  if (recent.length > 1) st._t = setInterval(show, 7000) as any;
+  el.className = `news${m.big && fresh ? " big" : ""}`;
+  el.innerHTML = `<span class="src ${m.game}">${m.game === "stillwater" ? "Stillwater" : "Lamplight"}</span><span class="what">${esc(m.text).replace(/@(0x[0-9a-fA-F]{40})/g, (_, a) => `<b>${esc(name(a))}</b>`)}</span><span class="when">${ago(m.height)}</span>`;
+  if (fresh) el.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 250, easing: "steps(3)" });
+  st._was = key;
 }

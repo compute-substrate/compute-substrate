@@ -76,6 +76,50 @@
   .view { position: relative; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .label { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .float { position: absolute; z-index: 2; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; white-space: nowrap; font: 800 12px/1.25 -apple-system, "Segoe UI", Inter, sans-serif; color: #fff; text-shadow: 0 1px 0 #000, 1px 0 0 #000, -1px 0 0 #000, 0 -1px 0 #000; animation: rise 2.6s steps(26) forwards; }
+  .float .xp { color: #f6dc96; } .float .xp.big { font-size: 15px; }
+  .float .fish { color: #fff; } .float .fish.uncommon { color: #9be0a8; } .float .fish.scarce { color: #9cc6f5; } .float .fish.rare { color: #d3b5f7; } .float .fish.legendary { color: var(--gold); font-size: 15px; } .float .fish.junk { color: #c2baa8; }
+  .float .lvl { font-size: 18px; color: var(--gold); }
+  @keyframes rise { from { transform: translateY(8px); opacity: .3; } to { transform: none; opacity: 1; } }
+  #log { margin: 12px 4px 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+  #log li { padding: 3px 0; }
+  #log b { color: var(--ink); font-weight: 600; }
+  #log em { font-style: normal; color: var(--accent); }
+  .r-rare b, .r-legendary b { color: var(--rare) !important; } .r-legendary b { color: var(--legendary) !important; }
+  #said { margin: 8px 4px 0; color: var(--muted); font-size: 13px; }
+  .working::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  #said:empty { display: none; }
+  #said button { background: none; color: inherit; padding: 0; text-decoration: underline; font-weight: 500; font-size: 13px; }
+
+  /* world messages, over the game */
+  .news { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 7px 12px; background: var(--sea); color: var(--foam); border-radius: 3px; box-shadow: inset 0 0 0 2px #2b4652; font-size: 13px; min-height: 36px; overflow: hidden; }
+  .news .src { flex: none; font: 800 9px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .16em; text-transform: uppercase; padding: 2px 6px; border-radius: 2px; background: #0e1a1f; color: #9fb0b0; }
+  .news .src.lamplight { color: #f3b45c; }
+  .news .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .news .when { flex: none; color: #8aa0a2; font-size: 12px; }
+  .news.big { box-shadow: inset 0 0 0 2px var(--gold); animation: blink 1s steps(2) 3; }
+  .news.big .what { color: #fff3c9; }
+  .shoal { position: absolute; bottom: 62px; left: 10px; padding: 4px 10px; border-radius: 3px; background: var(--gold); color: #1a1408; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .12em; text-transform: uppercase; box-shadow: inset 0 -2px 0 #b88a32; animation: blink 1.2s steps(2) infinite; }
+  /* 99 */
+  .mastercard { position: relative; width: min(480px, 100%); background: var(--sea); color: var(--foam); border-radius: 4px; padding: 30px 26px 24px; text-align: center; box-shadow: 0 0 0 3px #0a1317, inset 0 0 0 3px var(--gold), 0 24px 70px rgba(0,0,0,.6); overflow: hidden; transform: translateY(16px); opacity: 0; transition: transform .3s steps(4), opacity .2s; }
+  .mastery.on .mastercard { transform: none; opacity: 1; }
+  .mastercard canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+  .ninetynine { font: 900 96px/1 -apple-system, "Segoe UI", Inter, sans-serif; color: var(--gold); text-shadow: 0 6px 0 #9c7a2c; margin: 6px 0 4px; animation: pop .7s steps(6); }
+  .mastercard h2 { margin: 6px 0 10px; font: 800 24px -apple-system, "Segoe UI", Inter, sans-serif; }
+  .mastercard p { color: #c3ccc9; font-size: 14px; }
+  .mastercard button { margin-top: 10px; padding: 10px 22px; border-radius: 3px; background: var(--gold); color: #1a1408; font-weight: 800; box-shadow: inset 0 -3px 0 #b88a32; }
+
+  /* names and speech over the water */
+  .view { position: relative; }
+  .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .label { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .float { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; font: 800 12px -apple-system, "Segoe UI", Inter, sans-serif; color: #fff; text-shadow: 0 1px 0 #000, 1px 0 0 #000, -1px 0 0 #000, 0 -1px 0 #000; animation: rise 2.6s steps(26) forwards; }
+  .float.xp { color: #f6dc96; } .float.xp.big { font-size: 15px; }
+  .float.fish.uncommon { color: #9be0a8; } .float.fish.scarce { color: #9cc6f5; } .float.fish.rare { color: #d3b5f7; } .float.fish.legendary { color: var(--gold); font-size: 15px; } .float.fish.junk { color: #c2baa8; }
+  .float.lvl { font-size: 18px; color: var(--gold); }
+  @keyframes rise { 0% { opacity: 0; margin-top: 0; } 8% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; margin-top: -34px; } }
+  @media (prefers-reduced-motion: reduce) { .float { animation: none; } }
   .label .who { font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #fff; text-shadow: 0 1px 0 #000, 0 0 3px rgba(0,0,0,.8); white-space: nowrap; }
   .label .bubble { max-width: 210px; padding: 5px 9px; border-radius: 3px; background: #f4efe2; color: #1b2427; font: 600 12px/1.35 -apple-system, "Segoe UI", Inter, sans-serif; box-shadow: 0 0 0 2px #1b2427; position: relative; text-align: center; animation: say .25s steps(3); }
   .label .bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -4px; border: 4px solid transparent; border-top-color: #1b2427; }

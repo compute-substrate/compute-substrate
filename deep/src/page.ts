@@ -58,6 +58,8 @@ async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
 
 let W: World | null = null;
 let tip = 0, gos: R.Rec[] = [], ends: R.Rec[] = [], hist: R.History | null = null;
+const OFFLINE = "Couldn't reach the network just now. It tries again by itself.";
+let misses = 0;
 async function refresh() {
   try {
     W = await loadWorld(net as any, block, "lamplight");
@@ -65,7 +67,12 @@ async function refresh() {
     banner($("news"), W.messages, tip, a => who(a));
     await sync(); drawTab();
     keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: !!myGo() });
-  } catch { say("Couldn't reach the network just now. It tries again by itself."); }
+    misses = 0; if ($("said").textContent === OFFLINE) say("");
+  } catch (e) {
+    // one miss is nothing (it tries again by itself); say so only when it keeps missing
+    console.error(e);
+    if (++misses >= 3) say(OFFLINE);
+  }
 }
 
 // ── the run you're on: floor by floor, each floor's moves a part of its own ──
@@ -214,7 +221,7 @@ function render() {
   if ($("fell")) $("fell").onclick = () => end("fell");
   if ($("wait")) $("wait").onclick = () => move("z");
   if ($("drink")) $("drink").onclick = () => move("q");
-  if ($("stairs")) $("stairs").onclick = goDownStairs;
+  if ($("stairs")) $("stairs").onclick = () => goDownStairs();
   if ($("climb")) $("climb").onclick = () => move("x");
   $("help").hidden = state !== "down" || !!r?.over || (here?.parts.join("").length ?? 0) > 12;
 }
@@ -271,30 +278,32 @@ addEventListener("keydown", e => {
   move(Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "e" : "w") : (dy > 0 ? "s" : "n"));
 });
 
-// ── writing ──
-async function goDown(from: number) {
+// ── writing: one thing at a time, so a second tap never writes twice ──
+let writing = false;
+const once = <A extends any[]>(f: (...a: A) => Promise<void>) => async (...a: A) => { if (writing) return; writing = true; try { await f(...a); } finally { writing = false; } };
+const goDown = once(async (from: number) => {
   say("Going down…");
   try { await write(R.GO, R.goText(from)); say(""); await refresh(); }
   catch (e: any) { await trouble(e); }
-}
-async function end(kind: "up" | "fell") {
+});
+const end = once(async (kind: "up" | "fell") => {
   if (!here) return;
   say(kind === "up" ? "Bringing it home…" : "Leaving your name…");
   try { await write(kind === "up" ? R.UP : R.FELL, R.endText(kind, here.go, pack(here.parts[part()]))); say(""); await refresh(); }
   catch (e: any) { await trouble(e); }
-}
+});
 // going down the stairs: this floor's moves, written, and the next floor waits for the block after
-async function goDownStairs() {
+const goDownStairs = once(async () => {
   if (!here || !atStairs(here.run) || sentDown()) return;
   say("Going down…");
   try { await write(R.DOWN, R.endText("down", here.go, pack(here.parts[part()]))); say(""); sound.down(); await refresh(); }
   catch (e: any) { await trouble(e); }
-}
+});
 async function trouble(e: any) {
   if (e?.handled) return;
   const m = String(e?.message ?? e);
   if (/Declined/.test(m)) return say("");
-  if (!/Not enough CSD/.test(m)) return say(m);
+  if (!/Not enough CSD/.test(m)) { console.error(e); return say(/fetch|network|load failed/i.test(m) ? OFFLINE : "That didn't go through. Try once more."); }
   if (me.doorway) { $("said").innerHTML = `You've run out for now. <button id="topUp">Top up in Doorway</button>, then try again.`; $("topUp").onclick = () => doorwayAdd(); return; }
   try {
     const open = await openInvites(net as any, INVITES);
