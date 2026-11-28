@@ -48,6 +48,8 @@
   @keyframes got { 50% { transform: scale(1.18); box-shadow: inset 0 0 0 2px #f3b45c; } } @keyframes low { 50% { opacity: .35; } }
   .sleepsign { position: absolute; bottom: 10px; left: 10px; padding: 4px 10px; border-radius: 3px; background: #2a2540; color: #cfc6ff; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .12em; text-transform: uppercase; box-shadow: inset 0 0 0 2px #4a4170; animation: doze 2.4s steps(2) infinite; }
   @keyframes doze { 50% { opacity: .6; } }
+  .which { margin: -2px 2px 12px; color: #aaa5b0; font-size: 14px; }
+  .which:empty { display: none; }
   .soundbtn { position: absolute; top: 10px; right: 10px; background: rgba(10,9,14,.7); color: #d9d3c6; padding: 5px 12px; font-size: 13px; font-weight: 500; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .ghostname { position: absolute; transform: translate(-50%, -100%); font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #cfe0ff; opacity: .75; text-shadow: 0 1px 0 #000, 0 0 4px rgba(0,0,0,.9); white-space: nowrap; }
@@ -138,6 +140,7 @@
   <section id="recordsview" hidden>
     <header><h1>Hiscores</h1><a href="#">Back down</a></header>
     <div class="tabs" role="group"><button data-tab="players" aria-pressed="true">Players</button><button data-tab="relics">Relics</button><button data-tab="floors">Floors</button></div>
+    <p class="which" id="which"></p>
     <div id="tabview" class="frame"></div>
     <footer>Nobody runs Lamplight. It's the same twenty floors for everyone, and every ending is every move made, so anyone can play it again and see the same thing happen. The fights in each descent are drawn from a block nobody could know in advance. Whoever climbs out of the deepest floor leaves a rope there for everyone.</footer>
   </section>

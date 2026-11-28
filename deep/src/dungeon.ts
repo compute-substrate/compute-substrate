@@ -1,7 +1,11 @@
-// The deep: one dungeon for everyone, for good. Its twenty floors are drawn once, from WORLD, so
-// every machine has the same rooms, the same monsters where they start, and the same chests in the
-// same places. Each chest holds one relic, which can only ever be brought up once; at the bottom is
-// one thing, and only one person will ever have it.
+// The deep: one dungeon for everyone. Its twenty floors are drawn from a seed, so every machine has
+// the same rooms, the same monsters where they start, and the same chests in the same places. Each
+// chest holds one relic, which can only ever be brought up once; at the bottom is one thing, and
+// only one person will ever have it.
+//
+// Ages: when someone brings up the thing at the bottom, that deep falls in and a new one opens, drawn
+// from the block that return landed in, with new floors and new relics with new names (or after
+// AGE_BLOCKS without, the deep sinks and a new one opens all the same). The first deep is WORLD.
 //
 // What a descent changes is the fighting: every going-down has its own seed (from a block nobody
 // knew in advance), which decides every swing and every step a monster takes. Plain arithmetic on the
@@ -15,6 +19,18 @@ export const LAMP = 860;            // turns of oil: when it runs out, you're lo
 export const MAX_HP = 12;
 export const WALL = 0, FLOOR = 1;
 export const BOTTOM = `${DEPTH}.eye`, BOTTOM_NAME = "eye of the deep";
+export const AGE_BLOCKS = 64_800;    // about ninety days: a deep nobody reaches the bottom of sinks
+
+// ── ages: which deep. The first is WORLD; each later one is made from its seed ──
+export type Age = { n: number; seed: string; from: number };
+export const AGE1: Age = { n: 1, seed: WORLD, from: 0 };
+const ages = new Map<number, Age>([[1, AGE1]]);
+export const registerAge = (a: Age) => { if (!ages.has(a.n)) ages.set(a.n, a); return ages.get(a.n)!; };
+export const ageOf = (n: number) => ages.get(n) ?? AGE1;
+export const ageOfId = (id: string) => { const m = /^(\d+)\//.exec(id); return m ? +m[1] : 1; };
+const idIn = (age: Age, local: string) => age.n === 1 ? local : `${age.n}/${local}`;
+export const bottomOf = (age: Age) => ({ id: idIn(age, BOTTOM), name: age.n === 1 ? BOTTOM_NAME : made(age).bottom });
+export const isBottom = (id: string) => id.endsWith(BOTTOM);
 
 // 32-bit hashing (FNV-1a, then a mix): the same numbers on every machine
 export function hash32(...parts: (string | number)[]): number {
@@ -55,28 +71,94 @@ export const RELICS: Relic[] = [
   { name: "pale key", from: 17, copies: 1 }, { name: "sun disc", from: 18, copies: 1 }, { name: "first feather", from: 18, copies: 1 },
   { name: "last candle", from: 19, copies: 1 },
 ];
+// Later deeps: the same shape (as many of each, as deep), with names made from the seed: a
+// material, deeper ones rarer, and a thing, deeper ones more often something to wear
+const MATERIAL = [
+  ["tin", "bone", "clay", "copper", "wax", "horn", "pewter", "flint"],
+  ["brass", "bronze", "silver", "jade", "amber", "iron", "glass", "ivory", "coral"],
+  ["obsidian", "frost", "ember", "moonstone", "salt", "ash", "gold", "pearl", "storm", "sunlit", "drowned", "starlit"],
+];
+const THING = {
+  none: ["dice", "whistle", "spoon", "cup", "comb", "button", "bead", "thimble", "seal", "figure", "chess knight", "top", "harp", "bell", "chart"],
+  head: ["crown", "circlet", "diadem", "helm", "hood", "mask", "coronet"],
+  neck: ["amulet", "torc", "pendant", "locket", "heart"],
+  back: ["cloak", "mantle", "shroud", "veil"],
+  hand: ["lantern", "candle", "orb", "sceptre", "ring", "key", "disc", "hourglass", "compass"],
+};
+const BOTTOMS = ["heart", "crown", "lamp", "mouth", "throne", "veil", "eye", "key", "root"];
+const madeCache = new Map<number, { relics: Relic[]; bottom: string }>();
+function made(age: Age) {
+  const had = madeCache.get(age.n); if (had) return had;
+  const R = (...p: (string | number)[]) => rnd(age.seed, "relic", ...p);
+  const used = new Set<string>();
+  const relics = RELICS.map((t, i) => {
+    const tier = t.from < 6 ? 0 : t.from < 11 ? 1 : 2;
+    const slots: (keyof typeof THING)[] = tier === 0 ? ["none", "none", "hand", "neck"] : tier === 1 ? ["none", "head", "neck", "hand", "back"] : ["head", "neck", "hand", "back"];
+    let name = "";
+    for (let k = 0; !name || used.has(name); k++) {
+      const slot = slots[Math.floor(R(i, k, "slot") * slots.length)], things = THING[slot], mats = MATERIAL[tier];
+      name = `${mats[Math.floor(R(i, k, "m") * mats.length)]} ${things[Math.floor(R(i, k, "t") * things.length)]}`;
+    }
+    used.add(name);
+    return { name, from: t.from, copies: t.copies };
+  });
+  const out = { relics, bottom: `${BOTTOMS[Math.floor(R("bottom") * BOTTOMS.length)]} of the ${ordinalWord(age.n)} deep` };
+  madeCache.set(age.n, out);
+  return out;
+}
+export const ordinalWord = (n: number) => ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth"][n] ?? `${n}th`;
+export const relicsOf = (age: Age): Relic[] => age.n === 1 ? RELICS : made(age).relics;
+// every relic kind there is or was, in every deep this machine knows of
+const kindNamed = (name: string) => { for (const a of ages.values()) { if (bottomOf(a).name === name) return { name, from: DEPTH, copies: 1, bottom: true }; const r = relicsOf(a).find(r => r.name === name); if (r) return r; } return null; };
 export type Rarity = "common" | "uncommon" | "scarce" | "rare" | "legendary" | "one";
-export const copiesOf = (name: string) => name === BOTTOM_NAME ? 1 : RELICS.find(r => r.name === name)?.copies ?? 1;
+export const copiesOf = (name: string) => kindNamed(name)?.copies ?? 1;
 export function rarityOf(name: string): Rarity {
-  if (name === BOTTOM_NAME) return "one";
-  const r = RELICS.find(r => r.name === name);
+  const r = kindNamed(name);
   if (!r) return "common";
+  if ("bottom" in r) return "one";
   return r.copies >= 4 ? "common" : r.copies === 3 ? "uncommon" : r.copies === 2 ? "scarce" : r.from < 15 ? "rare" : "legendary";
 }
+
+// ── wearing: what part of you a relic goes on, and its colour ──
+export type Slot = "head" | "neck" | "back" | "hand";
+const FIRST_SLOTS: Record<string, Slot> = {
+  "iron crown": "head", "frost crown": "head", "crown of ash": "head", "bronze mask": "head", "first feather": "head",
+  "black pearl": "neck", "obsidian heart": "neck", "amber drop": "neck", "jade beetle": "neck", "glass eye": "neck", "eye of the deep": "neck",
+  "moth lantern": "hand", "last candle": "hand", "sun disc": "hand", "silver hourglass": "hand", "pale key": "hand", "old key": "hand",
+  "brass compass": "hand", "copper ring": "hand", "ember ring": "hand", "drowned bell": "hand",
+};
+export function slotOf(name: string): Slot | null {
+  if (FIRST_SLOTS[name]) return FIRST_SLOTS[name];
+  const thing = name.replace(/ of the .*$/, "").split(" ").slice(1).join(" ") || name.split(" ")[0];
+  for (const slot of ["head", "neck", "back", "hand"] as Slot[]) if (THING[slot].includes(thing)) return slot;
+  if (/ of the /.test(name)) { const b = name.split(" ")[0]; return b === "crown" ? "head" : b === "veil" ? "back" : b === "lamp" || b === "key" ? "hand" : "neck"; }
+  return null;
+}
+const COLOR: Record<string, string> = {
+  tin: "#a9aeb3", bone: "#e6dcc4", clay: "#b5694a", copper: "#c77b45", wax: "#e8d39a", horn: "#9a8466", pewter: "#8f969c", flint: "#6d6a68",
+  brass: "#d4b04a", bronze: "#b0783c", silver: "#d8dde2", jade: "#5fae84", amber: "#e8a33a", iron: "#7c7f86", glass: "#bfe6ef", ivory: "#efe6cf", coral: "#ef7f6a",
+  obsidian: "#3a2f45", frost: "#bfe3ff", ember: "#ff7a3a", moonstone: "#cfd8ff", salt: "#f4f1ea", ash: "#8a8580", gold: "#f2c94c", pearl: "#f3ecf6", storm: "#6c7fa8", sunlit: "#ffd76a", drowned: "#3f8a8c", starlit: "#c7c2ff",
+  black: "#2a2a33", pale: "#eae6f2", moth: "#e8d9a0", last: "#fff1c9", sun: "#ffcf4a", first: "#ffffff", "crown of ash": "#8a8580", "eye of the deep": "#5fd0c8", obsidian_heart: "#4a2a55", jade_beetle: "#5fae84",
+};
+export const colorOf = (name: string) => COLOR[name] ?? COLOR[name.split(" ")[0]] ?? (/ of the /.test(name) ? "#7fe0d6" : "#d8c7a0");
+
 // which relics are on which floor: the copies of each spread over a few floors from where it starts
-const stockOf = (() => { let m: Map<number, string[]> | null = null; return (depth: number) => {
+const stocks = new Map<number, Map<number, string[]>>();
+const stockOf = (age: Age, depth: number) => {
+  let m = stocks.get(age.n);
   if (!m) {
     m = new Map();
     // each copy goes to the emptiest floor in its stretch, so no floor is crowded
-    for (const r of RELICS) for (let k = 0; k < r.copies; k++) {
+    for (const r of relicsOf(age)) for (let k = 0; k < r.copies; k++) {
       const cost = (d: number) => (m!.get(d)?.length ?? 0) + (m!.get(d)?.includes(r.name) ? 10 : 0) + (d - r.from) * 0.3;
       let best = r.from;
       for (let d = r.from; d < Math.min(DEPTH, r.from + Math.min(8, r.copies * 2)); d++) if (cost(d) < cost(best)) best = d;
       m.set(best, [...(m.get(best) ?? []), r.name]);
     }
+    stocks.set(age.n, m);
   }
   return m.get(depth) ?? [];
-}; })();
+};
 function pick<T extends { from: number; weight: number }>(list: T[], depth: number, u: number): T {
   // deeper floors lean away from what's been there since the top
   const pool = list.filter(x => x.from <= depth).map(x => ({ x, w: x.weight * (x.from >= depth - 4 ? 1 : 0.35) }));
@@ -90,8 +172,8 @@ function pick<T extends { from: number; weight: number }>(list: T[], depth: numb
 export type Grave = { by: string; depth: number; x: number; y: number; killedBy?: string; relics: string[] };
 // home: relic id -> who brought it up. ropes: the deepest floor anyone has climbed out of, and who:
 // their rope stays, so anyone can go straight down to it (and nobody further).
-export type State = { home: Map<string, string>; graves: Grave[]; rope: { depth: number; by: string } | null };
-export const EMPTY: State = { home: new Map(), graves: [], rope: null };
+export type State = { home: Map<string, string>; graves: Grave[]; rope: { depth: number; by: string } | null; age: Age };
+export const EMPTY: State = { home: new Map(), graves: [], rope: null, age: AGE1 };
 export const deepestStart = (s: State) => Math.max(1, s.rope?.depth ?? 1);
 
 // ── a floor ──
@@ -102,10 +184,10 @@ export const tileAt = (f: Floor, x: number, y: number) => (x < 0 || y < 0 || x >
 
 // The plan of a floor: the same for everyone, always
 type Plan = { tiles: number[]; rope: { x: number; y: number }; stairs: { x: number; y: number } | null; chests: { id: string; relic: string; x: number; y: number }[]; supplies: Thing[]; monsters: Monster[] };
-const plans = new Map<number, Plan>();
-export function plan(depth: number): Plan {
-  const had = plans.get(depth); if (had) return had;
-  const R = (...p: (string | number)[]) => rnd(WORLD, "floor", depth, ...p);
+const plans = new Map<string, Plan>();
+export function plan(depth: number, age: Age = AGE1): Plan {
+  const had = plans.get(`${age.n}:${depth}`); if (had) return had;
+  const R = (...p: (string | number)[]) => rnd(age.seed, "floor", depth, ...p);
   const tiles = new Array(FW * FH).fill(WALL);
   type Room = { x: number; y: number; w: number; h: number };
   const rooms: Room[] = [];
@@ -137,8 +219,8 @@ export function plan(depth: number): Plan {
   const take = () => { if (!free.length) return null; const i = Math.floor(R("place", k++) * free.length); return free.splice(i, 1)[0]; };
   const chests: Plan["chests"] = [];
   // at the bottom, in the farthest room: the one thing
-  if (bottom) chests.push({ id: BOTTOM, relic: BOTTOM_NAME, ...mid(far) });
-  stockOf(depth).forEach((name, i) => { const s = take(); if (s) chests.push({ id: `${depth}.${i}`, relic: name, ...s }); });
+  if (bottom) chests.push({ id: bottomOf(age).id, relic: bottomOf(age).name, ...mid(far) });
+  stockOf(age, depth).forEach((name, i) => { const s = take(); if (s) chests.push({ id: idIn(age, `${depth}.${i}`), relic: name, ...s }); });
   const supplies: Thing[] = [];
   if (R("draught") < 0.6 + depth * 0.01) { const s = take(); if (s) supplies.push({ kind: "draught", ...s }); }
   if (R("draught2") < depth * 0.02) { const s = take(); if (s) supplies.push({ kind: "draught", ...s }); }
@@ -153,17 +235,17 @@ export function plan(depth: number): Plan {
     monsters.push({ id: monsters.length, kind: kind.name, ...s, hp: kind.hp + Math.floor(depth / 7), awake: false });
   }
   const p = { tiles, rope, stairs, chests, supplies, monsters };
-  plans.set(depth, p);
+  plans.set(`${age.n}:${depth}`, p);
   return p;
 }
 
 // Every relic in the deep, where it was put
-export const allRelics = () => { const out: { id: string; name: string; depth: number }[] = []; for (let d = 1; d <= DEPTH; d++) for (const c of plan(d).chests) out.push({ id: c.id, name: c.relic, depth: d }); return out; };
-export const relicName = (id: string) => { const d = +id.split(".")[0]; return plan(d)?.chests.find(c => c.id === id)?.relic ?? "relic"; };
+export const allRelics = (age: Age = AGE1) => { const out: { id: string; name: string; depth: number }[] = []; for (let d = 1; d <= DEPTH; d++) for (const c of plan(d, age).chests) out.push({ id: c.id, name: c.relic, depth: d }); return out; };
+export const relicName = (id: string) => { const d = +id.replace(/^\d+\//, "").split(".")[0]; return plan(d, ageOf(ageOfId(id)))?.chests.find(c => c.id === id)?.relic ?? "relic"; };
 
 // A floor as you find it: the plan, with what others have done to it
 function floorOf(depth: number, state: State): Floor {
-  const p = plan(depth);
+  const p = plan(depth, state.age);
   const gone = new Set<string>([...state.home.keys(), ...state.graves.flatMap(g => g.relics)]);
   const things: Thing[] = [
     ...p.chests.map(c => ({ kind: "chest" as const, x: c.x, y: c.y, id: c.id, relic: c.relic, taken: gone.has(c.id), empty: state.home.get(c.id) ?? (gone.has(c.id) ? "-" : undefined) })),
@@ -236,8 +318,8 @@ export function step(run: Run, m: string): string[] {
         if (t.kind === "chest") {
           t.taken = true; run.carried.push(t.id!);
           const c = copiesOf(t.relic!);
-          ev.push(t.id === BOTTOM ? `In the chest: the ${BOTTOM_NAME}.` : c === 1 ? `In the chest: the ${t.relic}. There is only one.` : `In the chest: ${a(t.relic!)}, one of ${c}.`);
-          if (t.id === BOTTOM) for (const o of f.monsters) if (o.guard && o.hp > 0 && !o.awake) { o.awake = true; ev.push(`The ${o.kind} wakes.`); }
+          ev.push(isBottom(t.id!) ? `In the chest: the ${t.relic}.` : c === 1 ? `In the chest: the ${t.relic}. There is only one.` : `In the chest: ${a(t.relic!)}, one of ${c}.`);
+          if (isBottom(t.id!)) for (const o of f.monsters) if (o.guard && o.hp > 0 && !o.awake) { o.awake = true; ev.push(`The ${o.kind} wakes.`); }
         } else if (t.kind === "draught") { t.taken = true; run.hp = Math.min(MAX_HP, run.hp + 6); ev.push("You drink a draught."); }
         else if (t.kind === "whetstone") { t.taken = true; run.dmg++; ev.push("You sharpen your blade on a whetstone."); }
         else if (t.kind === "grave") {

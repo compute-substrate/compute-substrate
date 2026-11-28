@@ -17,7 +17,7 @@
 //
 // One ending per going-down, written by whoever went down, within END_WITHIN blocks. Records count in
 // the order they landed, so when two people bring up the same relic, the first one home has it.
-import { start, step, descend, atStairs, unpack, relicName, deepestStart, LAMP, DEPTH, TORCH, MAX_TORCHES, TORCH_LOGS, MAX_FOOD, type State, type Grave, type Start } from "./dungeon";
+import { start, step, descend, atStairs, unpack, relicName, deepestStart, LAMP, DEPTH, TORCH, MAX_TORCHES, TORCH_LOGS, MAX_FOOD, AGE1, AGE_BLOCKS, registerAge, bottomOf, type Age, type State, type Grave, type Start } from "./dungeon";
 import { eventOf, hourStart } from "../../games/events";
 
 export const GO = "deep.go", UP = "deep.up", FELL = "deep.fell", DOWN = "deep.down";
@@ -77,20 +77,34 @@ export function torchesFor(gos: Rec[], logs?: Logs): Map<string, number> {
   }
   return out;
 }
-export type Return = { id: string; go: string; by: string; at: number; height: number; depth: number; turns: number; relics: string[]; beaten: string[]; replay: Replay };
-export type Fall = Grave & { id: string; go: string; at: number; height: number; turns: number; replay: Replay };
+export type Return = { id: string; go: string; by: string; at: number; height: number; depth: number; turns: number; relics: string[]; beaten: string[]; replay: Replay; age: number };
+export type Fall = Grave & { id: string; go: string; at: number; height: number; turns: number; replay: Replay; age: number };
 export type History = {
   returns: Return[]; falls: Fall[];
   home: Map<string, { by: string; at: number; height: number; from: number }>; // relic id -> who brought it up, when, from which floor
-  firstTo: Map<number, { by: string; at: number }>;                            // floor -> first to reach it (and live or leave a grave)
-  deepest: number;
+  firstTo: Map<number, { by: string; at: number }>;                            // floor -> first to reach it in the deep as it is now
+  deepest: number;                                                             // the deepest anyone has been in the deep as it is now
+  ages: (Age & { ended?: { by?: string; height: number } })[];                 // every deep so far; the last is the one open now
+  ageAt: (height: number) => Age;
   stateAt: (height: number) => State;                                         // the deep as it stood at a height
   torches: Map<string, number>;                                                // going-down id -> torches it brought
   food: Map<string, number[]>;                                                 // going-down id -> the fish it brought
 };
 
 // The whole history of the deep, worked out from its records
-export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, logs?: Logs, cooked?: Food): Promise<History> {
+export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, logs?: Logs, cooked?: Food, tip?: number): Promise<History> {
+  // the deeps, in order: each opens when the last one's bottom comes up (from the block that landed
+  // in), or AGE_BLOCKS after it opened if nobody got there (from the block before)
+  const ages: (Age & { ended?: { by?: string; height: number } })[] = [{ ...AGE1 }];
+  const ageAt = (h: number): Age => { let a: Age = ages[0]; for (const x of ages) if (x.from <= h) a = x; return a; };
+  const open = (from: number, seed: string, ended: { by?: string; height: number }) => { ages[ages.length - 1].ended = ended; const a = { n: ages.length + 1, seed: `the deep|${seed.toLowerCase()}`, from }; registerAge(a); ages.push(a); };
+  const sinkTo = async (h: number) => {
+    for (let last = ages[ages.length - 1]; h >= last.from + AGE_BLOCKS; last = ages[ages.length - 1]) {
+      const from = last.from + AGE_BLOCKS, b = await block(from - 1).catch(() => null);
+      if (!b) return;
+      open(from, b.hash, { height: from - 1 });
+    }
+  };
   const torches = torchesFor(gos.filter(g => !g.pending), logs), food = foodFor(gos.filter(g => !g.pending), cooked);
   const goBy = new Map<string, Rec & { from: number }>();
   for (const g of gos) { const from = goFrom(g.text); if (from && g.author && !g.pending) goBy.set(g.id.toLowerCase(), { ...g, from }); }
@@ -101,14 +115,15 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     const home = new Map<string, string>();
     for (const x of homeAt) if (x.height <= h && !home.has(x.id)) home.set(x.id, x.by);
     // a relic lies in the last grave it fell into (unless it's been brought home)
-    const lies = new Map<string, Fall>();
+    const age = ageAt(h), lies = new Map<string, Fall>();
     for (const f of falls) if (f.height <= h) for (const id of f.relics) lies.set(id, f);
-    const graves = falls.filter(f => f.height <= h).map(f => ({ by: f.by, depth: f.depth, x: f.x, y: f.y, killedBy: f.killedBy, relics: f.relics.filter(id => lies.get(id) === f && !home.has(id)) }));
+    // graves and ropes belong to the deep they were left in
+    const graves = falls.filter(f => f.height <= h && f.age === age.n).map(f => ({ by: f.by, depth: f.depth, x: f.x, y: f.y, killedBy: f.killedBy, relics: f.relics.filter(id => lies.get(id) === f && !home.has(id)) }));
     let rope: State["rope"] = null;
-    for (const r of returns) if (r.height <= h && (!rope || r.depth > rope.depth)) rope = { depth: r.depth, by: r.by };
-    return { home, graves, rope };
+    for (const r of returns) if (r.height <= h && r.age === age.n && (!rope || r.depth > rope.depth)) rope = { depth: r.depth, by: r.by };
+    return { home, graves, rope, age };
   };
-  const done = new Set<string>(), firstTo = new Map<number, { by: string; at: number }>();
+  const done = new Set<string>(), firstAll = new Map<string, { by: string; at: number }>();
   const all = [...ends].filter(e => !e.pending && e.author).map(e => ({ e, p: parseEnd(e.text) })).filter(x => x.p) as { e: Rec; p: NonNullable<ReturnType<typeof parseEnd>> }[];
   all.sort((a, b) => a.e.height - b.e.height || a.e.id.localeCompare(b.e.id));
   for (const { e, p } of all) {
@@ -118,6 +133,7 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     const by = e.author!.toLowerCase();
     const b = await block(g.height + 1).catch(() => null);
     if (!b) continue;
+    await sinkTo(g.height);
     const st = stateAt(g.height);
     if (g.from > deepestStart(st)) continue; // nobody's rope went that deep yet
     const w = await startOf(g, block, torches.get(g.id.toLowerCase()) ?? 0, food.get(g.id.toLowerCase()) ?? []), seeds = [await seedOf(b.hash, g.id)], segments: string[] = [];
@@ -144,17 +160,26 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
       done.add(p.go);
       const taken = new Set(homeAt.map(x => x.id));
       const relics = run.carried.filter(id => !taken.has(id)), beaten = run.carried.filter(id => taken.has(id));
-      for (const id of relics) homeAt.push({ id, by, at: e.time, height: e.height, from: +id.split(".")[0] });
-      returns.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, depth: run.deepest, turns: run.turn, relics, beaten, replay });
+      for (const id of relics) homeAt.push({ id, by, at: e.time, height: e.height, from: +id.replace(/^\d+\//, "").split(".")[0] });
+      returns.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, depth: run.deepest, turns: run.turn, relics, beaten, replay, age: st.age.n });
+      // the bottom of the deep that's open now, brought up: it falls in, and a new one opens
+      if (relics.includes(bottomOf(st.age).id)) {
+        await sinkTo(e.height);
+        const nb = st.age.n === ages[ages.length - 1].n ? await block(e.height).catch(() => null) : null;
+        if (nb) open(e.height + 1, nb.hash, { by, height: e.height });
+      }
     } else if (p.kind === "fell" && (run.over === "dead" || run.over === "dark")) {
       done.add(p.go);
-      falls.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, turns: run.turn, depth: run.floor.depth, x: run.x, y: run.y, killedBy: run.killedBy, relics: run.carried.filter(id => !homeAt.some(x => x.id === id)), replay });
+      falls.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, turns: run.turn, depth: run.floor.depth, x: run.x, y: run.y, killedBy: run.killedBy, relics: run.carried.filter(id => !homeAt.some(x => x.id === id)), replay, age: st.age.n });
     } else continue;
-    for (let d = run.from; d <= run.deepest; d++) if (!firstTo.has(d)) firstTo.set(d, { by, at: e.time });
+    for (let d = run.from; d <= run.deepest; d++) if (!firstAll.has(`${st.age.n}:${d}`)) firstAll.set(`${st.age.n}:${d}`, { by, at: e.time });
   }
+  if (tip !== undefined) await sinkTo(tip);
+  const now = ages[ages.length - 1].n, firstTo = new Map<number, { by: string; at: number }>();
+  for (const [k, v] of firstAll) { const [a, d] = k.split(":").map(Number); if (a === now) firstTo.set(d, v); }
   const home = new Map<string, { by: string; at: number; height: number; from: number }>();
   for (const x of homeAt) if (!home.has(x.id)) home.set(x.id, x);
-  return { returns, falls, home, firstTo, deepest: Math.max(0, ...firstTo.keys()), stateAt, torches, food };
+  return { returns, falls, home, firstTo, deepest: Math.max(0, ...firstTo.keys()), stateAt, torches, food, ages, ageAt };
 }
 
 export { relicName };

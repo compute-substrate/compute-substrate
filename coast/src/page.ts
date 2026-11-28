@@ -6,7 +6,8 @@ import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index"
 import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN, type TreeKind } from "./world";
 import { TORCH_LOGS } from "../../deep/src/dungeon";
 import { rarity, FISH, type Catch } from "./fish";
-import { createScene, drawMap, tintRGB, type Person } from "./scene";
+import { createScene, drawMap, tintRGB, standOf, type Person } from "./scene";
+import { copiesOf, ageOfId, ordinalWord } from "../../deep/src/dungeon";
 import { fishImage } from "./fishart";
 import * as R from "./rules";
 import { keepSafe } from "../../games/keepsafe";
@@ -50,7 +51,7 @@ const block = (h: number) => {
 
 let W: World | null = null;
 let tip = 0, sitRecs: R.Rec[] = [], chopRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;
-let picked: { x: number; y: number } | null = null, sitting = false; // sitting: a sit on its way out
+let picked: { x: number; y: number } | null = null, sitting = false, inspecting: string | null = null; // sitting: a sit on its way out
 const scene = createScene($("scene") as HTMLCanvasElement, R.world);
 
 const OFFLINE = "Couldn't reach the network just now. It tries again by itself.";
@@ -90,16 +91,18 @@ const active = (s?: { height: number; end: number }) => !!s && s.end > s.height 
 // torches you have for Lamplight: what your logs make, less what your descents took
 const torchesHave = () => Math.max(0, Math.floor((C?.logsOf(mine, tip) ?? 0) / TORCH_LOGS) - (W?.gos ?? []).filter(g => g.author?.toLowerCase() === mine).reduce((n, g) => n + (W!.deep.torches.get(g.id.toLowerCase()) ?? 0), 0));
 const RED = [216, 72, 58] as any;
+// everyone in their own colours, wearing what they've earned (the same look as in Lamplight)
+const dressed = (p: Person): Person => { const look = W?.look(p.key!); return look ? { ...p, look, color: look.coat } : { ...p, color: tintRGB(p.key!) }; };
 function people(): Person[] {
   const out: Person[] = [];
   const latestOf = (by: string) => [...(C?.sittings ?? []), ...(C?.choppings ?? [])].filter(x => x.by === by && x.valid).sort((x, y) => y.height - x.height)[0];
   for (const s of [...(C?.sittings ?? []), ...(C?.choppings ?? [])]) if (s.valid && s.end >= tip && s.height < tip && latestOf(s.by) === s)
-    out.push({ cape: R.levelFor(C!.xpOf(s.by, tip)) >= 99 || R.levelFor(C!.wcXpOf(s.by, tip)) >= 99, key: s.by, spot: s.spot, self: s.by === mine, color: s.by === mine ? RED : tintRGB(s.by), chop: "tree" in s });
+    out.push(dressed({ key: s.by, spot: s.spot, self: s.by === mine, color: RED, chop: "tree" in s }));
   const p = pending();
   if (p) {
     const sp = (R.parseSit(p.text) ?? R.parseChop(p.text))!;
     out.splice(0, out.length, ...out.filter(x => !x.self));
-    out.push({ cape: myLevel() >= 99 || myWcLevel() >= 99, key: mine, spot: { x: sp.x, y: sp.y }, self: true, color: RED, chop: !!R.parseChop(p.text) });
+    out.push(dressed({ key: mine, spot: { x: sp.x, y: sp.y }, self: true, color: RED, chop: !!R.parseChop(p.text) }));
   }
   return out;
 }
@@ -167,6 +170,15 @@ async function update() {
   if (c && !haulOpen && tip > seenOf(c) + 3 && tip <= c.end + R.KEEP_WITHIN && seenOf(c) < c.end && R.logsBy(c, Math.min(tip, c.end)) > R.logsBy(c, seenOf(c))) {
     shownWc = 0;
     return openWoodHaul(c, seenOf(c), Math.min(tip, c.end));
+  }
+  if (inspecting) {
+    const k = inspecting, l = W?.look(k), total = [C?.xpOf(k, tip) ?? 0, C?.wcXpOf(k, tip) ?? 0, C?.cookXpOf(k, tip) ?? 0].reduce((n, x) => n + R.levelFor(x), 0);
+    const many = (W?.deep.ages.length ?? 1) > 1;
+    const pieces = Object.values(l?.wear ?? {}).map(p => p!.cape ? `the ${p!.name}` : (() => { const c = copiesOf(p!.name); return `${c === 1 ? "the" : a(p!.name).split(" ")[0]} ${p!.name}${c === 1 ? ", the only one" : `, one of ${c}`}${many ? `, from the ${ordinalWord(ageOfId(p!.id))} deep` : ""}`; })());
+    const wearing = pieces.length ? ` Wearing ${pieces.length > 1 ? `${pieces.slice(0, -1).join("; ")} and ${pieces[pieces.length - 1]}` : pieces[0]}.` : "";
+    bar(`look${k}`, `<div class="text"><b>${esc(Who(k))}.</b> <span>Total level ${total}.${esc(wearing)}</span></div><button class="quiet" id="lookdone">Close</button>`);
+    $("lookdone").onclick = () => { inspecting = null; update(); };
+    return;
   }
   if (sitting) { bar("sitting", `<div class="text"><b class="working">On your way</b> <span>Getting ready.</span></div>`); return; }
   if (p) {
@@ -465,6 +477,10 @@ function closeHaul() { $("haul").classList.remove("on"); setTimeout(() => { $("h
 // ── choosing a spot ──
 ($("scene") as HTMLCanvasElement).addEventListener("click", e => {
   const t = scene.at(e.clientX, e.clientY);
+  // someone there: a closer look at them
+  const at = people().find(q => { const st = standOf(R.world, q); return st.x === t.x && st.y === t.y; });
+  if (at) { inspecting = at.key!; return update(); }
+  inspecting = null;
   if (sitting || pending()) return;
   picked = castable(R.world, t.x, t.y) || R.world.tree(t.x, t.y) ? t : null;
   update();

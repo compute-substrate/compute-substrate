@@ -1,6 +1,7 @@
 // The deep as a small pixel scene: the floor you're on, what your lamp reaches, and what you've seen
 // before by its light. Flat colours, low resolution, scaled up crisp. Drawn from the run alone.
 import { FW, FH, FLOOR, tileAt, lightOf, hash32 as hash, type Run } from "./dungeon";
+import type { Look } from "../../games/look";
 
 export const T = 16, VW = 13, VH = 9; // the view: part of the floor, following you
 type RGB = string;
@@ -59,6 +60,27 @@ export function createScene(canvas: HTMLCanvasElement) {
     rect(ox + 1, ty * T + T - 2, w - 2, 1, "rgba(0,0,0,.35)");
     s.map.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== " ") rect(ox + x, oy + y, 1, 1, s.pal[ch]); }));
   };
+  // you, in your own colours, wearing what you've brought up (the same look as at Stillwater)
+  let look: Look | null = null;
+  const rgb = (c: [number, number, number]) => `rgb(${c.join(",")})`;
+  const dim = (h: string, k: number) => { const n = parseInt(h.slice(1), 16); return `rgb(${Math.round((n >> 16) * k)},${Math.round(((n >> 8) & 255) * k)},${Math.round((n & 255) * k)})`; };
+  function you(tx: number, ty: number, now: number) {
+    const ox = tx * T + 4, oy = ty * T + 4, P = (x: number, y: number, c: string) => rect(ox + x, oy + y, 1, 1, c);
+    const w = look?.wear ?? {};
+    if (w.back) { const c = w.back.cape ?? w.back.color; for (let y = 4; y < 10; y++) { P(0, y, y === 9 ? dim(c, 0.6) : c); P(1, y, c); } }
+    if (look) { SPRITES.you.pal.h = rgb(look.hat); SPRITES.you.pal.c = rgb(look.coat); }
+    sprite("you", tx, ty);
+    if (w.back) for (let x = 1; x < 6; x++) P(x, 4, w.back.cape ?? w.back.color);
+    if (w.head) {
+      const c = w.head.color, n = w.head.name;
+      if (/mask/.test(n)) { for (let x = 2; x < 6; x++) P(x, 2, c); P(3, 3, c); P(5, 3, c); }
+      else if (/helm|hood/.test(n)) { for (let x = 2; x < 6; x++) P(x, 0, c); for (let x = 1; x < 7; x++) P(x, 1, dim(c, 0.8)); }
+      else if (/feather/.test(n)) { P(2, -1, c); P(1, -2, c); P(1, -3, c); P(0, -4, c); }
+      else { for (let x = 2; x < 6; x++) P(x, -1, c); P(2, -2, c); P(5, -2, c); if (/crown|diadem|coronet/.test(n)) { P(3, -3, c); P(4, -2, c); } }
+    }
+    if (w.neck) { P(3, 5, w.neck.color); P(4, 5, w.neck.color); P(3, 6, dim(w.neck.color, 0.75)); }
+    if (w.hand) { rect(ox - 1, oy + 6, 2, 3, w.hand.color); P(-1, 5, dim(w.hand.color, 0.6)); if (/lantern|candle|orb|disc|lamp/.test(w.hand.name)) { const g = ctx.createRadialGradient(ox, oy + 7, 0, ox, oy + 7, 9); g.addColorStop(0, `rgba(255,240,200,${0.25 + Math.sin(now / 300) * 0.06})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(ox - 10, oy - 3, 20, 20); } }
+  }
   let run: Run | null = null, seen = new Set<string>(), hurtAt = 0, raf = 0;
   // ghosts: people who went through this floor before, walking it again exactly as they did
   let ghosts: Ghost[] = [], heads: { key: string; name: string; x: number; y: number }[] = [];
@@ -127,7 +149,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       ctx.globalAlpha = 1;
       heads.push({ key: g.key, name: g.name, x: (x * T + 8 - o.x) / (VW * T), y: (y * T + 2 - o.y) / (VH * T) });
     });
-    sprite("you", run.x, run.y);
+    you(run.x, run.y, now);
     // the lamp's warm light, flickering a little
     // (a torch: bigger, warmer, and it dances more)
     const torch = run.torch > 0, cx = run.x * T + 8, cy = run.y * T + 8;
@@ -145,6 +167,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     // show a run; `seen` is everything the lamp has reached on this floor
     show(r: Run | null, s: Set<string>) { run = r; seen = s; },
     setGhosts(g: Ghost[]) { ghosts = g; },
+    setLook(l: Look | null) { look = l; },
     heads: () => heads,
     hurt() { hurtAt = performance.now(); },
     // the square under a point on the canvas (in CSS pixels)

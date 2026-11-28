@@ -3,7 +3,7 @@
 // leave your name where you fell (a post). Anyone can replay the moves, so every relic belongs to
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
 import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
-import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf, copiesOf, RELICS, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, BOTTOM, BOTTOM_NAME, EMPTY, type Run } from "./dungeon";
+import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf, copiesOf, relicsOf, bottomOf, isBottom, ordinalWord, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { sound } from "../../games/sound";
@@ -25,7 +25,7 @@ const Who = (a?: string) => { const w = who(a); return w[0].toUpperCase() + w.sl
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const day = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 const list = (xs: string[]) => xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
-const the = (id: string) => id === BOTTOM ? `the ${BOTTOM_NAME}` : relicName(id);
+const the = (id: string) => isBottom(id) ? `the ${relicName(id)}` : relicName(id);
 // which one of its kind a relic is, in the order they came up: "bone dice, the 2nd of 4"
 function nthOf(id: string) {
   const name = relicName(id), same = [...(hist?.home.entries() ?? [])].filter(([i]) => relicName(i) === name).sort((a, b) => a[1].height - b[1].height || a[0].localeCompare(b[0]));
@@ -67,6 +67,7 @@ async function refresh() {
     tip = W.tip; gos = W.gos; ends = W.ends; hist = W.deep;
     banner($("news"), W.messages, tip, a => who(a));
     $("sleepsign").hidden = W.eventNow !== "sleep";
+    scene.setLook(W.look(mine));
     $("sleepsign").title = "For this hour, monsters won't stir until you're right beside them.";
     await sync(); drawTab();
     keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: !!myGo() });
@@ -201,14 +202,17 @@ async function sync() {
 }
 
 // up here, before going down: the first floor, all of it seen
-const doorway = (() => { const run = start("the way down"), seen = new Set<string>(); for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) if (tileAt(run.floor, x, y) === FLOOR || tileAt(run.floor, x, y + 1) === FLOOR) seen.add(`${x},${y}`); return { run, seen }; })();
+let doorwayAge = 0;
+const doorwayOf = () => { const st = hist?.stateAt(tip) ?? EMPTY; if (st.age.n !== doorwayAge) { doorwayAge = st.age.n; doorway = makeDoorway(st); } return doorway; };
+const makeDoorway = (st: typeof EMPTY) => { const run = start("the way down", { ...st, graves: [], rope: null }), seen = new Set<string>(); for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) if (tileAt(run.floor, x, y) === FLOOR || tileAt(run.floor, x, y + 1) === FLOOR) seen.add(`${x},${y}`); return { run, seen }; };
+let doorway = makeDoorway(EMPTY);
 
 // the line about everyone: how deep, how much is still down there
 
 function bar(html: string) { $("bar").innerHTML = html; }
 function render() {
   const r = here?.run;
-  if (r && state !== "none") scene.show(r, here!.seen); else scene.show(doorway.run, doorway.seen);
+  if (r && state !== "none") scene.show(r, here!.seen); else { const d = doorwayOf(); scene.show(d.run, d.seen); }
   drawHud(r && state === "down" ? r : null);
   scene.setGhosts(ghostsFor(r && state !== "none" ? r.floor.depth : 1));
   $("log").innerHTML = here ? here.log.slice(-6).reverse().map((l, i) => `<li${i ? "" : ` class="new"`}>${esc(named(l))}</li>`).join("") : "";
@@ -265,7 +269,8 @@ function tracksOf(id: string, by: string, r: R.Replay, fell: boolean) {
   return out;
 }
 function ghostsFor(depth: number): Ghost[] {
-  const ends = [...(hist?.returns ?? []).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: false, h: x.height, go: x.go })), ...(hist?.falls ?? []).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: true, h: x.height, go: x.go }))]
+  const age = (here?.run ?? doorwayOf().run).state.age.n;
+  const ends = [...(hist?.returns ?? []).filter(x => x.age === age).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: false, h: x.height, go: x.go })), ...(hist?.falls ?? []).filter(x => x.age === age).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: true, h: x.height, go: x.go }))]
     .filter(e => e.go !== here?.go.toLowerCase()).sort((a, b) => b.h - a.h).slice(0, 40);
   const out: Ghost[] = [];
   for (const e of ends) { const t = tracksOf(e.id, e.by, e.r, e.fell).get(depth); if (t && t.steps.length > 1) out.push({ key: t.key, name: who(e.by), steps: t.steps, end: t.end }); if (out.length >= 6) break; }
@@ -340,8 +345,9 @@ const dayShort = (t: number) => new Date(t * 1000).toLocaleDateString([], { day:
 function drawTab() {
   if ($("recordsview").hidden) return;
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
-  const h = hist, now = h?.stateAt(Infinity), relics = allRelics();
-  const eye = h?.home.get(BOTTOM);
+  const h = hist, now = h?.stateAt(Infinity), age = now?.age ?? EMPTY.age, relics = allRelics(age);
+  // which deep this is, once there's been more than one
+  $("which").textContent = age.n > 1 ? `The ${ordinalWord(age.n)} deep. ${(h?.ages ?? []).slice(0, -1).map(a => a.ended?.by ? `${cap(ordinalWord(a.n))} fell in when ${Who(a.ended.by)} brought up the ${bottomOf(a).name}.` : `${cap(ordinalWord(a.n))} sank.`).join(" ")}` : "";
   const rank = (i: number) => `<td class="rank r${i + 1}">${i + 1}</td>`;
   const dot = (name: string) => `<span class="dot ${rarityOf(name)}"></span>`;
   if (tab === "players") {
@@ -356,7 +362,7 @@ function drawTab() {
       `<tr${a === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(a))}</td><td>${p.deepest}</td><td>${p.relics}</td><td>${p.ups + p.graves}</td><td>${p.graves}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has gone down yet. The first name here is still free.</p>`;
   } else if (tab === "relics") {
     // every kind of relic, deepest first: how many there are, how many have been found, and by whom
-    const kinds = [...RELICS.map(r => r.name), BOTTOM_NAME].map(name => {
+    const kinds = [...relicsOf(age).map(r => r.name), bottomOf(age).name].map(name => {
       const ids = relics.filter(r => r.name === name), floors = [...new Set(ids.map(r => r.depth))].sort((a, b) => a - b);
       const up = ids.filter(r => h?.home.has(r.id)).map(r => h!.home.get(r.id)!).sort((a, b) => a.height - b.height);
       return { name, ids, floors, up };
@@ -365,13 +371,13 @@ function drawTab() {
       const one = k.ids.length === 1, lies = one && now?.graves.find(g => g.relics.includes(k.ids[0].id));
       const holders = one ? (k.up[0] ? esc(Who(k.up[0].by)) : lies ? `<span class="muted">In ${esc(who(lies.by))}'s grave</span>` : `<span class="muted">Still down there</span>`) : k.up[0] ? esc(Who(k.up[0].by)) : `<span class="muted">Nobody yet</span>`;
       const mineToo = k.up.some(u => u.by === mine);
-      return `<tr class="${k.up.length ? "" : "unclaimed"}${mineToo ? " me" : ""}"><td class="l name">${dot(k.name)}${esc(k.name === BOTTOM_NAME ? `The ${BOTTOM_NAME}` : cap(k.name))}</td><td>${k.floors.length > 1 ? `${k.floors[0]} to ${k.floors[k.floors.length - 1]}` : k.floors[0]}</td><td>${k.up.length} of ${k.ids.length}</td><td class="l name">${holders}</td></tr>`;
+      return `<tr class="${k.up.length ? "" : "unclaimed"}${mineToo ? " me" : ""}"><td class="l name">${dot(k.name)}${esc(k.name === bottomOf(age).name ? `The ${k.name}` : cap(k.name))}</td><td>${k.floors.length > 1 ? `${k.floors[0]} to ${k.floors[k.floors.length - 1]}` : k.floors[0]}</td><td>${k.up.length} of ${k.ids.length}</td><td class="l name">${holders}</td></tr>`;
     }).join("")}</tbody></table>`;
   } else {
     // floor by floor: who got there first, what's left, who lies there
     const rows: string[] = [];
     for (let d = 1; d <= DEPTH; d++) {
-      const first = h?.firstTo.get(d), chests = plan(d).chests, left = chests.filter(c => !h?.home.has(c.id)).length, graves = (h?.falls ?? []).filter(f => f.depth === d).length;
+      const first = h?.firstTo.get(d), chests = plan(d, age).chests, left = chests.filter(c => !h?.home.has(c.id)).length, graves = (h?.falls ?? []).filter(f => f.depth === d && f.age === age.n).length;
       rows.push(`<tr class="${first ? "" : "unclaimed"}"><td>${d}${d === DEPTH ? ` <span class="muted">bottom</span>` : ""}</td><td class="l name">${first ? esc(Who(first.by)) : `<span class="muted">Nobody yet</span>`}${now?.rope?.depth === d ? ` <span class="tag">rope</span>` : ""}</td><td>${first ? esc(dayShort(first.at)) : ""}</td><td>${left} of ${chests.length}</td><td>${graves || ""}</td></tr>`);
     }
     $("tabview").innerHTML = `<table><thead><tr><th>Floor</th><th class="l">First there</th><th>When</th><th>Relics left</th><th>Deaths</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;

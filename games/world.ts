@@ -3,7 +3,8 @@
 // records, masteries and the deepest anyone has been.
 import * as Coast from "../coast/src/rules";
 import * as Deep from "../deep/src/rules";
-import { relicName, copiesOf, BOTTOM, BOTTOM_NAME } from "../deep/src/dungeon";
+import { relicName, copiesOf, isBottom, ordinalWord } from "../deep/src/dungeon";
+import { lookOf, type Look } from "./look";
 import { rarity } from "../coast/src/fish";
 import { eventOf, hourStart, HOUR, type WorldEvent } from "./events";
 
@@ -33,6 +34,8 @@ export type World = {
   // the cooked fish someone would bring if they went down now
   foodNow: (who: string) => number[];
   cooking: (who: string, at?: number) => number;
+  // how someone looks, in both games: their colours, what they've brought up and wear, their capes
+  look: (who: string) => Look;
   messages: Message[]; eventNow: WorldEvent; eventOf: (h: number) => Promise<WorldEvent>;
 };
 export const MASTERY = [50, 75, 90, 99];
@@ -50,7 +53,7 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
   const ends = [...ups, ...falls, ...downs];
   const cooking = (who: string, at = tip) => Coast.levelFor(coast.cookXpOf(who.toLowerCase(), at));
   const food = (who: string, at: number) => coast.foodOf(who.toLowerCase(), at).map(c => ({ sit: c.sit, height: c.height, heal: c.heal }));
-  const deep = await Deep.history(gos, ends, block, logs, food);
+  const deep = await Deep.history(gos, ends, block, logs, food, tip);
   const foodNow = (who: string) => Deep.foodFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: Math.max(tip + 1, 0), time: 0, author: who }], food).get("0x" + "f".repeat(64)) ?? [];
   const torchesNow = (who: string) => Deep.torchesFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: tip + 1, time: 0, author: who }], logs).get("0x" + "f".repeat(64)) ?? 0;
   const evAt = async (h: number) => { const b = await block(hourStart(h)).catch(() => null); return b ? eventOf(b.hash) : null; };
@@ -80,10 +83,19 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
     messages.push({ height: r?.height ?? 0, game: "lamplight", text: `@${x.by} reached floor ${d}, deeper than anyone.`, big: d >= 15 });
   }
   for (const [id, x] of deep.home) if (copiesOf(relicName(id)) === 1)
-    messages.push({ height: x.height, game: "lamplight", big: true, text: id === BOTTOM ? `@${x.by} brought up the ${BOTTOM_NAME}. There is only one, and it is theirs.` : `@${x.by} brought up the ${relicName(id)}, the only one.` });
+    messages.push({ height: x.height, game: "lamplight", big: true, text: isBottom(id) ? `@${x.by} brought up the ${relicName(id)}. There is only one, and it is theirs.` : `@${x.by} brought up the ${relicName(id)}, the only one.` });
+  // a deep falling in (or sinking), and the next one opening
+  for (const a of deep.ages.slice(1)) messages.push({ height: a.from, game: "lamplight", big: true, text: deep.ages[a.n - 2].ended?.by ? `The ${ordinalWord(a.n - 1)} deep fell in. The ${ordinalWord(a.n)} deep is open.` : `The ${ordinalWord(a.n - 1)} deep sank. The ${ordinalWord(a.n)} deep is open.` });
   // (the hours when something's on, a shoal or a sleeping deep, show in the games themselves, not here)
   messages.sort((a, b) => b.height - a.height);
-  return { tip, sits, keeps, says, chops, gos, ends, coast, deep, fishing, woodcutting, torchesNow, foodNow, cooking, messages, eventNow: await evAt(tip), eventOf: evAt };
+  const looks = new Map<string, Look>();
+  const look = (who: string) => {
+    const w = who.toLowerCase(), had = looks.get(w); if (had) return had;
+    const owned = [...deep.home].filter(([, x]) => x.by === w).map(([id, x]) => [id, x.height] as [string, number]);
+    const l = lookOf(w, owned, { fishing: fishing(w), woodcutting: woodcutting(w), cooking: cooking(w) });
+    looks.set(w, l); return l;
+  };
+  return { tip, sits, keeps, says, chops, gos, ends, coast, deep, fishing, woodcutting, torchesNow, foodNow, cooking, look, messages, eventNow: await evAt(tip), eventOf: evAt };
 }
 
 // The banner over a game: the newest world message, standing still. A new one slides in once.

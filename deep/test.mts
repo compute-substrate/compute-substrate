@@ -169,6 +169,19 @@ const fg = [goRec(201, 9010, alice), goRec(202, 9300, alice), goRec(203, 9301, a
 const ff = R.foodFor(fg, dishes);
 ok(ff.get(fg[0].id.toLowerCase())!.length === 4 && ff.get(fg[1].id.toLowerCase())!.length === MAX_FOOD && ff.get(fg[2].id.toLowerCase())!.length === 0, "each going-down takes what's cooked and not yet taken, up to six");
 ok((await R.startOf(goRec(205, 9000, alice), block, 2, [9])).food?.join() === "9", "a descent starts with what it brought");
+// ages: when nobody reaches the bottom, the deep sinks after AGE_BLOCKS and a new one opens, with
+// new floors and new relics; the first deep stays exactly as it was
+const { AGE_BLOCKS, AGE1, relicsOf, bottomOf, slotOf, colorOf } = await import("./src/dungeon.ts");
+const sunk = await R.history([], [], block, undefined, undefined, AGE_BLOCKS * 2 + 5);
+ok(sunk.ages.length === 3 && sunk.ages[1].from === AGE_BLOCKS && sunk.ageAt(AGE_BLOCKS - 1).n === 1 && sunk.ageAt(AGE_BLOCKS).n === 2, "a deep nobody reaches the bottom of sinks, and the next opens");
+const a2 = sunk.ages[1], names2 = relicsOf(a2).map(r => r.name);
+ok(new Set(names2).size === names2.length && names2.join() !== relicsOf(AGE1).map(r => r.name).join() && allRelics(a2).length === allRelics().length && allRelics(a2).every(r => r.id.startsWith("2/")), `the second deep: new relics, as many (${names2.slice(-3).join(", ")}; at the bottom, the ${bottomOf(a2).name})`);
+ok(plan(5, a2).tiles.join() !== plan(5).tiles.join() && relicName(allRelics(a2)[3].id) === allRelics(a2)[3].name, "new floors too, and every relic still knows its name");
+ok(slotOf("frost crown") === "head" && slotOf("black pearl") === "neck" && slotOf("moth lantern") === "hand" && slotOf("bone dice") === null && relicsOf(a2).filter(r => r.from >= 11).every(r => slotOf(r.name)) && colorOf("frost crown") !== colorOf("crown of ash"), "relics you can wear: head, neck, back or hand; the deepest always wearable");
+const { lookOf } = await import("../games/look.ts");
+const lk = lookOf(alice, [["15.0", 100], ["1.0", 50]], { fishing: 99, woodcutting: 10, cooking: 1 });
+ok(lookOf(alice, [], {}).coat.join() === lookOf(alice, [], {}).coat.join() && lookOf(alice, [], {}).coat.join() !== lookOf(eve, [], {}).coat.join(), "everyone's own colours, from their key, the same everywhere");
+ok(lk.wear.back?.name === "fishing cape" && Object.keys(lk.wear).length >= 1, `what they wear: ${Object.values(lk.wear).map(p => p!.name).join(", ")}`);
 ok(MOVES.length === 7 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "and the small things");
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all deep checks passed");
