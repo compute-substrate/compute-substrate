@@ -12,6 +12,7 @@ for (const [dir, name] of [["../coast", "stillwater"], ["../deep", "lamplight"]]
 }
 cpSync("site/index.html", "out/index.html");
 cpSync("site/fathom.svg", "out/fathom.svg");
+cpSync("site/card.png", "out/card.png"); // the preview card when the link is shared
 // the hiscores: one page for the whole world
 await build({ entryPoints: ["hiscores/page.ts"], bundle: true, format: "esm", minify: true, target: "es2022", outfile: "out/hiscores/page.js", nodePaths: ["../app/resolver/node_modules", "../kit/node_modules"], logLevel: "warning" });
 cpSync("hiscores/index.html", "out/hiscores/index.html");
