@@ -1,4 +1,4 @@
-// The deep: one dungeon for everyone. Go down (a post), from the top or down the deepest rope; play
+// Lamplight: one dungeon for everyone. Go down (a post), from the top or down the deepest rope; play
 // it here at your own pace; climb out with what you found and post your way back up, or fall and
 // leave your name where you fell (a post). Anyone can replay the moves, so every relic belongs to
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.

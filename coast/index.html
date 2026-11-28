@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>The coast</title>
-<meta name="description" content="A coast everyone fishes together. Sit down for an hour or the night, and every block is a cast. Your fishing level grows while you're away; what you keep is yours for good, numbered and checkable by anyone.">
+<title>Stillwater</title>
+<meta name="description" content="Stillwater: a coast everyone fishes together. Sit down for an hour or the night, and every block is a cast. Your fishing level grows while you're away; what you keep is yours for good, numbered and checkable by anyone.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <!-- coast: one shore everyone fishes, drawn from a seed. Sitting and keeping are records; what bit,
      and everyone's fishing level, is worked out from the blocks by anyone (src/rules.ts). -->
@@ -28,11 +28,11 @@
   .stage { position: relative; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.18); background: #1c3a52; }
   #scene { width: 100%; height: auto; display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: crosshair; }
   #openmap { position: absolute; top: 10px; right: 10px; background: rgba(12,22,28,.6); color: var(--foam); padding: 5px 12px; font-size: 13px; font-weight: 500; }
-  .hud { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border-radius: 999px; background: rgba(12,22,28,.62); color: var(--foam); }
-  .hud .badge { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: #0d1a20; border: 2px solid var(--gold); font: 700 13px Georgia, serif; color: var(--gold); }
-  .hud .what { display: flex; flex-direction: column; gap: 3px; font: 600 10px Georgia, serif; letter-spacing: .14em; text-transform: uppercase; color: #c9d3d0; }
-  .hud .track { width: 92px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.15); overflow: hidden; }
-  .hud .track i { display: block; height: 100%; background: var(--gold); transition: width .6s ease; }
+  .hud { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 9px; padding: 5px 10px 5px 5px; border-radius: 3px; background: rgba(12,22,28,.78); color: var(--foam); box-shadow: inset 0 0 0 2px rgba(43,70,82,.9); }
+  .hud .badge { min-width: 28px; height: 28px; padding: 0 4px; border-radius: 2px; display: grid; place-items: center; background: var(--gold); color: #1a1408; font: 800 14px -apple-system, "Segoe UI", Inter, sans-serif; box-shadow: inset 0 -3px 0 #b88a32; }
+  .hud .what { display: flex; flex-direction: column; gap: 4px; font: 800 9px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .2em; text-transform: uppercase; color: #c9d3d0; }
+  .hud .track { width: 90px; height: 6px; background: #0a1317; padding: 1px; }
+  .hud .track i { display: block; height: 100%; background: var(--gold); transition: width .6s steps(10); }
   .bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--sea); color: var(--foam); font-size: 14px; min-height: 52px; }
   .bar .text { flex: 1; min-width: 0; }
   .bar .text span { color: #a8b3b0; }
@@ -50,48 +50,52 @@
   #said:empty { display: none; }
   #said button { background: none; color: inherit; padding: 0; text-decoration: underline; font-weight: 500; font-size: 13px; }
 
-  /* the haul: coming back to the water */
-  .haul { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); background: rgba(6,12,16,0); transition: background .3s; overflow-y: auto; }
-  .haul.on { background: rgba(6,12,16,.72); backdrop-filter: blur(3px); }
-  .haulcard { width: min(720px, 100%); background: linear-gradient(180deg, #1b3440, #11222a); color: var(--foam); border: 1px solid #2e4d5a; border-radius: 18px; padding: 26px 26px 20px; box-shadow: 0 30px 80px rgba(0,0,0,.5); transform: translateY(24px) scale(.98); opacity: 0; transition: transform .4s cubic-bezier(.2,.8,.2,1), opacity .3s; text-align: center; }
+  /* the haul: coming back to the water. Drawn like the game: flat colours, square edges, a
+     pixel border, steps instead of smooth glows */
+  .px { box-shadow: 0 0 0 2px #0a1317, inset 0 0 0 2px #2b4652; border-radius: 3px; }
+  .haul { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); background: rgba(6,12,16,0); transition: background .25s; overflow-y: auto; }
+  .haul.on { background: rgba(6,12,16,.74); }
+  .haulcard { width: min(700px, 100%); background: var(--sea); color: var(--foam); border-radius: 4px; padding: 24px 24px 20px; box-shadow: 0 0 0 3px #0a1317, inset 0 0 0 3px #2b4652, 0 0 0 6px rgba(232,194,106,.0), 0 24px 70px rgba(0,0,0,.55); transform: translateY(16px); opacity: 0; transition: transform .3s steps(4), opacity .2s; text-align: center; }
   .haul.on .haulcard { transform: none; opacity: 1; }
-  .kicker { margin: 0; font: 600 11px Georgia, serif; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); }
-  .haulcard h2 { margin: 6px 0 18px; font: 600 26px/1.2 Georgia, serif; text-wrap: balance; }
+  .kicker { margin: 0; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .22em; text-transform: uppercase; color: var(--gold); }
+  .haulcard h2 { margin: 6px 0 18px; font: 800 23px/1.2 -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: -.01em; text-wrap: balance; }
   .tally { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-  .tally div { background: rgba(0,0,0,.22); border-radius: 12px; padding: 10px 6px; display: flex; flex-direction: column; }
-  .tally b { font: 700 24px/1.1 Georgia, serif; font-variant-numeric: tabular-nums lining-nums; }
+  .tally div { background: #0e1a1f; border-radius: 3px; padding: 10px 6px; display: flex; flex-direction: column; box-shadow: inset 0 0 0 2px #1d313a; }
+  .tally b { font: 800 24px/1.15 -apple-system, "Segoe UI", Inter, sans-serif; font-variant-numeric: tabular-nums; }
   .tally span { font-size: 12px; color: #9fb0b0; }
-  .lvl { margin: 16px 0 4px; }
-  .lvlrow { display: flex; justify-content: space-between; align-items: baseline; font: 600 12px Georgia, serif; letter-spacing: .14em; text-transform: uppercase; color: #c9d3d0; }
-  .lvlrow b { font: 700 22px Georgia, serif; color: var(--gold); letter-spacing: 0; display: inline-block; }
-  .lvlrow b.pop { animation: pop .6s ease-out; }
-  .lvlbar { height: 10px; border-radius: 5px; background: rgba(0,0,0,.35); overflow: hidden; margin-top: 6px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
-  .lvlbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #c99a3e, var(--gold), #fff0c2); box-shadow: 0 0 12px rgba(232,194,106,.6); }
-  .levelup { min-height: 1.5em; margin: 8px 0 0; font: 700 17px Georgia, serif; color: var(--gold); opacity: 0; }
-  .levelup.pop { animation: levelup 2.4s ease-out forwards; }
-  @keyframes levelup { 0% { opacity: 0; transform: scale(.7); text-shadow: 0 0 0 transparent; } 15% { opacity: 1; transform: scale(1.12); text-shadow: 0 0 18px rgba(232,194,106,.9); } 35% { transform: scale(1); } 100% { opacity: 1; text-shadow: 0 0 6px rgba(232,194,106,.3); } }
-  @keyframes pop { 0% { transform: scale(1); } 30% { transform: scale(1.5); } 100% { transform: scale(1); } }
-  .catches { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin-top: 18px; }
-  .catch { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 10px 6px 9px; border-radius: 12px; background: rgba(0,0,0,.24); color: var(--foam); border: 2px solid transparent; font-weight: 500; font-size: 13px; opacity: 0; animation: deal .45s cubic-bezier(.2,.8,.2,1) forwards; overflow: hidden; }
-  @keyframes deal { from { opacity: 0; transform: translateY(14px) rotateX(40deg); } to { opacity: 1; transform: none; } }
+  .lvl { margin: 18px 0 4px; }
+  .lvlrow { display: flex; justify-content: space-between; align-items: baseline; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .2em; text-transform: uppercase; color: #c9d3d0; }
+  .lvlrow b { font: 800 22px -apple-system, "Segoe UI", Inter, sans-serif; color: var(--gold); letter-spacing: 0; display: inline-block; }
+  .lvlrow b.pop { animation: pop .5s steps(5); }
+  /* a bar in blocks, like an old game's */
+  .lvlbar { position: relative; height: 16px; margin-top: 6px; background: #0a1317; padding: 3px; border-radius: 2px; box-shadow: inset 0 0 0 2px #2b4652; }
+  .lvlbar i { display: block; height: 100%; width: 0; background: var(--gold); box-shadow: inset 0 -3px 0 #b88a32, inset 0 2px 0 #f6dc96; }
+  .lvlbar::after { content: ""; position: absolute; inset: 3px; background: repeating-linear-gradient(90deg, transparent 0 calc(5% - 2px), #0a1317 calc(5% - 2px) 5%); pointer-events: none; }
+  .levelup { min-height: 1.5em; margin: 10px 0 0; font: 800 17px -apple-system, "Segoe UI", Inter, sans-serif; color: var(--gold); opacity: 0; }
+  .levelup.pop { animation: levelup 1.6s steps(8) forwards; }
+  @keyframes levelup { 0% { opacity: 0; transform: scale(.6); } 20% { opacity: 1; transform: scale(1.2); } 30% { color: #fff3c9; } 40% { transform: scale(1); color: var(--gold); } 100% { opacity: 1; } }
+  @keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.5); } 100% { transform: scale(1); } }
+  .catches { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; margin-top: 18px; }
+  .catch { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 12px 6px 9px; border-radius: 3px; background: #0e1a1f; color: var(--foam); font-weight: 600; font-size: 13px; opacity: 0; animation: deal .3s steps(3) forwards; overflow: hidden; box-shadow: inset 0 0 0 2px #1d313a; }
+  .catch::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: #44575e; }
+  .catch.uncommon::before { background: var(--uncommon); } .catch.scarce::before { background: var(--scarce); } .catch.rare::before { background: var(--rare); } .catch.legendary::before { background: var(--legendary); }
+  @keyframes deal { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
   .catch img { width: 84px; image-rendering: pixelated; margin-bottom: 4px; }
-  .catch b { font-size: 13px; }
-  .catch span { color: #9fb0b0; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .catch i, .catch em { font-style: normal; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; margin-top: 3px; color: #8aa0a2; }
+  .catch span { color: #9fb0b0; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .catch i, .catch em { font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; margin-top: 3px; color: #7f9598; }
   .catch em { color: var(--gold); }
   .catch.uncommon i { color: #7ccf8e; } .catch.scarce i { color: #7fb3ec; } .catch.rare i { color: #c4a0f2; } .catch.legendary i { color: var(--gold); }
-  .catch.rare, .catch.legendary { background: radial-gradient(circle at 50% 30%, rgba(196,160,242,.22), rgba(0,0,0,.24) 70%); }
-  .catch.legendary { background: radial-gradient(circle at 50% 30%, rgba(232,194,106,.3), rgba(0,0,0,.24) 70%); }
-  .catch.picked { border-color: var(--gold); background-color: rgba(232,194,106,.08); }
-  .catch.picked::after { content: "✓"; position: absolute; top: 6px; right: 8px; width: 18px; height: 18px; border-radius: 50%; background: var(--gold); color: #1a1408; font-size: 11px; font-weight: 800; display: grid; place-items: center; }
-  .catch.best { animation: deal .45s cubic-bezier(.2,.8,.2,1) forwards, glow 2.4s ease-in-out infinite .5s; }
-  .catch.best s { position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.22) 50%, transparent 65%); transform: translateX(-120%); animation: shine 2.8s ease-in-out infinite 1s; pointer-events: none; }
-  @keyframes glow { 50% { box-shadow: 0 0 24px rgba(232,194,106,.45); } }
-  @keyframes shine { 60%, 100% { transform: translateX(120%); } }
+  .catch.picked { box-shadow: inset 0 0 0 2px var(--gold); background: #1a2421; }
+  .catch.picked::after { content: ""; position: absolute; top: 9px; right: 8px; width: 12px; height: 12px; background: var(--gold); box-shadow: inset 0 0 0 2px #1a1408, inset 0 0 0 4px var(--gold); }
+  /* the best one blinks its border, the way old games did */
+  .catch.best { animation: deal .3s steps(3) forwards, blink 1s steps(2) infinite .6s; }
+  @keyframes blink { 50% { box-shadow: inset 0 0 0 2px #fff3c9, 0 0 0 2px var(--gold); } }
+  .catch s { display: none; }
   .more { margin: 14px 0 0; font-size: 13px; color: #9fb0b0; }
-  .haulfoot { display: flex; justify-content: center; gap: 10px; margin-top: 20px; opacity: 0; animation: deal .4s ease-out forwards; }
-  .haulfoot button { white-space: nowrap; padding: 10px 22px; font-size: 15px; background: var(--gold); color: #1a1408; }
-  .haulfoot button.quiet { background: none; color: #c3ccc9; }
+  .haulfoot { display: flex; justify-content: center; gap: 12px; margin-top: 22px; opacity: 0; animation: deal .3s steps(3) forwards; }
+  .haulfoot button { white-space: nowrap; padding: 10px 20px; font: 800 15px -apple-system, "Segoe UI", Inter, sans-serif; border-radius: 3px; background: var(--gold); color: #1a1408; box-shadow: inset 0 -3px 0 #b88a32; }
+  .haulfoot button:active { transform: translateY(2px); box-shadow: inset 0 -1px 0 #b88a32; }
+  .haulfoot button.quiet { background: none; color: #c3ccc9; box-shadow: none; }
   @media (prefers-reduced-motion: reduce) { .catch, .haulfoot { animation: none !important; opacity: 1; } .levelup.pop { animation: none; opacity: 1; } }
 
   /* hiscores */
@@ -140,9 +144,9 @@
 <body>
 <main>
   <section id="game">
-    <header><h1>The coast</h1><a href="#records">Hiscores</a></header>
+    <header><h1>Stillwater</h1><a href="#records">Hiscores</a></header>
     <div class="stage">
-      <canvas id="scene" aria-label="The coast, where you are"></canvas>
+      <canvas id="scene" aria-label="Stillwater, where you are"></canvas>
       <div class="hud" id="hud"><span class="badge" id="hudlevel">1</span><span class="what">Fishing<span class="track"><i id="hudbar"></i></span></span></div>
       <button id="openmap">Map</button>
       <div class="bar" id="bar"></div>
@@ -151,15 +155,15 @@
     <ul id="log"></ul>
   </section>
   <section id="recordsview" hidden>
-    <header><h1>Hiscores</h1><a href="#">Back to the coast</a></header>
+    <header><h1>Hiscores</h1><a href="#">Back to the water</a></header>
     <div class="stats" id="stats"></div>
     <div class="tabs" role="group"><button data-tab="fishing" aria-pressed="true">Fishing</button><button data-tab="biggest">Biggest</button><button data-tab="kinds">Every fish</button></div>
     <div id="tabview"></div>
-    <footer>Nobody runs this coast. What bites is decided by each new block, which nobody can know in advance, and everyone's level and every kept fish can be worked out again by anyone, so nobody can fake one. The shallows are open to everyone; the reed bed from level 10, the rock ledge from 25, open water from 40. The coast's clock is UTC: dawn is 5 to 8.</footer>
+    <footer>Nobody runs Stillwater. What bites is decided by each new block, which nobody can know in advance, and everyone's level and every kept fish can be worked out again by anyone, so nobody can fake one. The shallows are open to everyone; the reed bed from level 10, the rock ledge from 25, open water from 40. Stillwater's clock is UTC: dawn is 5 to 8.</footer>
   </section>
 </main>
 <div class="haul" id="haul" hidden role="dialog" aria-modal="true" aria-label="Your haul"></div>
-<dialog id="mapdlg"><div class="top"><b>The whole coast</b><button id="closemap">Close</button></div><p class="small" style="margin:4px 0 0">Click the water near the shore to choose a spot. Shaded water needs a higher fishing level. The orange dot is the fire.</p><canvas id="map"></canvas></dialog>
+<dialog id="mapdlg"><div class="top"><b>All of Stillwater</b><button id="closemap">Close</button></div><p class="small" style="margin:4px 0 0">Click the water near the shore to choose a spot. Shaded water needs a higher fishing level. The orange dot is the fire.</p><canvas id="map"></canvas></dialog>
 <script type="module" src="page.js"></script>
 </body>
 </html>

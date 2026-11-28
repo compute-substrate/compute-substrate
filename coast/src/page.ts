@@ -1,4 +1,4 @@
-// The coast: sit down at a spot, and every block is a cast. Your fishing level grows with every one,
+// Stillwater: sit down at a spot, and every block is a cast. Your fishing level grows with every one,
 // whether you're watching or not. When you come back, what bit while you were away comes in as a
 // haul: keep what's worth keeping, and it's yours for good, numbered and checked by anyone
 // (src/rules.ts). Drawn as a small pixel scene of where you are (src/scene.ts).
