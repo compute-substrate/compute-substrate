@@ -3,6 +3,7 @@
 import { FW, FH, FLOOR, tileAt, lightOf, hash32 as hash, type Run } from "./dungeon";
 import type { Look } from "../../games/look";
 import { drawCharacter } from "../../games/sprite";
+import { isWinter } from "../../games/season";
 
 export const T = 16, VW = 13, VH = 9; // the view: part of the floor, following you
 type RGB = string;
@@ -92,6 +93,8 @@ export function createScene(canvas: HTMLCanvasElement) {
     const h = look?.wear.hand;
     if (h && /lantern|candle|orb|disc|lamp/.test(h.name)) { const g = ctx.createRadialGradient(pts.back.x + 1, pts.back.y + 1, 0, pts.back.x + 1, pts.back.y + 1, 9); g.addColorStop(0, `rgba(255,240,200,${0.25 + Math.sin(now / 300) * 0.06})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(pts.back.x - 9, pts.back.y - 9, 20, 20); }
   }
+  let winter = isWinter(Date.now() / 1000);
+  setInterval(() => { winter = isWinter(Date.now() / 1000); }, 60_000);
   let run: Run | null = null, seen = new Set<string>(), hurtAt = 0, raf = 0;
   // ghosts: people who went through this floor before, walking it again exactly as they did
   let ghosts: Ghost[] = [], heads: { key: string; name: string; x: number; y: number }[] = [];
@@ -154,6 +157,16 @@ export function createScene(canvas: HTMLCanvasElement) {
       else if (t.kind === "chest") sprite(t.taken ? "open" : t.id?.endsWith(".eye") ? "eye" : "chest", t.x, t.y);
       else if (!t.taken && vis.has(`${t.x},${t.y}`)) sprite(t.kind, t.x, t.y);
       if (t.kind === "chest" && t.id?.endsWith(".eye") && !t.taken) { const g = ctx.createRadialGradient(t.x * T + 8, t.y * T + 9, 1, t.x * T + 8, t.y * T + 9, 14 + Math.sin(now / 400) * 2); g.addColorStop(0, "rgba(246,231,168,.35)"); g.addColorStop(1, "rgba(246,231,168,0)"); ctx.fillStyle = g; ctx.fillRect(t.x * T - 8, t.y * T - 8, 32, 32); }
+    }
+    // winter: candles burning on the first floor, by the rope down, left by whoever came before
+    if (winter && f.depth === 1) {
+      const spots = [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]].map(([dx, dy]) => ({ x: f.rope.x + dx, y: f.rope.y + dy })).filter(p => tileAt(f, p.x, p.y) === FLOOR && seen.has(`${p.x},${p.y}`)).slice(0, 3);
+      spots.forEach((p, i) => {
+        const cx = p.x * T + 4 + (i * 5) % 8, cy = p.y * T + 9, fl = Math.floor(now / 140 + i) % 2;
+        rect(cx, cy, 2, 4, "#efe6cf"); rect(cx, cy + 4, 2, 1, "#b9ad90");
+        rect(cx, cy - 2 - fl, 2, 2, "#f8d35e"); rect(cx, cy - 1, 2, 1, "#f08436");
+        const g = ctx.createRadialGradient(cx + 1, cy - 1, 0, cx + 1, cy - 1, 12); g.addColorStop(0, "rgba(255,200,110,.22)"); g.addColorStop(1, "rgba(255,200,110,0)"); ctx.fillStyle = g; ctx.fillRect(cx - 12, cy - 13, 26, 26);
+      });
     }
     for (const m of f.monsters) if (m.hp > 0 && vis.has(`${m.x},${m.y}`)) {
       const fx = foeFx.get(m.id), l = fx ? ease(fx.t0, now, 220) : 0, fl = fx ? Math.max(0, 1 - (now - fx.t0) / fx.flash) : 0;

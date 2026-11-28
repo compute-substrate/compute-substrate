@@ -38,7 +38,7 @@ const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK,
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} } };
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const waterSaid = (w: number) => w === REEDS ? "Perch and roach, pike in the shadows, eels after dark." : w === LEDGE ? "Wrasse and coalfish off the rock; conger and ling for the patient." : w === SHALLOWS ? "Flatfish over the sand, bass at dawn and dusk." : "Herring and mackerel, cod in the cold months, and something very big, once in a while.";
-const sizeOf = (c: Catch) => Math.min(1.3, (c.cm - c.species.size[0]) / (c.species.size[1] - c.species.size[0]));
+const sizeOf = (c: Catch) => c.species.hat ? 0.5 : Math.min(1.3, (c.cm - c.species.size[0]) / (c.species.size[1] - c.species.size[0]));
 const RANK = { junk: 0, common: 1, uncommon: 2, scarce: 3, rare: 4, legendary: 5 } as const;
 const hoursSaid = (casts: number) => { const m = casts * 2, h = Math.floor(m / 60), r = m % 60; return h ? `${h} hour${h === 1 ? "" : "s"}${r ? ` ${r} minutes` : ""}` : `${m} minutes`; };
 
@@ -184,7 +184,7 @@ async function update() {
   if (inspecting) {
     const k = inspecting, l = W?.look(k), total = [C?.xpOf(k, tip) ?? 0, C?.wcXpOf(k, tip) ?? 0, C?.cookXpOf(k, tip) ?? 0].reduce((n, x) => n + R.levelFor(x), 0);
     const many = (W?.deep.ages.length ?? 1) > 1;
-    const pieces = Object.values(l?.wear ?? {}).map(p => p!.cape ? `the ${p!.name}` : (() => { const c = copiesOf(p!.name); return `${c === 1 ? "the" : a(p!.name).split(" ")[0]} ${p!.name}${c === 1 ? ", the only one" : `, one of ${c}`}${many ? `, from the ${ordinalWord(ageOfId(p!.id))} deep` : ""}`; })());
+    const pieces = Object.values(l?.wear ?? {}).map(p => p!.cape || p!.id.startsWith("hat:") ? `the ${p!.name}` : (() => { const c = copiesOf(p!.name); return `${c === 1 ? "the" : a(p!.name).split(" ")[0]} ${p!.name}${c === 1 ? ", the only one" : `, one of ${c}`}${many ? `, from the ${ordinalWord(ageOfId(p!.id))} deep` : ""}`; })());
     const wearing = pieces.length ? ` Wearing ${pieces.length > 1 ? `${pieces.slice(0, -1).join("; ")} and ${pieces[pieces.length - 1]}` : pieces[0]}.` : "";
     bar(`look${k}`, `<div class="text"><b>${esc(Who(k))}.</b> <span>Total level ${total}.${esc(wearing)}</span></div><a class="quietlink" href="../hiscores/#p-${friendlyName(k).toLowerCase().replace(/[^a-z0-9]+/g, "-")}">Their page</a><button class="quiet" id="lookdone">Close</button>`);
     $("lookdone").onclick = () => { inspecting = null; update(); };
@@ -256,10 +256,10 @@ async function update() {
   if (now) {
     const c = now.c!, same = C!.kept.filter(x => x.catch.species.name === c.species.name);
     const best = same.reduce((m, x) => Math.max(m, x.catch.cm), 0);
-    const note = c.specimen ? "A specimen." : !same.length ? "Nobody has kept one yet." : best && c.cm > best ? "Bigger than any kept so far." : `${cap(rarity(c.species))}.`;
-    bar(`catch${now.h}`, `<img class="fishpic" src="${fishImage(c.species.name, sizeOf(c))}" alt=""><div class="text"><b>${esc(cap(a(c.species.name)))}, ${cm(c.cm)}.</b> <span>${note}</span></div><button class="quiet" id="letgo">Let it go</button><button class="quiet" id="cookit">Cook it</button><button id="keep">Keep it, the ${R.ordinal(same.length + 1)} ever</button>`);
+    const note = c.species.hat ? "Someone lost it in the water. Keep it and wear it." : c.specimen ? "A specimen." : !same.length ? "Nobody has kept one yet." : best && c.cm > best ? "Bigger than any kept so far." : `${cap(rarity(c.species))}.`;
+    bar(`catch${now.h}`, `<img class="fishpic" src="${fishImage(c.species.name, sizeOf(c))}" alt=""><div class="text"><b>${esc(cap(a(c.species.name)))}, ${cm(c.cm)}.</b> <span>${note}</span></div><button class="quiet" id="letgo">Let it go</button>${c.species.hat ? "" : `<button class="quiet" id="cookit">Cook it</button>`}<button id="keep">Keep it, the ${R.ordinal(same.length + 1)} ever</button>`);
     $("letgo").onclick = () => { decide(`${s!.id}:${now.h}`); update(); };
-    $("cookit").onclick = () => keep(s!, [], true, [now.h]);
+    if ($("cookit")) $("cookit").onclick = () => keep(s!, [], true, [now.h]);
     $("keep").onclick = () => keep(s!, [now.h]);
   } else {
     bar(`wait`, `<div class="text"><b>Fishing ${esc(WATER_NAME[waterOf(R.world, s!.spot.x, s!.spot.y)])}.</b></div>`);
@@ -319,7 +319,7 @@ function drawLog(h: { sit: string; casts: { h: number; c: Catch | null }[] } | n
   $("log").innerHTML = got.slice(0, 8).map(x => {
     const c = x.c!, k = isKept(h!.sit, x.h);
     const fate = c.species.junk ? "" : k ? " <em>kept</em>" : decided.has(`${h!.sit}:${x.h}`) ? ", let go" : "";
-    return `<li class="r-${rarity(c.species)}"><b>${esc(cap(a(c.species.name)))}</b>, ${cm(c.cm)}${fate}</li>`;
+    return `<li class="r-${rarity(c.species)}"><b>${esc(cap(a(c.species.name)))}</b>${c.species.hat ? "" : `, ${cm(c.cm)}`}${fate}</li>`;
   }).join("");
 }
 
@@ -422,7 +422,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
   requestAnimationFrame(() => $("haul").classList.add("on"));
   const keepBtn = $("keepsel") as HTMLButtonElement | null;
   // what goes on the fire: everything not picked, the biggest first (as many as one post holds)
-  const toCook = () => fish.filter(x => !pick.has(x.h)).sort((p, q) => q.c!.cm - p.c!.cm).slice(0, R.MAX_KEEP - pick.size).map(x => x.h);
+  const toCook = () => fish.filter(x => !pick.has(x.h) && !x.c!.species.hat).sort((p, q) => q.c!.cm - p.c!.cm).slice(0, R.MAX_KEEP - pick.size).map(x => x.h);
   const label = () => { if (keepBtn) { const k = pick.size, c = toCook().length; keepBtn.textContent = k && c ? `Keep ${k}, cook ${c}` : k ? `Keep ${k}` : `Cook all ${c}`; keepBtn.disabled = !k && !c; } };
   label();
   // the numbers count up, the bar fills, a level at a time
@@ -446,7 +446,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
     const el = document.createElement("button");
     el.className = `catch ${r}${pick.has(x.h) ? " picked" : ""}${last ? " best" : ""}`;
     el.setAttribute("aria-pressed", String(pick.has(x.h)));
-    el.innerHTML = `<img src="${fishImage(c.species.name, sizeOf(c))}" alt=""><b>${esc(cap(c.species.name))}</b><span>${cm(c.cm)}</span>${n ? `<em>${n}</em>` : `<i>${cap(r)}</i>`}<s></s>`;
+    el.innerHTML = `<img src="${fishImage(c.species.name, sizeOf(c))}" alt=""><b>${esc(cap(c.species.name))}</b><span>${c.species.hat ? "to wear" : cm(c.cm)}</span>${c.species.hat ? `<em>Winter</em>` : n ? `<em>${n}</em>` : `<i>${cap(r)}</i>`}<s></s>`;
     const delay = still ? 0 : wait + dur * 0.6 + i * 110;
     el.style.animationDelay = `${delay}ms`;
     setTimeout(() => { if ($("haul").classList.contains("on")) last ? sound.best() : sound.card(i); }, delay);

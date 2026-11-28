@@ -2,9 +2,10 @@
 // cast: the block's fingerprint, your sitting, the water you're over and the coast's hour and month
 // decide whether anything bites, what it is and how big. Anyone can work it out again.
 import { SHALLOWS, REEDS, LEDGE, OPEN } from "./world";
+import { isWinter, winterOf } from "../../games/season";
 
 export type Hour = "dawn" | "day" | "dusk" | "night";
-export type Species = { name: string; water: number[]; weight: number; hours?: Hour[]; months?: number[]; size: [number, number]; junk?: boolean };
+export type Species = { name: string; water: number[]; weight: number; hours?: Hour[]; months?: number[]; size: [number, number]; junk?: boolean; hat?: boolean };
 
 // Common ones so something's always happening; rare ones so there's always something to say.
 export const FISH: Species[] = [
@@ -46,8 +47,13 @@ export const FISH: Species[] = [
   { name: "driftwood", water: [SHALLOWS, REEDS, LEDGE, OPEN], weight: 14, size: [20, 120], junk: true },
 ];
 
+// winter's hat: a different one every year, kept like a fish, worn on the head
+export const HAT_IN = 13; // of 65,536
+const hats = new Map<number, Species>();
+export const hatOf = (year: number): Species => hats.get(year) ?? (hats.set(year, { name: `winter hat of ${year}`, water: [], weight: 0, size: [30, 30], hat: true }), hats.get(year)!);
 export function rarity(s: Species): "junk" | "common" | "uncommon" | "scarce" | "rare" | "legendary" {
   if (s.junk) return "junk";
+  if (s.hat) return "rare";
   return s.weight >= 34 ? "common" : s.weight >= 14 ? "uncommon" : s.weight >= 4 ? "scarce" : s.weight >= 2 ? "rare" : "legendary";
 }
 
@@ -65,6 +71,8 @@ export const BITE = 0.36;
 export type Catch = { species: Species; cm: number; specimen: boolean };
 // in a shoal, the rare ones (weight under ten) bite ten times as often
 export function roll(r: Uint8Array, water: number, t: number, shoal = false): Catch | null {
+  // in winter, now and then, a red hat someone lost in the water (about one cast in five thousand)
+  if (isWinter(t) && ((r[24] << 8) | r[25]) < HAT_IN) return { species: hatOf(winterOf(t)), cm: 30, specimen: false };
   const u = (i: number) => ((r[i] << 24) | (r[i + 1] << 16) | (r[i + 2] << 8) | r[i + 3]) >>> 0;
   const f = (i: number) => u(i) / 4294967296;
   if (f(0) >= BITE) return null;

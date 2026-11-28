@@ -55,7 +55,7 @@ export type Pose = "stand" | "sit";
 export type Points = { front: { x: number; y: number }; back: { x: number; y: number }; top: { x: number; y: number } };
 // draws someone with their top-left at (x, y), facing right unless `left`. `put` draws one pixel.
 export function drawCharacter(put: (x: number, y: number, c: string, a?: number) => void, x: number, y: number, o: { key: string; look?: Look; pose?: Pose; left?: boolean; now?: number; ghost?: boolean; step?: 0 | 1 }): Points {
-  const crowned = !!o.look?.wear.head && !/mask|helm|hood|feather/.test(o.look.wear.head.name);
+  const crowned = !!o.look?.wear.head && !/mask|helm|hood|feather|winter hat/.test(o.look.wear.head.name);
   const base = o.pose === "sit" ? SIT : STAND, n = base.length;
   const map = base.map((r, i) => crowned && i < 3 ? HAIR_TOP[i] : o.step !== undefined && o.pose !== "sit" && i >= n - 3 ? STRIDE[o.step][i - (n - 3)] : r), W = 11;
   const f = (cx: number) => o.left ? x + W - 1 - cx : x + cx;
@@ -80,7 +80,9 @@ export function drawCharacter(put: (x: number, y: number, c: string, a?: number)
   if (w.back) for (let cx = 2; cx < 8; cx++) P(cx, 6, hexRGB(w.back.trim ? w.back.trim[0] : w.back.cape ?? w.back.color));
   if (w.head) {
     const c = hexRGB(w.head.color), n = w.head.name;
-    if (/mask/.test(n)) { for (let cx = 3; cx < 7; cx++) P(cx, 4, c); P(5, 4, pal.o); }
+    // winter's hat: red, a white brim, the tip flopped over to one side with a white bobble
+    if (/winter hat/.test(n)) { for (let cx = 3; cx < 7; cx++) P(cx, 0, c); for (let cx = 2; cx < 8; cx++) P(cx, 1, c); P(4, -1, c); P(5, -1, c); P(6, -1, k(c, 0.8)); P(7, 0, k(c, 0.8)); P(8, 1, [244, 241, 234]); for (let cx = 1; cx < 9; cx++) P(cx, 2, [244, 241, 234]); }
+    else if (/mask/.test(n)) { for (let cx = 3; cx < 7; cx++) P(cx, 4, c); P(5, 4, pal.o); }
     else if (/helm|hood/.test(n)) { for (let cx = 3; cx < 7; cx++) P(cx, 1, c); for (let cx = 1; cx < 9; cx++) P(cx, 2, k(c, 0.75)); P(2, 3, k(c, 0.75)); }
     else if (/feather/.test(n)) { P(7, 1, c); P(7, 0, c); P(8, -1, c); P(8, -2, c); }
     else { for (let cx = 3; cx < 7; cx++) P(cx, 1, c); P(3, 0, c); P(6, 0, c); if (/crown|diadem|coronet/.test(n)) { P(4, -1, c); P(5, 0, k(c, 1.2)); } P(4, 1, k(c, 1.25)); }

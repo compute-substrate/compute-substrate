@@ -113,6 +113,17 @@ ok(twice.cooked.length === 1 && twice.kept.length === 0, "a fish is kept or cook
 let burnt = 0; for (let i = 0; i < 2000; i++) if (await R.burns("0x" + i.toString(16).padStart(64, "0"), sit.id, 1001, 1)) burnt++;
 let burntLate = 0; for (let i = 0; i < 2000; i++) if (await R.burns("0x" + i.toString(16).padStart(64, "0"), sit.id, 1001, 70)) burntLate++;
 ok(burnt > 700 && burnt < 1100 && burntLate === 0, `a beginner burns some (${burnt} of 2,000); from level 70, none`);
+// winter: from the 20th of December to the 1st of January, now and then a hat comes up instead
+{
+  const { isWinter, winterOf } = await import("../games/season.ts");
+  const dec = Date.parse("2026-12-24T12:00:00Z") / 1000, nov = Date.parse("2026-11-24T12:00:00Z") / 1000, jan1 = Date.parse("2027-01-01T20:00:00Z") / 1000;
+  ok(isWinter(dec) && isWinter(jan1) && !isWinter(nov) && !isWinter(jan1 + 86400) && winterOf(jan1) === 2026, "winter is the 20th of December to the 1st of January, every year, by the blocks' clock");
+  let hatsW = 0, hatsN = 0; const N = 300000;
+  for (let i = 0; i < N; i++) { if (roll(rnd(i), REEDS, dec)?.species.hat) hatsW++; if (roll(rnd(i), REEDS, nov)?.species.hat) hatsN++; }
+  ok(hatsN === 0 && hatsW > N / 8000 && hatsW < N / 3000, `a winter hat about once in five thousand casts (${hatsW} in ${N.toLocaleString("en-US")}), never outside winter`);
+  const h = roll((() => { const r = rnd(0); r[24] = 0; r[25] = 0; return r; })(), REEDS, dec)!;
+  ok(h.species.hat && h.species.name === "winter hat of 2026" && rarity(h.species) === "rare", "this winter's hat is the winter hat of 2026");
+}
 // balance: every skill takes about as long to 99, idling at the best you can at each level
 {
   const { TREES } = await import("./src/world.ts"), { SHALLOWS, REEDS, LEDGE, OPEN } = await import("./src/world.ts");

@@ -160,7 +160,7 @@ export async function coast(sits: Rec[], keeps: Rec[], block: (h: number) => Pro
       const b = await block(h).catch(() => null), hb = await block(hourStart(h)).catch(() => null);
       if (!b || !hb) continue;
       const c = await castAt(s, h, b, hb);
-      if (!c || c.species.junk) continue;
+      if (!c || c.species.junk || c.species.hat) continue; // a hat doesn't go on the fire
       seen.add(`${s.id}:${h}`);
       cooked.push({ id: k.id, by: s.by, sit: s.id, height: h, landed: k.height, catch: c, burnt: await burns(landedAt.hash, s.id, h, lvl), heal: healOf(c.cm) });
     }
@@ -190,7 +190,7 @@ export function boards(kept: Kept[]) {
     if (!biggest.has(n) || k.catch.cm > biggest.get(n)!.catch.cm) biggest.set(n, k);
   }
   const species = FISH.filter(s => !s.junk).map(s => ({ species: s, first: first.get(s.name) ?? null, biggest: biggest.get(s.name) ?? null, count: kept.filter(k => k.catch.species.name === s.name).length }));
-  return { species, overall: [...kept].sort((a, b) => b.catch.cm - a.catch.cm).slice(0, 20) };
+  return { species, overall: [...kept].filter(k => !k.catch.species.hat).sort((a, b) => b.catch.cm - a.catch.cm).slice(0, 20) };
 }
 
 export const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;

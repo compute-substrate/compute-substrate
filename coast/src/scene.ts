@@ -3,6 +3,7 @@
 // the float bobbing, and dipping when something bites). Low resolution, scaled up crisp.
 import type { Look } from "../../games/look";
 import { drawCharacter } from "../../games/sprite";
+import { isWinter } from "../../games/season";
 import { W, H, hash32, isWater, LAND, ROCK, SAND, SHALLOWS, REEDS, LEDGE, OPEN, type World } from "./world";
 
 export const T = 16, VW = 22, VH = 13;
@@ -158,6 +159,9 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
   let cam = { x: w.fire.x * T, y: w.fire.y * T }, target = { ...cam };
   let people: Person[] = [], picked: { x: number; y: number } | null = null;
   let biteAt = 0, frame = 0, cookAt = -1e9;
+  // winter, by this machine's clock (only how it looks; what bites goes by the blocks' clock)
+  let winter = isWinter(Date.now() / 1000);
+  setInterval(() => { winter = isWinter(Date.now() / 1000); }, 60_000);
   const axeUp = new Map<string, boolean>();
   let knock: ((vol: number) => void) | null = null;
   // where each person's head is on the canvas, as a fraction of its width and height, for names and
@@ -247,7 +251,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
       for (let k = 0; k < 6; k++) { const t = ((now - cookAt) / 900 + k / 6) % 1; px(x + 4 + Math.sin(t * 6 + k) * 3, y - 6 - t * 22, P.foam, 0.5 * (1 - t)); px(x + 5 + Math.sin(t * 6 + k) * 3, y - 6 - t * 22, P.foam, 0.35 * (1 - t)); }
     }
     // a warm glow
-    const g = ctx.createRadialGradient(x + 4, y + 3, 1, x + 4, y + 3, cooking ? 34 : 24);
+    const g = ctx.createRadialGradient(x + 4, y + 3, 1, x + 4, y + 3, cooking ? 34 : winter ? 32 : 24);
     g.addColorStop(0, "rgba(255,190,90,.28)"); g.addColorStop(1, "rgba(255,170,80,0)");
     ctx.fillStyle = g; ctx.fillRect(x - 24, y - 24, 56, 56);
   }
@@ -281,6 +285,15 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
       ctx.strokeRect(picked.x * T + 0.5, picked.y * T + 0.5, T - 1, T - 1);
     }
     ctx.restore();
+    // winter: snow falling over the view, a little settled on the land, and the fire glowing warmer
+    if (winter) {
+      ctx.fillStyle = "rgba(255,255,255,.06)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < 70; i++) {
+        const sp = 0.012 + (hash32(i, 1) % 100) / 9000, x0 = hash32(i, 2) % (VW * T), y = ((now * sp + (hash32(i, 3) % (VH * T))) % (VH * T + 6)) - 3;
+        const x = (x0 + Math.sin(now / 900 + i) * 4 + VW * T) % (VW * T), big = i % 5 === 0;
+        ctx.fillStyle = `rgba(255,255,255,${big ? 0.9 : 0.65})`; ctx.fillRect(Math.round(x), Math.round(y), big ? 2 : 1, big ? 2 : 1);
+      }
+    }
     frame++;
   }
   let raf = 0;

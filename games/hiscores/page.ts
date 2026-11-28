@@ -22,7 +22,7 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const cm = (n: number) => n >= 100 ? `${(n / 100).toFixed(2)} m` : `${n.toFixed(1)} cm`;
 const day = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
-const sizeOf = (c: Catch) => Math.min(1.3, (c.cm - c.species.size[0]) / (c.species.size[1] - c.species.size[0]));
+const sizeOf = (c: Catch) => c.species.hat ? 0.5 : Math.min(1.3, (c.cm - c.species.size[0]) / (c.species.size[1] - c.species.size[0]));
 // blocks, the settled ones kept in this browser
 const block = blockReader(net.node);
 
@@ -123,7 +123,7 @@ function player(t: string) {
   const many = h.ages.length > 1;
   const nth = (id: string) => { const name = relicName(id), same = [...h.home].filter(([i]) => relicName(i) === name).sort((p, q) => p[1].height - q[1].height || p[0].localeCompare(q[0])); return same.findIndex(([i]) => i === id) + 1; };
   const relicSaid = (id: string) => { const name = relicName(id), c = copiesOf(name); return `${isBottom(id) ? `The ${name}` : cap(name)}<span class="muted">${c === 1 ? ", the only one" : `, the ${R.ordinal(nth(id))} of ${c}`}${many ? `, from the ${ordinalWord(ageOfId(id))} deep` : ""}</span>`; };
-  const kept = C.kept.filter(k => k.by === a), best = [...kept].sort((p, q) => q.catch.cm - p.catch.cm).slice(0, 6), firsts = kept.filter(k => k.nth === 1);
+  const kept = C.kept.filter(k => k.by === a && !k.catch.species.hat), hatsOf = C.kept.filter(k => k.by === a && k.catch.species.hat), best = [...kept].sort((p, q) => q.catch.cm - p.catch.cm).slice(0, 6), firsts = kept.filter(k => k.nth === 1);
   const wear = Object.values(look.wear).map(p => p!.cape ? `the ${p!.name}` : `the ${p!.name}`);
   $("tabview").innerHTML = `<div class="person">
     <div class="who-top"><canvas id="portrait" width="13" height="18" aria-label="${esc(Who(a))}"></canvas>
@@ -133,6 +133,7 @@ function player(t: string) {
       <section><h3>The deep</h3><table><tbody><tr><td class="l">Deepest</td><td>${deepest ? `floor ${deepest}` : "Not yet"}</td></tr><tr><td class="l">Runs</td><td>${ups.length + falls.length}</td></tr><tr><td class="l">Back up</td><td>${ups.length}</td></tr><tr><td class="l">Deaths</td><td>${falls.length}</td></tr></tbody></table></section>
     </div>
     <section><h3>Relics</h3>${mineRelics.length ? `<table><tbody>${mineRelics.map(([id, x]) => `<tr><td class="l name">${`<span class="dot ${isBottom(id) ? "one" : rarityOf(relicName(id))}"></span>`}${relicSaid(id)}</td><td>floor ${x.from}</td><td>${day(x.at)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nothing brought up yet.</p>`}</section>
+    ${hatsOf.length ? `<section><h3>Winter hats</h3><table><tbody>${hatsOf.map(k => `<tr><td class="l name"><img class="tpic" src="${fishImage(k.catch.species.name)}" alt="">${esc(cap(k.catch.species.name))}<span class="muted">, the ${R.ordinal(k.nth)}</span></td><td>${day(k.at)}</td></tr>`).join("")}</tbody></table></section>` : ""}
     <section><h3>Best catches</h3>${best.length ? `<table><tbody>${best.map(k => `<tr><td class="l name"><img class="tpic" src="${fishImage(k.catch.species.name, sizeOf(k.catch))}" alt="">${esc(cap(k.catch.species.name))}${k.nth === 1 ? ` <span class="tag">first ever</span>` : ""}${k.catch.specimen ? ` <span class="tag">specimen</span>` : ""}</td><td>${cm(k.catch.cm)}</td><td>${day(k.at)}</td></tr>`).join("")}</tbody></table>${firsts.length ? `<p class="muted note">First ever to keep: ${esc(firsts.map(k => k.catch.species.name).join(", "))}.</p>` : ""}` : `<p class="empty">Nothing kept yet.</p>`}</section>
     <p><a class="who" href="#overall">All the hiscores</a></p>
   </div>`;

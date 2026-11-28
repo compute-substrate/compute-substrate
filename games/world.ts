@@ -54,6 +54,7 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
   const best = new Map<string, number>();
   for (const k of coast.kept) {
     const n = k.catch.species.name, r = rarity(k.catch.species), had = best.get(n);
+    if (k.catch.species.hat) { if (k.nth === 1) messages.push({ height: k.landed, game: "stillwater", big: true, text: `@${k.by} fished up the first ${n}.` }); continue; }
     if (k.nth === 1) messages.push({ height: k.landed, game: "stillwater", text: `@${k.by} caught the first ${n} ever.`, big: r === "rare" || r === "legendary" });
     else if (had !== undefined && k.catch.cm > had && (r === "scarce" || r === "rare" || r === "legendary")) messages.push({ height: k.landed, game: "stillwater", text: `@${k.by} caught the biggest ${n} ever, ${k.catch.cm >= 100 ? `${(k.catch.cm / 100).toFixed(2)} m` : `${k.catch.cm.toFixed(1)} cm`}.` });
     if (k.catch.specimen) messages.push({ height: k.landed, game: "stillwater", text: `@${k.by} caught a specimen ${n}.`, big: true });
@@ -88,7 +89,8 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
   const look = (who: string) => {
     const w = who.toLowerCase(), had = looks.get(w); if (had) return had;
     const owned = [...deep.home].filter(([, x]) => x.by === w).map(([id, x]) => [id, x.height] as [string, number]);
-    const l = lookOf(w, owned, { fishing: fishing(w), woodcutting: woodcutting(w), cooking: cooking(w) });
+    const hats = coast.kept.filter(k => k.by === w && k.catch.species.hat).map(k => ({ id: `hat:${k.sit}:${k.height}`, name: k.catch.species.name, at: k.landed }));
+    const l = lookOf(w, owned, { fishing: fishing(w), woodcutting: woodcutting(w), cooking: cooking(w) }, hats);
     looks.set(w, l); return l;
   };
   return { tip, sits, keeps, says, chops, gos, ends, coast, deep, fishing, woodcutting, torchesNow, foodNow, cooking, look, messages, eventNow: await evAt(tip), eventOf: evAt };

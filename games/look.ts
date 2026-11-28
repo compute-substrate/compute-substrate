@@ -17,7 +17,7 @@ function hsl(h: number, s: number, l: number): [number, number, number] {
 const RANK: Record<string, number> = { one: 6, legendary: 5, rare: 4, scarce: 3, uncommon: 2, common: 1 };
 
 // owned: relic id -> when it came up; skills: each skill's level
-export function lookOf(who: string, owned: [string, number][], skills: Record<string, number>): Look {
+export function lookOf(who: string, owned: [string, number][], skills: Record<string, number>, hats: { id: string; name: string; at: number }[] = []): Look {
   const coat = hsl(hue(who, 7) % 360, 0.5, 0.52), hat = hsl(hue(who, 13) % 360, 0.28, 0.32);
   const wear: Look["wear"] = {};
   const best = new Map<Slot, { id: string; name: string; score: number; at: number }>();
@@ -27,7 +27,9 @@ export function lookOf(who: string, owned: [string, number][], skills: Record<st
     const score = isBottom(id) ? 9 : RANK[rarityOf(name)] ?? 1, had = best.get(slot);
     if (!had || score > had.score || (score === had.score && at < had.at)) best.set(slot, { id, name, score, at });
   }
-  for (const [slot, b] of best) wear[slot] = { id: b.id, name: b.name, color: colorOf(b.name) };
+  // a winter hat, fished up at Stillwater: as rare as a rare relic; the oldest one, if there are a few
+  for (const h of hats) { const had = best.get("head"); if (!had || 4 > had.score || (had.score === 4 && h.at < had.at)) best.set("head", { id: h.id, name: h.name, score: 4, at: h.at }); }
+  for (const [slot, b] of best) wear[slot] = { id: b.id, name: b.name, color: b.name.startsWith("winter hat") ? "#c8302c" : colorOf(b.name) };
   // one 99: that skill's cape; two: a white mastery cape; all three: the Fathom cape, the deep's
   // dark blue with every skill's colour along its hem
   const mastered = Object.keys(CAPES).filter(k => (skills[k] ?? 0) >= 99);

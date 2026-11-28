@@ -27,6 +27,14 @@ export function fishImage(name: string, size = 0.5): string {
   cv.width = W; cv.height = H;
   const g = cv.getContext("2d")!;
   const px = (x: number, y: number, c: string) => { g.fillStyle = c; g.fillRect(x, y, 1, 1); };
+  // winter's hat: red, a white brim, the tip flopped over with its bobble
+  if (name.startsWith("winter hat")) {
+    for (let y = 3; y < 11; y++) for (let x = 9 + Math.floor((y - 3) / 2) * -1 + 3; x < 18 + Math.floor((y - 3) / 3); x++) px(x, y, y === 3 || x < 12 ? "#a3201c" : "#d23a30");
+    for (let x = 6; x < 22; x++) { px(x, 11, "#f4f1ea"); px(x, 12, "#d9d4c8"); }
+    for (let x = 17; x < 22; x++) px(x, 3 + (x - 17), "#c8302c");
+    px(22, 8, "#f4f1ea"); px(23, 8, "#f4f1ea"); px(22, 9, "#f4f1ea"); px(23, 9, "#d9d4c8");
+    const url = cv.toDataURL(); cache.set(key, url); return url;
+  }
   const len = Math.round(shape === "long" ? 22 + size * 4 : 16 + size * 6), cy = H >> 1;
   const rx = len / 2, ry = shape === "long" ? 1.9 : shape === "flat" ? 4.6 : 3.4 + size * 0.6, cx = W - 3 - rx;
   if (shape === "boot") {
