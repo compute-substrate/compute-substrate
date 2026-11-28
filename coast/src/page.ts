@@ -511,7 +511,7 @@ async function trouble(e: any) {
 
 // ── the hiscores, on their own page (#records) ──
 let tab = "overall";
-const route = () => { const rec = location.hash === "#records"; $("game").hidden = rec; $("recordsview").hidden = !rec; if (rec) drawTab(); scrollTo(0, 0); };
+const route = () => { const rec = location.hash === "#records"; $("game").hidden = rec; $("recordsview").hidden = !rec; document.body.classList.toggle("records", rec); if (rec) drawTab(); scrollTo(0, 0); };
 addEventListener("hashchange", route);
 document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab!; drawTab(); });
 function drawTab() {
@@ -524,12 +524,6 @@ function drawTab() {
     return { f, xs, total: xs.reduce((n, x) => n + R.levelFor(x), 0), xp: xs.reduce((n, x) => n + x, 0) };
   }).sort((x, y) => y.total - x.total || y.xp - x.xp);
   const top = b.overall[0];
-  $("stats").innerHTML = [
-    ["Players", num(everyone.length)],
-    ["Fish kept", num(kept.length)],
-    ["Biggest ever", top ? `${cap(top.catch.species.name)}, ${cm(top.catch.cm)}` : "None yet"],
-    ["Highest total", everyone[0] ? `${everyone[0].total}` : "None yet"],
-  ].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
   const rank = (i: number) => `<td class="rank r${i + 1}">${i + 1}</td>`;
   const pic = (name: string, size = 0.5) => `<img class="tpic" src="${fishImage(name, size)}" alt="">`;
   if (tab === "overall") {

@@ -197,6 +197,12 @@
   @media (prefers-reduced-motion: reduce) { .catch, .haulfoot { animation: none !important; opacity: 1; } .levelup.pop { animation: none; opacity: 1; } }
 
   /* hiscores */
+  /* in the game's own colours, whatever the device's theme */
+  #recordsview { --card: #14262e; --line: #24404b; --ink: #eef1ec; --muted: #9fb0b0; --accent: #e8c26a; color: var(--ink); }
+  body.records { background: #0f1b20; color: #eef1ec; }
+  #recordsview header a { color: #9fb0b0; }
+  #recordsview tr.me td { background: rgba(232,194,106,.16); }
+  #recordsview .tabs button[aria-pressed="true"] { border-color: var(--gold); }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 6px 0 18px; }
   .stat { background: var(--sea); color: var(--foam); border-radius: 12px; padding: 12px 14px 13px; display: flex; flex-direction: column; text-align: center; min-width: 0; box-shadow: inset 0 0 0 1px #2e4d5a; }
   .stat span { font: 600 10px/1.5 Georgia, serif; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -264,7 +270,6 @@
   </section>
   <section id="recordsview" hidden>
     <header><h1>Hiscores</h1><a href="#">Back to the water</a></header>
-    <div class="stats" id="stats"></div>
     <div class="tabs" role="group"><button data-tab="overall" aria-pressed="true">Overall</button><button data-tab="fishing">Fishing</button><button data-tab="woodcutting">Woodcutting</button><button data-tab="cooking">Cooking</button><button data-tab="biggest">Biggest</button><button data-tab="kinds">Every fish</button></div>
     <div id="tabview"></div>
     <footer>Nobody runs Stillwater. What bites is decided by each new block, which nobody can know in advance, and everyone's level and every kept fish can be worked out again by anyone, so nobody can fake one. The shallows are open to everyone; the reed bed from level 10, the rock ledge from 25, open water from 40. Stillwater's clock is UTC: dawn is 5 to 8.</footer>

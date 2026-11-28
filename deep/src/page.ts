@@ -341,14 +341,7 @@ function drawTab() {
   if ($("recordsview").hidden) return;
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
   const h = hist, now = h?.stateAt(Infinity), relics = allRelics();
-  // the four numbers at the top
   const eye = h?.home.get(BOTTOM);
-  $("stats").innerHTML = [
-    ["Deepest", h?.deepest ? `Floor ${h.deepest}` : "None yet"],
-    ["Relics up", `${h?.home.size ?? 0} of ${relics.length}`],
-    ["Deaths", `${h?.falls.length ?? 0}`],
-    ["The bottom", eye ? esc(Who(eye.by)) : "Unclaimed"],
-  ].map(([k, v]) => `<div class="stat frame"><span>${k}</span><b>${v}</b></div>`).join("");
   const rank = (i: number) => `<td class="rank r${i + 1}">${i + 1}</td>`;
   const dot = (name: string) => `<span class="dot ${rarityOf(name)}"></span>`;
   if (tab === "players") {
@@ -362,13 +355,13 @@ function drawTab() {
     $("tabview").innerHTML = rows.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Deepest</th><th>Relics</th><th>Runs</th><th>Deaths</th></tr></thead><tbody>${rows.map(([a, p], i) =>
       `<tr${a === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(a))}</td><td>${p.deepest}</td><td>${p.relics}</td><td>${p.ups + p.graves}</td><td>${p.graves}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has gone down yet. The first name here is still free.</p>`;
   } else if (tab === "relics") {
-    // every kind of relic, deepest first: how many there are, how many are up, and who has them
+    // every kind of relic, deepest first: how many there are, how many have been found, and by whom
     const kinds = [...RELICS.map(r => r.name), BOTTOM_NAME].map(name => {
       const ids = relics.filter(r => r.name === name), floors = [...new Set(ids.map(r => r.depth))].sort((a, b) => a - b);
       const up = ids.filter(r => h?.home.has(r.id)).map(r => h!.home.get(r.id)!).sort((a, b) => a.height - b.height);
       return { name, ids, floors, up };
     }).sort((a, b) => b.floors[0] - a.floors[0]);
-    $("tabview").innerHTML = `<table><thead><tr><th class="l">Relic</th><th>Floors</th><th>Up</th><th class="l">${"First up by"}</th></tr></thead><tbody>${kinds.map(k => {
+    $("tabview").innerHTML = `<table><thead><tr><th class="l">Relic</th><th>Floors</th><th>Found</th><th class="l">Found by</th></tr></thead><tbody>${kinds.map(k => {
       const one = k.ids.length === 1, lies = one && now?.graves.find(g => g.relics.includes(k.ids[0].id));
       const holders = one ? (k.up[0] ? esc(Who(k.up[0].by)) : lies ? `<span class="muted">In ${esc(who(lies.by))}'s grave</span>` : `<span class="muted">Still down there</span>`) : k.up[0] ? esc(Who(k.up[0].by)) : `<span class="muted">Nobody yet</span>`;
       const mineToo = k.up.some(u => u.by === mine);
