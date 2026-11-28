@@ -119,6 +119,21 @@ let got = 0; for (let s = 0; s < 300; s++) { const r = play(`bottom${s}`, bot(`b
 { const why: Record<string, number> = {}; for (let s = 0; s < 100; s++) { const st = { ...EMPTY, rope: { depth: DEPTH, by: alice } }; const r = play(`bottom${s}`, bot(`bottom${s}`, DEPTH, st), st, DEPTH); const k = `${r.over}:${r.killedBy ?? ""}:${r.carried.includes(BOTTOM) ? "had" : ""}`; why[k] = (why[k] ?? 0) + 1; } console.log("  bottom outcomes", why); }
 console.log(`  starting on the bottom floor, a careful bot came back with the one thing ${got} times in 300`);
 ok(got < 60, "the one thing is hard to get (a bot that fights whatever blocks its way rarely or never does; people can lead monsters away)");
-ok(MOVES.length === 6 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "and the small things");
+// what a descent brings: draughts from fishing, and the deep asleep in some hours
+ok(R.goFrom("go") === 1, "");
+const withDraughts = start("brought", EMPTY, 1, { draughts: 3 });
+withDraughts.hp = 4; step(withDraughts, "q");
+ok(withDraughts.hp === 10 && withDraughts.draughts === 2, "a draught brought from the water: drink it whenever you like");
+const none = start("none"); none.hp = 4; step(none, "q");
+ok(none.hp === 4 + 0 && none.turn === 1, "with none, drinking is only a wasted turn");
+const { draughtsFor } = await import("./src/dungeon.ts");
+ok(draughtsFor(1) === 0 && draughtsFor(10) === 1 && draughtsFor(48) === 4 && draughtsFor(99) === 9, "one draught for every ten fishing levels");
+const fish = (lvl: number): R.Fishing => () => lvl;
+const sGo = { ...goRec(3000, 9000, alice) }, sw = await R.startOf(sGo, block, fish(35));
+ok(sw.draughts === 3, "the goer's fishing level, when the going-down landed, decides how many they bring");
+const awake = plan(3).monsters.length, asleep = (() => { const r = start("s", EMPTY, 3, { sleep: true }); for (let i = 0; i < 8; i++) step(r, "z"); return r.floor.monsters.filter(m => m.awake).length; })();
+ok(asleep === 0 && awake > 0, "when the deep sleeps, monsters don't stir until you're beside them");
+ok(MOVES.length === 7 && unpack(pack("qqnsewzx")) === "qqnsewzx", "seven moves, still two to a character");
+ok(MOVES.length === 7 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "and the small things");
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all deep checks passed");

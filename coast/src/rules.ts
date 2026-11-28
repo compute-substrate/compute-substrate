@@ -18,6 +18,7 @@
 // are numbered per species in the order they landed ("the 3rd golden char ever").
 import { build, castable, waterOf, SHALLOWS, REEDS, LEDGE, OPEN, type World } from "./world";
 import { roll, rarity, type Catch, FISH } from "./fish";
+import { eventOf, hourStart } from "../../games/events";
 
 export const SIT = "coast.sit", KEEP = "coast.keep", SAY = "coast.say";
 // something said to everyone at the water: plain words, a line at most
@@ -60,11 +61,13 @@ export async function castBytes(blockHash: string, sit: string, x: number, y: nu
 }
 
 export type Sitting = { id: string; by: string; height: number; spot: { x: number; y: number }; hours: number; end: number; valid: boolean; pending?: boolean };
-// What a sitting got at a block (null: nothing bit)
-export async function castAt(s: { id: string; height: number; spot: { x: number; y: number }; end: number }, height: number, block: Block): Promise<Catch | null> {
+// What a sitting got at a block (null: nothing bit). The hour's first block says whether a shoal is in.
+export async function castAt(s: { id: string; height: number; spot: { x: number; y: number }; end: number }, height: number, block: Block, hourBlock?: Block): Promise<Catch | null> {
   if (height <= s.height || height > s.end) return null;
-  return roll(await castBytes(block.hash, s.id, s.spot.x, s.spot.y), waterOf(world, s.spot.x, s.spot.y), block.time);
+  const shoal = hourBlock ? (await eventOf(hourBlock.hash)) === "shoal" : false;
+  return roll(await castBytes(block.hash, s.id, s.spot.x, s.spot.y), waterOf(world, s.spot.x, s.spot.y), block.time, shoal);
 }
+export const castWith = async (s: Parameters<typeof castAt>[0], h: number, block: (h: number) => Promise<Block>) => castAt(s, h, await block(h), await block(hourStart(h)));
 
 export type Kept = { id: string; by: string; sit: string; height: number; at: number; spot: { x: number; y: number }; catch: Catch; nth: number; landed: number };
 export type Coast = { sittings: Sitting[]; kept: Kept[]; xpOf: (who: string, at?: number) => number; fishers: string[] };
@@ -96,9 +99,9 @@ export async function coast(sits: Rec[], keeps: Rec[], block: (h: number) => Pro
     if (!p || !s || !s.valid || s.by !== k.author!.toLowerCase() || k.height > s.end + KEEP_WITHIN) continue;
     for (const h of p.heights) {
       if (h <= s.height || h > s.end || k.height <= h || seen.has(`${s.id}:${h}`)) continue;
-      const b = await block(h).catch(() => null);
-      if (!b) continue;
-      const c = await castAt(s, h, b);
+      const b = await block(h).catch(() => null), hb = await block(hourStart(h)).catch(() => null);
+      if (!b || !hb) continue;
+      const c = await castAt(s, h, b, hb);
       if (!c || c.species.junk) continue;
       seen.add(`${s.id}:${h}`);
       kept.push({ id: k.id, by: s.by, sit: s.id, height: h, at: b.time, spot: s.spot, catch: c, nth: 0, landed: k.height });

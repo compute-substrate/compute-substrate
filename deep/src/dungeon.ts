@@ -175,17 +175,21 @@ function floorOf(depth: number, state: State): Floor {
 
 // ── a run ──
 export type Run = {
-  seed: string; state: State; from: number; turn: number; floor: Floor; x: number; y: number; hp: number; dmg: number;
+  seed: string; state: State; from: number; turn: number; draughts: number; sleep: boolean; floor: Floor; x: number; y: number; hp: number; dmg: number;
   carried: string[]; deepest: number; over: null | "out" | "dead" | "dark"; killedBy?: string;
 };
-export const MOVES = "nsewzx"; // north, south, east, west, wait, climb out (on the rope)
+export const MOVES = "nsewzxq"; // north, south, east, west, wait, climb out (on the rope), drink a draught you brought
+// what a descent brings with it: draughts from the fishing (one for every ten levels), and whether the
+// deep was sleeping when it was drawn
+export type Start = { draughts?: number; sleep?: boolean };
+export const draughtsFor = (fishingLevel: number) => Math.min(9, Math.floor(fishingLevel / 10));
 const DIR: Record<string, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
 
 // a descent starts at the top, or down someone's rope to any floor no deeper than theirs
-export function start(seed: string, state: State = EMPTY, from = 1): Run {
+export function start(seed: string, state: State = EMPTY, from = 1, o: Start = {}): Run {
   const d = Math.max(1, Math.min(from, deepestStart(state)));
   const floor = floorOf(d, state);
-  return { seed, state, from: d, turn: 0, floor, x: floor.rope.x, y: floor.rope.y, hp: MAX_HP, dmg: 0, carried: [], deepest: d, over: null };
+  return { seed, state, from: d, turn: 0, draughts: Math.max(0, Math.min(9, o.draughts ?? 0)), sleep: !!o.sleep, floor, x: floor.rope.x, y: floor.rope.y, hp: MAX_HP, dmg: 0, carried: [], deepest: d, over: null };
 }
 export const onRope = (r: Run) => r.x === r.floor.rope.x && r.y === r.floor.rope.y;
 const a = (n: string) => (/^[aeiou]/.test(n) ? "an " : "a ") + n;
@@ -199,7 +203,9 @@ export function step(run: Run, m: string): string[] {
   const ev: string[] = [];
   const u = (k: string | number) => rnd(run.seed, "turn", run.turn, k);
   const f = run.floor;
-  if (m === "x" && onRope(run)) { run.over = "out"; ev.push(run.carried.length ? `You climb out with ${run.carried.length} relic${run.carried.length === 1 ? "" : "s"}.` : "You climb out."); return ev; }
+  if (m === "q") {
+    if (run.draughts > 0) { run.draughts--; run.hp = Math.min(MAX_HP, run.hp + 6); ev.push(run.draughts ? `You drink one of your draughts. ${run.draughts} left.` : "You drink your last draught."); }
+  } else if (m === "x" && onRope(run)) { run.over = "out"; ev.push(run.carried.length ? `You climb out with ${run.carried.length} relic${run.carried.length === 1 ? "" : "s"}.` : "You climb out."); return ev; }
   if (DIR[m]) {
     const nx = run.x + DIR[m][0], ny = run.y + DIR[m][1];
     const foe = f.monsters.find(o => o.hp > 0 && o.x === nx && o.y === ny);
@@ -241,7 +247,7 @@ export function step(run: Run, m: string): string[] {
   for (const o of f.monsters) {
     if (o.hp <= 0) continue;
     const k = kindOf(o.kind), dx = run.x - o.x, dy = run.y - o.y, dist = Math.abs(dx) + Math.abs(dy);
-    if (!o.awake && !o.guard && dist <= 5) o.awake = true;
+    if (!o.awake && !o.guard && dist <= (run.sleep ? 1 : 5)) o.awake = true;
     if (!o.awake) continue;
     if (dist === 1) {
       if (u(`hit${o.id}`) < k.hit) {
@@ -264,17 +270,17 @@ function lamp(run: Run, ev: string[]) {
   return ev;
 }
 
-export function play(seed: string, moves: string, state: State = EMPTY, from = 1): Run {
-  const r = start(seed, state, from);
+export function play(seed: string, moves: string, state: State = EMPTY, from = 1, o: Start = {}): Run {
+  const r = start(seed, state, from, o);
   for (const m of moves) step(r, m);
   return r;
 }
 
 // Moves packed two to a character, so a whole run fits in one record
-const ALPHA = "0123456789abcdefghijklmnopqrstuvwxyz", ODD = "NSEWZX";
+const ALPHA = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM", ODD = "NOPQRST", K = MOVES.length;
 export function pack(moves: string): string {
   let s = "";
-  for (let i = 0; i + 1 < moves.length; i += 2) s += ALPHA[MOVES.indexOf(moves[i]) * 6 + MOVES.indexOf(moves[i + 1])];
+  for (let i = 0; i + 1 < moves.length; i += 2) s += ALPHA[MOVES.indexOf(moves[i]) * K + MOVES.indexOf(moves[i + 1])];
   if (moves.length % 2) s += ODD[MOVES.indexOf(moves[moves.length - 1])];
   return s;
 }
@@ -282,7 +288,7 @@ export function unpack(s: string): string | null {
   let m = "";
   for (let i = 0; i < s.length; i++) {
     const j = ALPHA.indexOf(s[i]);
-    if (j >= 0 && j < 36) { m += MOVES[Math.floor(j / 6)] + MOVES[j % 6]; continue; }
+    if (j >= 0 && j < K * K) { m += MOVES[Math.floor(j / K)] + MOVES[j % K]; continue; }
     const o = ODD.indexOf(s[i]);
     if (o >= 0 && i === s.length - 1) { m += MOVES[o]; continue; }
     return null;

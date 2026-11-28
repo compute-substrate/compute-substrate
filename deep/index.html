@@ -27,6 +27,14 @@
   .stage { border-radius: 14px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.22); background: #0e0d12; }
   #scene { width: 100%; height: auto; display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: pointer; touch-action: manipulation; }
   .view { position: relative; }
+  .news { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 7px 12px; background: #17151c; color: #eeebe6; border-radius: 3px; box-shadow: inset 0 0 0 2px #2a2632; font-size: 13px; min-height: 36px; overflow: hidden; }
+  .news .src { flex: none; font: 800 9px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .16em; text-transform: uppercase; padding: 2px 6px; border-radius: 2px; background: #0e0d12; color: #8fb3c9; }
+  .news .src.lamplight { color: #f3b45c; }
+  .news .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .news .when { flex: none; color: #8d8796; font-size: 12px; }
+  .news.big { box-shadow: inset 0 0 0 2px var(--gold); animation: newsblink 1s steps(2) 3; }
+  .news.big .what { color: #fff3c9; }
+  @keyframes newsblink { 50% { box-shadow: inset 0 0 0 2px #fff3c9; } }
   .soundbtn { position: absolute; top: 10px; right: 10px; background: rgba(10,9,14,.7); color: #d9d3c6; padding: 5px 12px; font-size: 13px; font-weight: 500; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .ghostname { position: absolute; transform: translate(-50%, -100%); font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #cfe0ff; opacity: .75; text-shadow: 0 1px 0 #000, 0 0 4px rgba(0,0,0,.9); white-space: nowrap; }
@@ -103,11 +111,12 @@
   <section id="game">
     <header><h1>Lamplight</h1><a href="#records">Hiscores</a></header>
     <p id="standing" class="small standing"></p>
+    <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
       <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div><button id="sound" class="soundbtn"></button></div>
       <div class="bar" id="bar"></div>
     </div>
-    <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out.</p>
+    <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out. Q drinks a draught you brought.</p>
     <p id="said" aria-live="polite"></p>
     <ul id="log"></ul>
     <p id="keepsafe" class="keepsafe" hidden></p>

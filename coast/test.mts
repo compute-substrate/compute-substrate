@@ -39,7 +39,7 @@ const view = (s: R.Rec) => { const p = R.parseSit(s.text)!; return { id: s.id, h
 let sit = sitRec(0, 1000), bit: number[] = [];
 for (let n = 0; bit.length < 4 && n < 50; n++) {
   sit = sitRec(n, 1000); bit = [];
-  for (let h = 1001; h <= 1000 + R.SIT_BLOCKS; h++) { const c = await R.castAt(view(sit), h, await block(h)); if (c && !c.species.junk) bit.push(h); }
+  for (let h = 1001; h <= 1000 + R.SIT_BLOCKS; h++) { const c = await R.castWith(view(sit), h, block); if (c && !c.species.junk) bit.push(h); }
 }
 ok(bit.length >= 4, `${bit.length} of ${R.SIT_BLOCKS} blocks in an hour brought a fish`);
 const keep = (hs: number[], landed = Math.max(...hs) + 2, by = alice, id = "0x" + landed.toString(16).padStart(64, "0"), s = sit) => ({ id, text: R.keepText(s.id, hs), height: landed, time: t, author: by });
@@ -47,7 +47,7 @@ const TIP = 99999;
 let c = await R.coast([sit], [keep([bit[0], bit[1]]), keep([bit[1]], bit[1] + 3, alice, "0x" + "f".repeat(64)), keep([bit[2]], bit[2] + 2, eve), keep([1000 + R.SIT_BLOCKS + 1]), keep([bit[3]], 1000 + R.SIT_BLOCKS + R.KEEP_WITHIN + 1)], block, TIP);
 ok(c.kept.length === 2, "kept: two at once in one record; not the same cast again, not someone else's keep, not after the sitting, not too late");
 ok(c.kept.every(k => k.by === alice) && c.kept[0].height === bit[0], "each credited to whoever sat");
-const nothing: number[] = []; for (let h = 1001; h <= 1030; h++) if (!bit.includes(h) && !(await R.castAt(view(sit), h, await block(h)))) nothing.push(h);
+const nothing: number[] = []; for (let h = 1001; h <= 1030; h++) if (!bit.includes(h) && !(await R.castWith(view(sit), h, block))) nothing.push(h);
 ok((await R.coast([sit], [keep([nothing[0]])], block, TIP)).kept.length === 0, "keeping a cast where nothing bit counts for nothing");
 ok((await R.coast([{ ...sit, text: "sit 0 0" }], [keep([bit[0]])], block, TIP)).kept.length === 0, "a sitting on dry land isn't a sitting");
 ok(R.parseKeep(R.keepText(sit.id, [5, 3, 5]))!.heights.join() === "3,5" && !R.parseKeep(`keep ${sit.id} ${Array.from({ length: 41 }, (_, i) => i + 1).join(",")}`), "a keep holds up to 40 casts");
@@ -73,12 +73,19 @@ const k1 = (await R.coast([sit], [keep([bit[0]])], block, TIP));
 ok(k1.xpOf(alice) === R.SIT_BLOCKS * R.XP_CAST + R.XP_KEEP[rarity(k1.kept[0].catch.species)], "and every fish you keep is experience too, more for rarer ones");
 // numbering and boards
 const sit2 = sitRec(90, 4000);
-const more: number[] = []; for (let h = 4001; h <= 4030; h++) { const cc = await R.castAt(view(sit2), h, await block(h)); if (cc && !cc.species.junk) more.push(h); }
+const more: number[] = []; for (let h = 4001; h <= 4030; h++) { const cc = await R.castWith(view(sit2), h, block); if (cc && !cc.species.junk) more.push(h); }
 const all = (await R.coast([sit, sit2], [keep([bit[0]]), keep(more, 4035, alice, "0x" + "e".repeat(64), sit2)], block, TIP)).kept;
 const byName: Record<string, number[]> = {}; for (const k of all) (byName[k.catch.species.name] ??= []).push(k.nth);
 ok(Object.values(byName).every(ns => ns.join() === ns.map((_, i) => i + 1).join()), "each species numbered 1st, 2nd, 3rd… in the order they were kept");
 const bd = R.boards(all);
 ok(bd.overall[0].catch.cm === Math.max(...all.map(k => k.catch.cm)) && bd.species.find(s => s.count)!.biggest, "the boards: biggest of all, and biggest and first of each kind");
 ok(R.ordinal(1) === "1st" && R.ordinal(2) === "2nd" && R.ordinal(3) === "3rd" && R.ordinal(11) === "11th" && R.ordinal(22) === "22nd" && R.ordinal(104) === "104th", "1st, 2nd, 3rd, 11th, 22nd, 104th");
+// the shoal: an hour whose first block says so, rare fish ten times as often
+const { eventOf, hourStart, HOUR } = await import("../games/events.ts");
+const events: Record<string, number> = {}; for (let h = 0; h < 30000; h += HOUR) { const e = await eventOf("0x" + h.toString(16).padStart(64, "0")); events[String(e)] = (events[String(e)] ?? 0) + 1; }
+ok(events.shoal > 30 && events.sleep > 30 && events.null > 800, `out of 1,000 hours: ${events.shoal} shoals, ${events.sleep} sleeping deeps`);
+ok(hourStart(1234) === 1230 && hourStart(1230) === 1230, "an hour starts on a round block");
+let plain = 0, boosted = 0; for (let i = 0; i < 40000; i++) { if (roll(rnd(i), REEDS, t)?.species.name === "pike") plain++; if (roll(rnd(i), REEDS, t, true)?.species.name === "pike") boosted++; }
+ok(boosted > plain * 4, `in a shoal, rare fish come up far more often (pike: ${plain} without, ${boosted} with)`);
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all coast checks passed");

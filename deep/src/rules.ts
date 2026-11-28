@@ -13,7 +13,8 @@
 //
 // One ending per going-down, written by whoever went down, within END_WITHIN blocks. Records count in
 // the order they landed, so when two people bring up the same relic, the first one home has it.
-import { play, unpack, relicName, deepestStart, LAMP, DEPTH, type State, type Grave } from "./dungeon";
+import { play, unpack, relicName, deepestStart, draughtsFor, LAMP, DEPTH, type State, type Grave, type Start } from "./dungeon";
+import { eventOf, hourStart } from "../../games/events";
 
 export const GO = "deep.go", UP = "deep.up", FELL = "deep.fell";
 export const END_WITHIN = 720; // about a day
@@ -24,7 +25,7 @@ export const goText = (from = 1) => from > 1 ? `go ${from}` : "go";
 export function goFrom(text: string): number | null { const m = /^go(?: ([1-9]\d?))?$/.exec(text); return m ? (m[1] ? Math.min(+m[1], DEPTH) : 1) : null; }
 export const endText = (kind: "up" | "fell", go: string, packed: string) => `${kind} ${go.toLowerCase()} ${packed}`;
 export function parseEnd(text: string): { kind: "up" | "fell"; go: string; moves: string } | null {
-  const m = /^(up|fell) (0x[0-9a-f]{64}) ([0-9a-zNSEWZX]{1,450})$/.exec(text);
+  const m = /^(up|fell) (0x[0-9a-f]{64}) ([0-9a-zA-T]{1,450})$/.exec(text);
   const moves = m && unpack(m[3]);
   return m && moves && moves.length <= LAMP ? { kind: m[1] as "up" | "fell", go: m[2], moves } : null;
 }
@@ -37,7 +38,14 @@ export async function seedOf(blockHash: string, go: string): Promise<string> {
 export const seedFor = async (go: Rec, block: (h: number) => Promise<Block>) => seedOf((await block(go.height + 1)).hash, go.id);
 
 // every ending keeps what it takes to play it again: the seed, where it started, every move, and the deep as it stood
-export type Replay = { seed: string; from: number; moves: string; state: State };
+export type Replay = { seed: string; from: number; moves: string; state: State; with: Start };
+// What a descent brings: draughts from the goer's fishing level when it landed (Stillwater's records,
+// worked out by anyone), and whether its hour was one where the deep sleeps
+export type Fishing = (who: string, height: number) => number;
+export async function startOf(g: Rec, block: (h: number) => Promise<Block>, fishing?: Fishing): Promise<Start> {
+  const hb = await block(hourStart(g.height + 1)).catch(() => null);
+  return { draughts: fishing ? draughtsFor(fishing(g.author!.toLowerCase(), g.height)) : 0, sleep: hb ? (await eventOf(hb.hash)) === "sleep" : false };
+}
 export type Return = { id: string; go: string; by: string; at: number; height: number; depth: number; turns: number; relics: string[]; beaten: string[]; replay: Replay };
 export type Fall = Grave & { id: string; go: string; at: number; height: number; turns: number; replay: Replay };
 export type History = {
@@ -49,7 +57,7 @@ export type History = {
 };
 
 // The whole history of the deep, worked out from its records
-export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>): Promise<History> {
+export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, fishing?: Fishing): Promise<History> {
   const goBy = new Map<string, Rec & { from: number }>();
   for (const g of gos) { const from = goFrom(g.text); if (from && g.author && !g.pending) goBy.set(g.id.toLowerCase(), { ...g, from }); }
   // what happened, in the order it landed: relics coming home, people falling
@@ -75,8 +83,8 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     if (!b) continue;
     const st = stateAt(g.height);
     if (g.from > deepestStart(st)) continue; // nobody's rope went that deep yet
-    const seed = await seedOf(b.hash, g.id), replay: Replay = { seed, from: g.from, moves: p.moves, state: st };
-    const run = play(seed, p.moves, st, g.from);
+    const seed = await seedOf(b.hash, g.id), w = await startOf(g, block, fishing), replay: Replay = { seed, from: g.from, moves: p.moves, state: st, with: w };
+    const run = play(seed, p.moves, st, g.from, w);
     const by = e.author!.toLowerCase();
     if (p.kind === "up" && run.over === "out") {
       done.add(p.go);

@@ -7,6 +7,8 @@ import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { sound } from "../../games/sound";
+import { loadWorld, banner, type World } from "../../games/world";
+import { draughtsFor, type Start } from "./dungeon";
 import { keepSafe } from "../../games/keepsafe";
 
 const INVITES = "csd.welcome";
@@ -49,13 +51,13 @@ async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
   return rows.filter(r => r.pending || proven.has(r.id)).map(r => ({ ...r, author: (r as any).author ?? proven.get(r.id) }));
 }
 
+let W: World | null = null;
 let tip = 0, gos: R.Rec[] = [], ends: R.Rec[] = [], hist: R.History | null = null;
 async function refresh() {
   try {
-    tip = (await net.api.tip()).height;
-    const [g, u, f] = await Promise.all([readChecked(R.GO, 500), readChecked(R.UP, 800), readChecked(R.FELL, 800)]);
-    gos = g; ends = [...u, ...f];
-    hist = await R.history(g, ends, block);
+    W = await loadWorld(net as any, block, "lamplight");
+    tip = W.tip; gos = W.gos; ends = W.ends; hist = W.deep;
+    banner($("news"), W.messages, tip, a => who(a));
     await sync(); drawTab();
     keepSafe($("keepsafe"), me, { who: "Your name in Lamplight", game: "Lamplight", file: "lamplight-name.txt", show: !!myGo() });
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
@@ -69,11 +71,13 @@ const saved = (go: string) => { try { return localStorage.getItem(`deep.moves.${
 const save = () => { try { if (here) localStorage.setItem(`deep.moves.${here.go}`, here.moves); } catch {} };
 const look = (h: Here) => { for (const k of visible(h.run)) h.seen.add(k); };
 
-function load(g: R.Rec, seed: string): Here {
+function load(g: R.Rec, seed: string, with_: Start): Here {
   const st = hist ? hist.stateAt(g.height) : EMPTY;
-  const run = start(seed, st, R.goFrom(g.text) ?? 1), h: Here = { go: g.id, run, moves: "", seen: new Set(), log: [] };
+  const run = start(seed, st, R.goFrom(g.text) ?? 1, with_), h: Here = { go: g.id, run, moves: "", seen: new Set(), log: [] };
   look(h);
   h.log.push(run.from > 1 ? `Down the rope to floor ${run.from}.` : "Floor 1.");
+  if (run.sleep) h.log.push("The deep is sleeping. Its monsters won't stir until you're beside them.");
+  if (run.draughts) h.log.push(`You brought ${run.draughts} draught${run.draughts === 1 ? "" : "s"} from the water.`);
   for (const m of saved(g.id)) {
     const depth = run.floor.depth, ev = step(run, m);
     h.moves += m; h.log.push(...ev);
@@ -93,6 +97,7 @@ function move(m: string) {
     if (tileAt(r.floor, x, y) !== FLOOR && !r.floor.monsters.some(o => o.hp > 0 && o.x === x && o.y === y)) return; // no turn spent walking into a wall
   }
   if (m === "x" && !onRope(r)) return;
+  if (m === "q" && !r.draughts) return;
   const hp = r.hp, depth = r.floor.depth;
   const ev = step(r, m);
   here.moves += m; save();
@@ -109,6 +114,7 @@ function move(m: string) {
     if (/You (hit|kill) the/.test(said)) sound.swing(true); else if (/You miss/.test(said)) sound.swing(false); else if (d[m]) sound.step();
     if (/In the chest|You take/.test(said)) sound.chest();
     if (/You drink/.test(said)) sound.drink();
+    if (m === "q") sound.drink();
     if (r.hp < hp) setTimeout(() => sound.hurt(), 90);
   }
   render();
@@ -126,7 +132,7 @@ async function sync() {
   else if (g.pending) state = "going";
   else if (tip < g.height + 1) state = "opening";
   else {
-    if (!here || here.go !== g.id) here = load(g, await R.seedFor(g, block));
+    if (!here || here.go !== g.id) here = load(g, await R.seedFor(g, block), await R.startOf(g, block, W?.fishing));
     const e = endFor(g.id), id = g.id.toLowerCase();
     state = e ? (e.pending ? "ending" : hist?.returns.some(r => r.go === id) ? "home" : hist?.falls.some(f => f.go === id) ? "grave" : "down")
       : tip > g.height + R.END_WITHIN ? "late" : "down";
@@ -155,7 +161,9 @@ function render() {
   const rope = hist?.stateAt(Infinity).rope;
   const downs = `<button class="quiet" id="go">Go down${here ? " again" : ""}</button>${rope && rope.depth > 1 ? `<button id="rope">Down ${who(rope.by) === "you" ? "your" : esc(who(rope.by)) + "'s"} rope to floor ${rope.depth}</button>` : ""}`;
   const downsOnly = rope && rope.depth > 1 ? downs : `<button id="go">Go down${here ? " again" : ""}</button>`;
-  if (state === "none") bar(`<div class="text"><b>The way down.</b> <span>One dungeon, the same for everyone. Every relic in it can only be brought up once.</span></div>${downsOnly}`);
+  const bring = draughtsFor(W?.fishing(mine) ?? 1), asleep = W?.eventNow === "sleep";
+  const prep = `${asleep ? " The deep is sleeping this hour." : ""} ${bring ? `You'll bring ${bring} draught${bring === 1 ? "" : "s"} from your fishing.` : "Fish at Stillwater to bring draughts down with you."}`;
+  if (state === "none") bar(`<div class="text"><b>The way down.</b> <span>One dungeon, the same for everyone. Every relic in it can only be brought up once.${prep}</span></div>${downsOnly}`);
   else if (state === "going" || state === "opening") bar(`<div class="text">Going down… <span>Your fights are drawn from the next block, in a minute or two.</span></div>`);
   else if (state === "ending") bar(`<div class="text">${r?.over === "out" ? "Bringing it home…" : "Leaving your name…"} <span>On the record in a minute or two.</span></div>`);
   else if (state === "home") {
@@ -169,14 +177,15 @@ function render() {
   } else if (r && r.over === "out") {
     bar(`<div class="text"><b>You're out${r.carried.length ? `, with ${esc(list(r.carried.map(the)))}` : ""}.</b> <span>${r.carried.length ? "Bring it home first and it's yours, for good. Nobody else can ever have it." : `Floor ${r.deepest} and back. Bring it home to put it on the record${r.deepest > (hist?.stateAt(Infinity).rope?.depth ?? 0) ? ", and leave your rope as the deepest" : ""}.`}</span></div><button id="home">Bring it home</button>`);
   } else if (r) {
-    bar(`<div class="text"><b>Floor ${r.floor.depth}${r.floor.depth === DEPTH ? ", the bottom" : ""}.</b> <span>Strength ${r.hp} of ${MAX_HP}. Lamp ${LAMP - r.turn}.${r.carried.length ? ` Carrying ${esc(list(r.carried.map(the)))}.` : ""}</span></div>
-      <button class="quiet" id="wait">Wait</button>${onRope(r) ? `<button id="climb">Climb out</button>` : ""}`);
+    bar(`<div class="text"><b>Floor ${r.floor.depth}${r.floor.depth === DEPTH ? ", the bottom" : ""}.</b> <span>Strength ${r.hp} of ${MAX_HP}. Lamp ${LAMP - r.turn}.${r.draughts ? ` Draughts ${r.draughts}.` : ""}${r.carried.length ? ` Carrying ${esc(list(r.carried.map(the)))}.` : ""}</span></div>
+      <button class="quiet" id="wait">Wait</button>${r.draughts ? `<button class="quiet" id="drink">Drink</button>` : ""}${onRope(r) ? `<button id="climb">Climb out</button>` : ""}`);
   }
   if ($("go")) $("go").onclick = () => goDown(1);
   if ($("rope")) $("rope").onclick = () => goDown(rope!.depth);
   if ($("home")) $("home").onclick = () => end("up");
   if ($("fell")) $("fell").onclick = () => end("fell");
   if ($("wait")) $("wait").onclick = () => move("z");
+  if ($("drink")) $("drink").onclick = () => move("q");
   if ($("climb")) $("climb").onclick = () => move("x");
   $("help").hidden = state !== "down" || !!r?.over || (here?.moves.length ?? 0) > 12;
 }
@@ -222,7 +231,7 @@ requestAnimationFrame(drawGhostLabels);
 // ── moving: keys, or a tap toward where you want to go ──
 addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.tagName === "INPUT" || !$("recordsview").hidden) return;
-  const m = ({ ArrowUp: "n", ArrowDown: "s", ArrowRight: "e", ArrowLeft: "w", w: "n", s: "s", d: "e", a: "w", k: "n", j: "s", l: "e", h: "w", " ": "z", ".": "z" } as Record<string, string>)[e.key];
+  const m = ({ ArrowUp: "n", ArrowDown: "s", ArrowRight: "e", ArrowLeft: "w", w: "n", s: "s", d: "e", a: "w", k: "n", j: "s", l: "e", h: "w", " ": "z", ".": "z", q: "q" } as Record<string, string>)[e.key];
   if (!m) return;
   e.preventDefault(); move(m);
 });

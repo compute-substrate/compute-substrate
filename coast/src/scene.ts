@@ -15,10 +15,10 @@ const P = {
   reed: hex("#3e6b45"), reedTip: hex("#b0904f"),
   log: hex("#5b3e2b"), flame1: hex("#f8d35e"), flame2: hex("#f08436"), flame3: hex("#c2461f"),
   skin: hex("#e9b58b"), hat: hex("#3b4a5c"), legs: hex("#3a3f4a"), rod: hex("#6b4a30"), line: hex("#ece6d9"),
-  floatR: hex("#d8483a"), floatW: hex("#f3efe6"),
+  floatR: hex("#d8483a"), floatW: hex("#f3efe6"), cape: hex("#e8c26a"), capeEdge: hex("#9c7a2c"),
 };
 
-export type Person = { spot: { x: number; y: number }; self: boolean; color: RGB; key?: string };
+export type Person = { spot: { x: number; y: number }; self: boolean; color: RGB; key?: string; cape?: boolean };
 export const tintRGB = (s: string): RGB => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; const hue = h % 360; return hsl(hue, 0.5, 0.55); };
 function hsl(h: number, s: number, l: number): RGB {
   const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
@@ -117,12 +117,15 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     const s = standFor(w, p.spot), left = p.spot.x < s.x;
     const bx = s.x * T + 5, by = s.y * T + 4;
     const f = (x: number) => left ? bx + 6 - x : bx + x;
+    // a 99's cape: gold, behind them, with a dark edge
+    if (p.cape) { for (let y = 3; y < 11; y++) for (let x = -2; x < 1; x++) px(f(x), by + y, y === 10 || x === -2 ? P.capeEdge : P.cape); }
     // hat, head, body (in their colour), legs out in front
     for (let x = 1; x < 5; x++) px(f(x), by, P.hat);
     for (let x = 0; x < 6; x++) px(f(x), by + 1, P.hat);
     for (let x = 1; x < 5; x++) for (let y = 2; y < 4; y++) px(f(x), by + y, P.skin);
     for (let x = 1; x < 5; x++) for (let y = 4; y < 8; y++) px(f(x), by + y, p.color);
     for (let x = 1; x < 7; x++) px(f(x), by + 8, P.legs);
+    if (p.cape) for (let x = 0; x < 5; x++) px(f(x), by + 4, P.cape); // the cape's collar over the shoulders
     // the rod, up and out over the water
     const hand = { x: f(5), y: by + 5 }, tip = { x: f(11), y: by - 3 };
     for (let i = 0; i <= 6; i++) px(hand.x + (tip.x - hand.x) * i / 6, hand.y + (tip.y - hand.y) * i / 6, P.rod);

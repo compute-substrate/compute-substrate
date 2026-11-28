@@ -63,15 +63,17 @@ export const BITE = 0.36;
 
 // A cast's outcome from 32 random bytes (the hash of the block, the sitting, and the spot)
 export type Catch = { species: Species; cm: number; specimen: boolean };
-export function roll(r: Uint8Array, water: number, t: number): Catch | null {
+// in a shoal, the rare ones (weight under ten) bite ten times as often
+export function roll(r: Uint8Array, water: number, t: number, shoal = false): Catch | null {
   const u = (i: number) => ((r[i] << 24) | (r[i + 1] << 16) | (r[i + 2] << 8) | r[i + 3]) >>> 0;
   const f = (i: number) => u(i) / 4294967296;
   if (f(0) >= BITE) return null;
   const hour = hourOf(t), month = monthOf(t);
   const pool = FISH.filter(s => s.water.includes(water) && (!s.hours || s.hours.includes(hour)) && (!s.months || s.months.includes(month)));
-  const total = pool.reduce((a, s) => a + s.weight, 0);
+  const w = (s: Species) => shoal && s.weight < 10 && !s.junk ? s.weight * 10 : s.weight;
+  const total = pool.reduce((a, s) => a + w(s), 0);
   let pick = u(4) % total, species = pool[0];
-  for (const s of pool) { if (pick < s.weight) { species = s; break; } pick -= s.weight; }
+  for (const s of pool) { if (pick < w(s)) { species = s; break; } pick -= w(s); }
   // size: most near the small end, a long tail toward the big; one in 250 is a specimen, up to a
   // third again beyond the usual largest
   const [lo, hi] = species.size;

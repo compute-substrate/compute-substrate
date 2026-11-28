@@ -10,6 +10,7 @@ import { fishImage } from "./fishart";
 import * as R from "./rules";
 import { keepSafe } from "../../games/keepsafe";
 import { sound } from "../../games/sound";
+import { loadWorld, banner, type World } from "../../games/world";
 
 const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -50,17 +51,19 @@ async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
   return rows.filter(r => r.pending || proven.has(r.id)).map(r => ({ ...r, author: (r as any).author ?? proven.get(r.id) }));
 }
 
+let W: World | null = null;
 let tip = 0, sitRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;
 let picked: { x: number; y: number } | null = null;
 const scene = createScene($("scene") as HTMLCanvasElement, R.world);
 
 async function refresh() {
   try {
-    tip = (await net.api.tip()).height;
-    const [s, k, t] = await Promise.all([readChecked(R.SIT, 800), readChecked(R.KEEP, 1500), readChecked(R.SAY, 60)]);
-    sitRecs = s; keepRecs = k; sayRecs = t.filter(r => r.author && R.parseSay(r.text));
-    C = await R.coast(s, k, block, tip);
-    await update(); drawTab(); drawTalk();
+    W = await loadWorld(net as any, block, "stillwater");
+    tip = W.tip; sitRecs = W.sits; keepRecs = W.keeps; sayRecs = W.says.filter(r => r.author && R.parseSay(r.text));
+    C = W.coast;
+    banner($("news"), W.messages, tip, a => who(a));
+    $("shoal").hidden = W.eventNow !== "shoal";
+    await update(); drawTab(); drawTalk(); celebrate();
     keepSafe($("keepsafe"), me, { who: "Your fisher", game: "Stillwater", file: "stillwater-fisher.txt", show: myXp() > 0 });
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
 }
@@ -75,9 +78,9 @@ function people(): Person[] {
   const out: Person[] = [];
   for (const s of C?.sittings ?? []) if (s.valid && s.end >= tip && s.height < tip) {
     const latest = C!.sittings.filter(x => x.by === s.by && x.valid).sort((x, y) => y.height - x.height)[0];
-    if (latest === s) out.push({ key: s.by, spot: s.spot, self: s.by === mine, color: s.by === mine ? [216, 72, 58] as any : tintRGB(s.by) });
+    if (latest === s) out.push({ cape: R.levelFor(C!.xpOf(s.by, tip)) >= 99, key: s.by, spot: s.spot, self: s.by === mine, color: s.by === mine ? [216, 72, 58] as any : tintRGB(s.by) });
   }
-  const p = pendingSit(); if (p) { const sp = R.parseSit(p.text)!; out.splice(0, out.length, ...out.filter(x => !x.self)); out.push({ key: mine, spot: { x: sp.x, y: sp.y }, self: true, color: [216, 72, 58] as any }); }
+  const p = pendingSit(); if (p) { const sp = R.parseSit(p.text)!; out.splice(0, out.length, ...out.filter(x => !x.self)); out.push({ cape: myLevel() >= 99, key: mine, spot: { x: sp.x, y: sp.y }, self: true, color: [216, 72, 58] as any }); }
   return out;
 }
 
@@ -104,7 +107,7 @@ const bar = (key: string, html: string) => {
 async function castsOf(s: R.Sitting, from: number, to: number) {
   const out: { h: number; c: Catch | null }[] = [];
   const hs: number[] = []; for (let h = to; h > from; h--) hs.push(h);
-  for (let i = 0; i < hs.length; i += 24) out.push(...await Promise.all(hs.slice(i, i + 24).map(async h => ({ h, c: await R.castAt(s, h, await block(h)).catch(() => null) }))));
+  for (let i = 0; i < hs.length; i += 24) out.push(...await Promise.all(hs.slice(i, i + 24).map(async h => ({ h, c: await R.castWith(s, h, block).catch(() => null) }))));
   return out;
 }
 
@@ -200,6 +203,21 @@ function drawTalk() {
   finally { input.disabled = false; input.focus(); }
 });
 
+// ── 99: once, a celebration; and a gold cape on your fisher for everyone to see, for good ──
+function celebrate() {
+  if (myLevel() < 99 || store.get(`coast.99.${mine}`) || haulOpen) return;
+  store.set(`coast.99.${mine}`, "1");
+  const el = $("mastery");
+  el.innerHTML = `<div class="mastercard"><canvas id="confetti"></canvas><p class="kicker">Mastery</p><div class="ninetynine">99</div><h2>You've mastered fishing</h2><p>The most anyone can be. Your fisher wears the gold cape now, and everyone at the water can see it. It was earned one cast at a time, and nobody can take it away.</p><button id="masterok">Back to the water</button></div>`;
+  el.hidden = false; requestAnimationFrame(() => el.classList.add("on"));
+  sound.level(); setTimeout(() => sound.best(), 700); setTimeout(() => sound.level(), 1300);
+  const cv = $("confetti") as HTMLCanvasElement, g = cv.getContext("2d")!; cv.width = 160; cv.height = 120;
+  const bits = Array.from({ length: 70 }, () => ({ x: Math.random() * 160, y: -Math.random() * 120, v: 0.4 + Math.random() * 0.9, c: ["#e8c26a", "#fff3c9", "#d8483a", "#73c3cf", "#7ccf8e"][Math.floor(Math.random() * 5)] }));
+  const fall = () => { g.clearRect(0, 0, 160, 120); for (const b of bits) { b.y += b.v; if (b.y > 120) b.y = -4; g.fillStyle = b.c; g.fillRect(Math.round(b.x), Math.round(b.y), 2, 2); } if (!el.hidden) requestAnimationFrame(fall); };
+  if (!still) fall();
+  $("masterok").onclick = () => { el.classList.remove("on"); setTimeout(() => { el.hidden = true; }, 250); };
+}
+
 // ── the haul: what came in while you were away, as an event ──
 async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: number; c: Catch | null }[]) {
   haulOpen = true;
@@ -268,8 +286,8 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
   $("letrest").onclick = done;
   if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "Keeping…"; if (await keep(s, [...pick], false)) done(); else label(); };
 }
-const unlock = (l: number) => l === R.WATER_LEVEL[REEDS] ? " The reed bed is open to you." : l === R.WATER_LEVEL[LEDGE] ? " The rock ledge is open to you." : l === R.WATER_LEVEL[OPEN] ? " Open water is yours to fish." : l === 99 ? " The most anyone can be." : "";
-function closeHaul() { $("haul").classList.remove("on"); setTimeout(() => { $("haul").hidden = true; haulOpen = false; update(); }, still ? 0 : 250); }
+const unlock = (l: number) => l === 99 ? " You've mastered fishing." : l === R.WATER_LEVEL[REEDS] ? " The reed bed is open to you." : l === R.WATER_LEVEL[LEDGE] ? " The rock ledge is open to you." : l === R.WATER_LEVEL[OPEN] ? " Open water is yours to fish." : l === 99 ? " The most anyone can be." : "";
+function closeHaul() { $("haul").classList.remove("on"); setTimeout(() => { $("haul").hidden = true; haulOpen = false; update(); celebrate(); }, still ? 0 : 250); }
 
 // ── choosing a spot ──
 ($("scene") as HTMLCanvasElement).addEventListener("click", e => {

@@ -51,6 +51,24 @@
   #said:empty { display: none; }
   #said button { background: none; color: inherit; padding: 0; text-decoration: underline; font-weight: 500; font-size: 13px; }
 
+  /* world messages, over the game */
+  .news { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 7px 12px; background: var(--sea); color: var(--foam); border-radius: 3px; box-shadow: inset 0 0 0 2px #2b4652; font-size: 13px; min-height: 36px; overflow: hidden; }
+  .news .src { flex: none; font: 800 9px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .16em; text-transform: uppercase; padding: 2px 6px; border-radius: 2px; background: #0e1a1f; color: #9fb0b0; }
+  .news .src.lamplight { color: #f3b45c; }
+  .news .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .news .when { flex: none; color: #8aa0a2; font-size: 12px; }
+  .news.big { box-shadow: inset 0 0 0 2px var(--gold); animation: blink 1s steps(2) 3; }
+  .news.big .what { color: #fff3c9; }
+  .shoal { position: absolute; bottom: 62px; left: 10px; padding: 4px 10px; border-radius: 3px; background: var(--gold); color: #1a1408; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .12em; text-transform: uppercase; box-shadow: inset 0 -2px 0 #b88a32; animation: blink 1.2s steps(2) infinite; }
+  /* 99 */
+  .mastercard { position: relative; width: min(480px, 100%); background: var(--sea); color: var(--foam); border-radius: 4px; padding: 30px 26px 24px; text-align: center; box-shadow: 0 0 0 3px #0a1317, inset 0 0 0 3px var(--gold), 0 24px 70px rgba(0,0,0,.6); overflow: hidden; transform: translateY(16px); opacity: 0; transition: transform .3s steps(4), opacity .2s; }
+  .mastery.on .mastercard { transform: none; opacity: 1; }
+  .mastercard canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+  .ninetynine { font: 900 96px/1 -apple-system, "Segoe UI", Inter, sans-serif; color: var(--gold); text-shadow: 0 6px 0 #9c7a2c; margin: 6px 0 4px; animation: pop .7s steps(6); }
+  .mastercard h2 { margin: 6px 0 10px; font: 800 24px -apple-system, "Segoe UI", Inter, sans-serif; }
+  .mastercard p { color: #c3ccc9; font-size: 14px; }
+  .mastercard button { margin-top: 10px; padding: 10px 22px; border-radius: 3px; background: var(--gold); color: #1a1408; font-weight: 800; box-shadow: inset 0 -3px 0 #b88a32; }
+
   /* names and speech over the water */
   .view { position: relative; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -168,9 +186,11 @@
 <main>
   <section id="game">
     <header><h1>Stillwater</h1><a href="#records">Hiscores</a></header>
+    <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
       <div class="view"><canvas id="scene" aria-label="Stillwater, where you are"></canvas><div class="labels" id="labels" aria-hidden="true"></div></div>
       <div class="hud" id="hud"><span class="badge" id="hudlevel">1</span><span class="what">Fishing<span class="track"><i id="hudbar"></i></span></span></div>
+      <span class="shoal" id="shoal" hidden>A shoal is in</span>
       <button id="sound" class="soundbtn"></button><button id="openmap">Map</button>
       <div class="bar" id="bar"></div>
     </div>
@@ -190,6 +210,7 @@
     <footer>Nobody runs Stillwater. What bites is decided by each new block, which nobody can know in advance, and everyone's level and every kept fish can be worked out again by anyone, so nobody can fake one. The shallows are open to everyone; the reed bed from level 10, the rock ledge from 25, open water from 40. Stillwater's clock is UTC: dawn is 5 to 8.</footer>
   </section>
 </main>
+<div class="haul mastery" id="mastery" hidden role="dialog" aria-modal="true" aria-label="Fishing mastered"></div>
 <div class="haul" id="haul" hidden role="dialog" aria-modal="true" aria-label="Your haul"></div>
 <dialog id="mapdlg"><div class="top"><b>All of Stillwater</b><button id="closemap">Close</button></div><p class="small" style="margin:4px 0 0">Click the water near the shore to choose a spot. Shaded water needs a higher fishing level. The orange dot is the fire.</p><canvas id="map"></canvas></dialog>
 <script type="module" src="page.js"></script>
