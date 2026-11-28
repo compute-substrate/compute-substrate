@@ -5,24 +5,14 @@ import * as Coast from "../coast/src/rules";
 import * as Deep from "../deep/src/rules";
 import { relicName, copiesOf, isBottom, ordinalWord } from "../deep/src/dungeon";
 import { lookOf, type Look } from "./look";
+import { readAll } from "./history";
 import { rarity } from "../coast/src/fish";
 import { eventOf, hourStart, HOUR, type WorldEvent } from "./events";
 
 type Rec = Coast.Rec;
 type Block = Coast.Block;
-type Net = { read: (topic: string, o: any) => Promise<any[]>; check: (id: any) => Promise<any>; api: { tip: () => Promise<{ height: number }> } };
+type Net = { node: string; read: (topic: string, o: any) => Promise<any[]>; check: (id: any) => Promise<any>; api: { tip: () => Promise<{ height: number }> } };
 
-// records whose authors are proven (or our own, still pending)
-const proven = new Map<string, string>();
-export async function readChecked(net: Net, topic: string, limit: number): Promise<Rec[]> {
-  const rows = await net.read(topic, { limit, check: false });
-  const todo = rows.filter(r => !r.pending && !proven.has(r.id));
-  for (let i = 0; i < todo.length; i += 6) {
-    const got = await Promise.all(todo.slice(i, i + 6).map(async r => ({ r, c: await net.check(r.id) })));
-    for (const { r, c } of got) if (c.ok) proven.set(r.id, c.author);
-  }
-  return rows.filter(r => r.pending || proven.has(r.id)).map(r => ({ ...r, author: r.author ?? proven.get(r.id) }));
-}
 
 // a world message: "@0x…" where a person's name goes
 export type Message = { height: number; text: string; game: "stillwater" | "lamplight"; big?: boolean };
@@ -42,9 +32,11 @@ export const MASTERY = [50, 75, 90, 99];
 
 export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, only?: "stillwater" | "lamplight"): Promise<World> {
   const tip = (await net.api.tip()).height;
+  (block as { setTip?: (t: number) => void }).setTip?.(tip);
   const [sits, keeps, says, gos, ups, falls, downs, chops] = await Promise.all([
-    readChecked(net, Coast.SIT, 800), readChecked(net, Coast.KEEP, 1500), only === "lamplight" ? [] : readChecked(net, Coast.SAY, 60),
-    readChecked(net, Deep.GO, 500), readChecked(net, Deep.UP, 800), readChecked(net, Deep.FELL, 800), readChecked(net, Deep.DOWN, 3000), readChecked(net, Coast.CHOP, 800),
+    // every record each topic has ever had (talk: just the newest), kept in this browser once settled
+    readAll(net, Coast.SIT, tip), readAll(net, Coast.KEEP, tip), only === "lamplight" ? [] : readAll(net, Coast.SAY, tip, 60),
+    readAll(net, Deep.GO, tip), readAll(net, Deep.UP, tip), readAll(net, Deep.FELL, tip), readAll(net, Deep.DOWN, tip), readAll(net, Coast.CHOP, tip),
   ]);
   const coast = await Coast.coast(sits, keeps, block, tip, chops);
   const fishing = (who: string, at = tip) => Coast.levelFor(coast.xpOf(who.toLowerCase(), at));

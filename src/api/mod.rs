@@ -257,6 +257,13 @@ pub struct AddressActivityQuery {
     pub include_mined: Option<bool>,
 }
 
+/// `?before=<height>`: only records that landed below that height, so a reader can page back
+/// through a topic's whole history, `limit` at a time.
+#[derive(Deserialize, Default)]
+pub struct BeforeQuery {
+    pub before: Option<u64>,
+}
+
 #[derive(Deserialize, Default)]
 pub struct UtxosQuery {
     pub available: Option<bool>,
@@ -2583,6 +2590,7 @@ fn scan_all_proposals_from_app(
     st: &ApiState,
     domain_filter: Option<&str>,
     want: u64,
+    before: Option<u64>,
 ) -> (Hash32, u64, Vec<RecentProposalItem>) {
     use std::collections::HashSet;
 
@@ -2607,7 +2615,8 @@ fn scan_all_proposals_from_app(
             Err(_) => break,
         };
 
-        for tx in blk.txs.iter().skip(1) {
+        let skip_block = before.is_some_and(|b| cur_height >= b);
+        for tx in blk.txs.iter().skip(1).filter(|_| !skip_block) {
             if let AppPayload::Propose {
                 domain,
                 payload_hash,
@@ -2666,7 +2675,7 @@ fn all_proposals_blocking(limit: u64, st: ApiState) -> Json<RecentProposalsResp>
     const MAX_LIMIT: u64 = 500;
     let want = limit.min(MAX_LIMIT).max(1);
 
-    let (tip, height, proposals) = scan_all_proposals_from_app(&st, None, want);
+    let (tip, height, proposals) = scan_all_proposals_from_app(&st, None, want, None);
 
     Json(RecentProposalsResp {
         ok: true,
@@ -2681,21 +2690,23 @@ fn all_proposals_blocking(limit: u64, st: ApiState) -> Json<RecentProposalsResp>
 /// GET /proposals/:domain/:limit
 async fn all_proposals_by_domain(
     Path((domain, limit)): Path<(String, u64)>,
+    Query(q): Query<BeforeQuery>,
     State(st): State<ApiState>,
 ) -> Response {
-    offload_display(move || all_proposals_by_domain_blocking(domain, limit, st).into_response())
+    offload_display(move || all_proposals_by_domain_blocking(domain, limit, q.before, st).into_response())
         .await
 }
 
 fn all_proposals_by_domain_blocking(
     domain: String,
     limit: u64,
+    before: Option<u64>,
     st: ApiState,
 ) -> Json<RecentProposalsResp> {
     const MAX_LIMIT: u64 = 500;
     let want = limit.min(MAX_LIMIT).max(1);
 
-    let (tip, height, proposals) = scan_all_proposals_from_app(&st, Some(&domain), want);
+    let (tip, height, proposals) = scan_all_proposals_from_app(&st, Some(&domain), want, before);
 
     Json(RecentProposalsResp {
         ok: true,
@@ -3900,7 +3911,7 @@ mod display_gate_tests {
         vec![
             ("/domains", status_and_body(domains_list(s()).await.into_response()).await),
             ("/proposals/10", status_and_body(all_proposals(Path(10), s()).await.into_response()).await),
-            ("/proposals/alpha/10", status_and_body(all_proposals_by_domain(Path(("alpha".into(), 10)), s()).await.into_response()).await),
+            ("/proposals/alpha/10", status_and_body(all_proposals_by_domain(Path(("alpha".into(), 10)), Query(BeforeQuery::default()), s()).await.into_response()).await),
             ("/window/alpha", status_and_body(window_domain(Path("alpha".into()), s()).await.into_response()).await),
             ("/top/global", status_and_body(top_global(s()).await.into_response()).await),
             ("/top/active", status_and_body(top_active(s()).await.into_response()).await),
@@ -4045,6 +4056,22 @@ mod display_gate_tests {
         drop(held);
     }
 
+    // Paging back through a topic: `?before=<height>` lists only what landed below that height.
+    #[tokio::test]
+    async fn proposals_by_domain_page_back_with_before() {
+        let _g = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let st = test_api_state(&dir);
+        seed(&st.db);
+        let count = |b: Option<u64>| { let st = st.clone(); async move {
+            let (_, body) = status_and_body(all_proposals_by_domain(Path(("alpha".into(), 10)), Query(BeforeQuery { before: b }), State(st)).await.into_response()).await;
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["count"].as_u64().unwrap()
+        } };
+        assert_eq!(count(None).await, 1);
+        assert_eq!(count(Some(1)).await, 1, "the seeded record landed at height 0, below 1");
+        assert_eq!(count(Some(0)).await, 0, "nothing landed below height 0");
+    }
+
     // Honest path: an unloaded request answers byte-identically to the ungated handler.
     #[tokio::test]
     async fn unloaded_display_routes_answer_as_before_the_gate() {
@@ -4090,7 +4117,7 @@ mod display_gate_tests {
             tokio::spawn(async move {
                 // limit 40 as a display client sends it; the seeded store holds one proposal, so the
                 // body equals the captured /proposals/alpha/10 one.
-                let r = all_proposals_by_domain(Path(("alpha".into(), 40)), State(st)).await;
+                let r = all_proposals_by_domain(Path(("alpha".into(), 40)), Query(BeforeQuery::default()), State(st)).await;
                 status_and_body(r).await
             })
         });

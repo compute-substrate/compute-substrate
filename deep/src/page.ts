@@ -2,6 +2,7 @@
 // it here at your own pace; climb out with what you found and post your way back up, or fall and
 // leave your name where you fell (a post). Anyone can replay the moves, so every relic belongs to
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
+import { blockReader } from "../../games/blocks";
 import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
 import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
@@ -39,12 +40,8 @@ const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK,
 const named = (line: string) => line.replace(/@(0x[0-9a-fA-F]{40})/g, (_, a) => who(a));
 
 // ── reading ──
-const blocks = new Map<number, Promise<R.Block>>();
-const block = (h: number) => {
-  let b = blocks.get(h);
-  if (!b) { b = fetch(`${net.node}/block/height/${h}`).then(r => r.json()).then(j => { if (!j.hash) throw new Error("no block"); return { hash: String(j.hash), time: Number(j.header.time) }; }); b.catch(() => blocks.delete(h)); blocks.set(h, b); }
-  return b;
-};
+// blocks, the settled ones kept in this browser
+const block = blockReader(net.node);
 
 let W: World | null = null;
 let tip = 0, gos: R.Rec[] = [], ends: R.Rec[] = [], hist: R.History | null = null;

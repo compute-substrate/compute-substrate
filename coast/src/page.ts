@@ -2,6 +2,7 @@
 // whether you're watching or not. When you come back, what bit while you were away comes in as a
 // haul: keep what's worth keeping, and it's yours for good, numbered and checked by anyone
 // (src/rules.ts). Drawn as a small pixel scene of where you are (src/scene.ts).
+import { blockReader } from "../../games/blocks";
 import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
 import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN, type TreeKind } from "./world";
 import { TORCH_LOGS } from "../../deep/src/dungeon";
@@ -42,12 +43,8 @@ const RANK = { junk: 0, common: 1, uncommon: 2, scarce: 3, rare: 4, legendary: 5
 const hoursSaid = (casts: number) => { const m = casts * 2, h = Math.floor(m / 60), r = m % 60; return h ? `${h} hour${h === 1 ? "" : "s"}${r ? ` ${r} minutes` : ""}` : `${m} minutes`; };
 
 // ── reading ──
-const blocks = new Map<number, Promise<R.Block>>();
-const block = (h: number) => {
-  let b = blocks.get(h);
-  if (!b) { b = fetch(`${net.node}/block/height/${h}`).then(r => r.json()).then(j => { if (!j.hash) throw new Error("no block"); return { hash: String(j.hash), time: Number(j.header.time) }; }); b.catch(() => blocks.delete(h)); blocks.set(h, b); }
-  return b;
-};
+// blocks, the settled ones kept in this browser
+const block = blockReader(net.node);
 
 let W: World | null = null;
 let tip = 0, sitRecs: R.Rec[] = [], chopRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;

@@ -1,5 +1,6 @@
 // Fathom's hiscores: one page for the whole world. The skills from Stillwater, the deep from
 // Lamplight, and the totals across both. Every rank is arithmetic anyone can redo from the records.
+import { blockReader } from "../blocks";
 import { connect, writingKey, friendlyName } from "../../kit/src/index";
 import * as R from "../../coast/src/rules";
 import { rarity, type Catch } from "../../coast/src/fish";
@@ -18,12 +19,8 @@ const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const cm = (n: number) => n >= 100 ? `${(n / 100).toFixed(2)} m` : `${n.toFixed(1)} cm`;
 const day = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
 const sizeOf = (c: Catch) => Math.min(1.3, (c.cm - c.species.size[0]) / (c.species.size[1] - c.species.size[0]));
-const blocks = new Map<number, Promise<R.Block>>();
-const block = (h: number) => {
-  let b = blocks.get(h);
-  if (!b) { b = fetch(`${net.node}/block/height/${h}`).then(r => r.json()).then(j => { if (!j.hash) throw new Error("no block"); return { hash: String(j.hash), time: Number(j.header.time) }; }); b.catch(() => blocks.delete(h)); blocks.set(h, b); }
-  return b;
-};
+// blocks, the settled ones kept in this browser
+const block = blockReader(net.node);
 
 const TABS = ["overall", "fishing", "woodcutting", "cooking", "biggest", "kinds", "deep", "relics", "floors"];
 let W: World | null = null;
