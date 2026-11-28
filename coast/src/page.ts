@@ -14,6 +14,7 @@ import { keepSafe } from "../../games/keepsafe";
 import { makeWriter } from "../../games/writing";
 import { welcome as hello } from "../../games/welcome";
 import { sound } from "../../games/sound";
+import { waitBar } from "../../games/wait";
 import { loadWorld, banner, type World } from "../../games/world";
 
 const INVITES = "csd.welcome";
@@ -184,8 +185,8 @@ async function update() {
     const chop = R.parseChop(p.text), sp = (R.parseSit(p.text) ?? chop)!;
     scene.focus(sp.x, sp.y); scene.pick(null);
     bar("pending", chop
-      ? `<div class="text"><b class="working">Getting to work</b> <span>Usually a minute or two. Then every few minutes is a log, even with this page closed.</span></div>`
-      : `<div class="text"><b class="working">Settling in</b> <span>Usually a minute or two. Then every couple of minutes is a cast, even with this page closed.</span></div>`);
+      ? `<div class="text"><b>Getting to work</b>${waitBar(`sit.${p.id}`)}</div>`
+      : `<div class="text"><b>Settling in</b>${waitBar(`sit.${p.id}`)}</div>`);
     drawLog(null); return;
   }
   const busy = active(s) ? "fishing" : active(c) ? "chopping" : "";
@@ -533,7 +534,7 @@ const HELLO = {
   lead: "A coast in Fathom that everyone fishes together, with the deep of Lamplight underneath. Nobody runs it, and what you catch is yours for good.",
   steps: [
     ["Pick a spot", "Tap the water near the shore to fish, or a tree to chop. The shallows and the birches are open to everyone; the rest opens as your levels grow."],
-    ["Stay for an hour, or the night", "Every couple of minutes you cast, or every few a log comes free, even with this page closed. Getting started takes a minute or two."],
+    ["Stay for an hour, or the night", "Every couple of minutes you cast, or every few a log comes free, even with this page closed. Getting started takes a little while."],
     ["Come back to your haul", "Keep the best, and cook the rest on the fire: food to take down into Lamplight. What you keep is numbered and yours for good, and your levels only ever go up."],
   ] as [string, string][],
   note: "Starting is free.",

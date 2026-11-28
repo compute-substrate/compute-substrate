@@ -53,6 +53,8 @@
   .soundbtn { position: absolute; top: 10px; right: 10px; background: rgba(10,9,14,.7); color: #d9d3c6; padding: 5px 12px; font-size: 13px; font-weight: 500; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .ghostname { position: absolute; transform: translate(-50%, -100%); font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #cfe0ff; opacity: .75; text-shadow: 0 1px 0 #000, 0 0 4px rgba(0,0,0,.9); white-space: nowrap; }
+  .waitbar { display: inline-block; width: min(160px, 40vw); height: 8px; margin-left: 12px; vertical-align: middle; background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .waitbar i { display: block; height: 100%; background: #f3b45c; box-shadow: inset 0 -2px 0 rgba(0,0,0,.25); transition: width .5s linear; }
   .bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #17151c; color: #eeebe6; font-size: 14px; min-height: 52px; }
   .bar .text { flex: 1; min-width: 0; }
   .bar .text span { color: #a9a4ae; }
@@ -132,7 +134,7 @@
       <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div><div class="hud" id="hud" hidden></div><span class="sleepsign" id="sleepsign" hidden>The deep is asleep</span><button id="sound" class="soundbtn"></button></div>
       <div class="bar" id="bar"></div>
     </div>
-    <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out. Q eats the food you brought, and T lights a torch.</p>
+    <p id="help" hidden>Tap where you want to go and you walk there, or use the arrow keys. Tap a monster to go for it (you stop if it goes badly), or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out. Q eats the food you brought, and T lights a torch.</p>
     <p id="said" aria-live="polite"></p>
     <ul id="log"></ul>
     <p id="keepsafe" class="keepsafe" hidden></p>

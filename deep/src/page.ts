@@ -7,6 +7,7 @@ import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, FW, F
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { sound } from "../../games/sound";
+import { waitBar } from "../../games/wait";
 import { loadWorld, banner, type World } from "../../games/world";
 import { descend, atStairs, TORCH, type Start } from "./dungeon";
 import { keepSafe } from "../../games/keepsafe";
@@ -136,17 +137,17 @@ function drawHud(r: Run | null) {
     </div>${slots.filter(x => x[1] > 0).map(([k, n, t]) => `<div class="slot${hudWas && was[slots.findIndex(x => x[0] === k)] !== String(n) ? " got" : ""}" title="${esc(t)}">${ICON[k as keyof typeof ICON]}<b>${n}</b></div>`).join("")}`;
   hudWas = now.join(",");
 }
-function move(m: string) {
-  if (!here || here.run.over || state !== "down" || sentDown()) return;
+function move(m: string): string[] {
+  if (!here || here.run.over || state !== "down" || sentDown()) return [];
   const r = here.run;
   const d: Record<string, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
   if (d[m]) {
     const x = r.x + d[m][0], y = r.y + d[m][1];
-    if (tileAt(r.floor, x, y) !== FLOOR && !r.floor.monsters.some(o => o.hp > 0 && o.x === x && o.y === y)) return; // no turn spent walking into a wall
+    if (tileAt(r.floor, x, y) !== FLOOR && !r.floor.monsters.some(o => o.hp > 0 && o.x === x && o.y === y)) return []; // no turn spent walking into a wall
   }
-  if (m === "x" && !onRope(r)) return;
-  if (m === "q" && !r.food.length) return;
-  if (m === "t" && (!r.torches || r.torch > 0)) return;
+  if (m === "x" && !onRope(r)) return [];
+  if (m === "q" && !r.food.length) return [];
+  if (m === "t" && (!r.torches || r.torch > 0)) return [];
   const hp = r.hp;
   const ev = step(r, m);
   here.parts[part()] += m; save();
@@ -166,6 +167,57 @@ function move(m: string) {
     if (r.hp < hp) setTimeout(() => sound.hurt(), 90);
   }
   render();
+  return ev;
+}
+
+// ── tap somewhere and you walk there; tap a monster and you go for it ──
+// Each step is still one move, made for you a moment apart. It stops on its own when something
+// happens: you're hurt (or, fighting, badly hurt), something new comes for you, a chest, the stairs.
+type Auto = { to?: { x: number; y: number }; foe?: number };
+let auto: Auto | null = null, autoTimer = 0;
+const DIRS: [string, number, number][] = [["n", 0, -1], ["s", 0, 1], ["e", 1, 0], ["w", -1, 0]];
+function pathStep(r: Run, goal: (x: number, y: number) => boolean): string | null {
+  // the shortest way over floor you've seen, around monsters
+  const key = (x: number, y: number) => y * FW + x, from = new Map<number, [number, string]>(), q: [number, number][] = [[r.x, r.y]];
+  from.set(key(r.x, r.y), [-1, ""]);
+  const blocked = (x: number, y: number) => r.floor.monsters.some(o => o.hp > 0 && o.x === x && o.y === y);
+  while (q.length) {
+    const [x, y] = q.shift()!;
+    if ((x !== r.x || y !== r.y) && goal(x, y)) {
+      let k = key(x, y), first = "";
+      while (from.get(k)![0] !== -1) { first = from.get(k)![1]; k = from.get(k)![0]; }
+      return first;
+    }
+    for (const [m, dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy, k = key(nx, ny);
+      if (from.has(k) || tileAt(r.floor, nx, ny) !== FLOOR || !here!.seen.has(`${nx},${ny}`) || blocked(nx, ny)) continue;
+      from.set(k, [key(x, y), m]); q.push([nx, ny]);
+    }
+  }
+  return null;
+}
+function stopAuto() { auto = null; clearTimeout(autoTimer); }
+function autoStep() {
+  if (!auto || !here || here.run.over || state !== "down" || sentDown()) return stopAuto();
+  const r = here.run, hp = r.hp;
+  const awakeBefore = r.floor.monsters.filter(o => o.hp > 0 && o.awake).length;
+  let m: string | null = null;
+  if (auto.foe !== undefined) {
+    const o = r.floor.monsters.find(o => o.id === auto!.foe && o.hp > 0);
+    if (!o) return stopAuto();
+    const dx = o.x - r.x, dy = o.y - r.y;
+    m = Math.abs(dx) + Math.abs(dy) === 1 ? DIRS.find(([, x, y]) => x === dx && y === dy)![0] : pathStep(r, (x, y) => Math.abs(x - o.x) + Math.abs(y - o.y) === 1);
+  } else if (auto.to) {
+    if (r.x === auto.to.x && r.y === auto.to.y) return stopAuto();
+    m = pathStep(r, (x, y) => x === auto!.to!.x && y === auto!.to!.y);
+  }
+  if (!m) return stopAuto();
+  const said = move(m).join(" ");
+  const fighting = auto?.foe !== undefined;
+  if (!auto || r.over || (fighting ? r.hp <= 4 && r.hp < hp : r.hp < hp) || /chest|stairs|grave|wakes|You take|You drink/i.test(said)
+    || (!fighting && r.floor.monsters.filter(o => o.hp > 0 && o.awake).length > awakeBefore)) return stopAuto();
+  if (fighting && !r.floor.monsters.some(o => o.id === auto!.foe && o.hp > 0)) return stopAuto();
+  autoTimer = setTimeout(autoStep, fighting ? 260 : 150) as any;
 }
 
 // ── where you are: up here, on your way down, down there, or done ──
@@ -211,8 +263,8 @@ function render() {
   const brings = [food ? `${food} cooked fish` : "", torches ? `${torches} torch${torches === 1 ? "" : "es"}` : ""].filter(Boolean);
   const prep = ` ${brings.length ? `You'll bring ${brings.join(" and ")} from Stillwater.` : "Cook fish and chop wood at Stillwater to bring food and torches down with you."}`;
   if (state === "none") bar(`<div class="text"><b>The way down.</b> <span>One dungeon, the same for everyone. Every relic in it can only be brought up once.${prep}</span></div>${downsOnly}`);
-  else if (state === "going" || state === "opening") bar(`<div class="text"><b class="working">Going down</b> <span>The way opens in a minute or two.</span></div>`);
-  else if (state === "ending") bar(`<div class="text">${r?.over === "out" ? "Bringing it home…" : "Leaving your name…"} <span>On the record in a minute or two.</span></div>`);
+  else if (state === "going" || state === "opening") bar(`<div class="text"><b>The way down is opening</b>${waitBar(`go.${myGo()?.id}`)}</div>`);
+  else if (state === "ending") bar(`<div class="text"><b>${r?.over === "out" ? "Bringing it home" : "Leaving your name"}</b>${waitBar(`end.${here?.go}`)}</div>`);
   else if (state === "home") {
     const ret = hist!.returns.find(x => x.go === here!.go.toLowerCase())!;
     const got = ret.relics.map(owned), lost = ret.beaten.map(the);
@@ -224,7 +276,7 @@ function render() {
   } else if (r && r.over === "out") {
     bar(`<div class="text"><b>You're out${r.carried.length ? `, with ${esc(list(r.carried.map(the)))}` : ""}.</b> <span>${r.carried.length ? "Bring it home first and it's yours, for good. Nobody else can ever have it." : `Floor ${r.deepest} and back. Bring it home to put it on the record${r.deepest > (hist?.stateAt(Infinity).rope?.depth ?? 0) ? ", and leave your rope as the deepest" : ""}.`}</span></div><button id="home">Bring it home</button>`);
   } else if (r && sentDown()) {
-    bar(`<div class="text"><b class="working">Going down to floor ${r.floor.depth + 1}</b> <span>It opens in a minute or two. You rest on the stairs meanwhile.</span></div>`);
+    bar(`<div class="text"><b>Down to floor ${r.floor.depth + 1}</b>${waitBar(`down.${here!.go}.${part()}`)}</div>`);
   } else if (r && atStairs(r)) {
     bar(`<div class="text"><b>The stairs down to floor ${r.floor.depth + 1}.</b></div><button id="stairs">Go down</button>`);
   } else if (r) {
@@ -287,13 +339,25 @@ addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.tagName === "INPUT") return;
   const m = ({ ArrowUp: "n", ArrowDown: "s", ArrowRight: "e", ArrowLeft: "w", w: "n", s: "s", d: "e", a: "w", k: "n", j: "s", l: "e", h: "w", " ": "z", ".": "z", q: "q", t: "t" } as Record<string, string>)[e.key];
   if (!m) return;
-  e.preventDefault(); move(m);
+  e.preventDefault(); stopAuto(); move(m);
 });
 ($("scene") as HTMLCanvasElement).addEventListener("click", e => {
   if (!here || state !== "down") return;
   const t = scene.at(e.clientX, e.clientY), r = here.run, dx = t.x - r.x, dy = t.y - r.y;
-  if (!dx && !dy) return move("z"); // tapping yourself waits a turn
-  move(Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "e" : "w") : (dy > 0 ? "s" : "n"));
+  stopAuto();
+  if (!dx && !dy) { move("z"); return; } // tapping yourself waits a turn
+  const foe = r.floor.monsters.find(o => o.hp > 0 && o.x === t.x && o.y === t.y && visible(r).has(`${o.x},${o.y}`));
+  // next to you: one step (or one swing), as before; further: walk there, or go for it
+  if (Math.abs(dx) + Math.abs(dy) === 1 && !foe) { move(DIRS.find(([, x, y]) => x === dx && y === dy)![0]); return; }
+  if (foe) auto = { foe: foe.id };
+  else {
+    // somewhere you can't see (or a wall): as close to it as the floor you've seen goes
+    let best: { x: number; y: number } | null = null, bd = Math.abs(dx) + Math.abs(dy);
+    for (const k of here.seen) { const [x, y] = k.split(",").map(Number); if (tileAt(r.floor, x, y) !== FLOOR) continue; const d = Math.abs(x - t.x) + Math.abs(y - t.y); if (d < bd || (d === bd && best && Math.abs(x - r.x) + Math.abs(y - r.y) < Math.abs(best.x - r.x) + Math.abs(best.y - r.y))) { bd = d; best = { x, y }; } }
+    if (!best) { move(Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "e" : "w") : (dy > 0 ? "s" : "n")); return; }
+    auto = { to: best };
+  }
+  autoStep();
 });
 
 // ── writing: one thing at a time, so a second tap never writes twice ──
@@ -332,7 +396,7 @@ const HELLO = {
   lead: "One dungeon, the same for everyone, twenty floors deep. Every relic in it comes up once, and there's one thing at the bottom.",
   steps: [
     ["Go down", "Find chests, fight what lives there or slip past it, and eat when you're hurt. Your lamp burns as you go, and its light closes in as the oil runs low."],
-    ["Take the stairs, a floor at a time", "Each new floor opens a minute or two after you choose to go down. Catch your breath on the stairs."],
+    ["Take the stairs, a floor at a time", "Each new floor takes a little while to open after you go down. Catch your breath on the stairs meanwhile."],
     ["Climb the rope out", "What you carry out is yours for good. If you fall, it stays down there with your name, for whoever comes next."],
   ] as [string, string][],
   note: "Fish you cook at Stillwater come down with you as food, and wood you chop there makes torches for your lamp. Starting is free.",

@@ -313,7 +313,7 @@ export function step(run: Run, m: string): string[] {
       } else ev.push(`You miss the ${foe.kind}.`);
     } else if (tileAt(f, nx, ny) === FLOOR) {
       run.x = nx; run.y = ny;
-      if (f.stairs && nx === f.stairs.x && ny === f.stairs.y) ev.push("The stairs down. Go down when you're ready; the next floor waits for the next block.");
+      if (f.stairs && nx === f.stairs.x && ny === f.stairs.y) ev.push("The stairs down. Go down when you're ready.");
       for (const t of f.things.filter(t => !t.taken && t.x === nx && t.y === ny)) {
         if (t.kind === "chest") {
           t.taken = true; run.carried.push(t.id!);
