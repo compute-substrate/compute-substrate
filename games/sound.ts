@@ -68,6 +68,10 @@ export const sound = {
   level() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone("square", f, f, i === 4 ? 0.5 : 0.13, 0.06, i * 0.09)); },
   kept() { tone("triangle", 1047, 1047, 0.08, 0.08); tone("triangle", 1568, 1568, 0.25, 0.08, 0.07); },
   said() { tone("sine", 880, 1100, 0.08, 0.05); },
+  // an axe biting into wood: a dull knock, and the crack of a log coming free
+  chop() { tone("triangle", 190, 90, 0.09, 0.2); burst(900, 1.2, 0.09, 0.18); burst(2400, 2, 0.06, 0.1, 0.12); tone("square", 140, 70, 0.12, 0.05, 0.12); },
+  // a torch catching
+  torch() { burst(600, 0.6, 0.5, 0.14, 0, "lowpass"); burst(3000, 0.8, 0.25, 0.05, 0.05); },
 
   // ── Lamplight ──
   cave() {

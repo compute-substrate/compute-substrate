@@ -1,6 +1,6 @@
 // The deep as a small pixel scene: the floor you're on, what your lamp reaches, and what you've seen
 // before by its light. Flat colours, low resolution, scaled up crisp. Drawn from the run alone.
-import { FW, FH, FLOOR, tileAt, hash32 as hash, type Run } from "./dungeon";
+import { FW, FH, FLOOR, tileAt, lightOf, hash32 as hash, type Run } from "./dungeon";
 
 export const T = 16, VW = 13, VH = 9; // the view: part of the floor, following you
 type RGB = string;
@@ -31,7 +31,10 @@ const SPRITES: Record<string, { map: string[]; pal: Record<string, RGB> }> = {
   whetstone: { map: ["        ", "  wwww  ", " wwwwww ", "wwwwwwww"], pal: { w: C.whet } },
 };
 
-export function visible(run: Run, radius = 5.5): Set<string> {
+// how far you see: the lamp's full reach while there's plenty of oil, closing in as it runs low; a
+// torch throws its light further
+export const reachOf = (r: Run) => r.torch > 0 ? 7 : 2.5 + 3 * Math.min(1, lightOf(r) / 0.75);
+export function visible(run: Run, radius = reachOf(run)): Set<string> {
   const out = new Set<string>(), f = run.floor;
   for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
     const dx = x - run.x, dy = y - run.y;
@@ -72,7 +75,8 @@ export function createScene(canvas: HTMLCanvasElement) {
     const o = view();
     ctx.save(); ctx.translate(-o.x, -o.y);
     // each square lit by the lamp by how far it is from you; what's out of reach only remembered, dim
-    const lit = (x: number, y: number) => vis.has(`${x},${y}`) ? Math.max(0.42, 1 - Math.hypot(x - run!.x, y - run!.y) / 7) : 0.2;
+    const reach = reachOf(run);
+    const lit = (x: number, y: number) => vis.has(`${x},${y}`) ? Math.max(0.42, 1 - Math.hypot(x - run!.x, y - run!.y) / (reach + 1.5)) : 0.2;
     const shade = (c: number[], b: number) => `rgb(${Math.round(c[0] * b + 26 * b * b)},${Math.round(c[1] * b + 14 * b * b)},${Math.round(c[2] * b)})`;
     for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
       if (!seen.has(`${x},${y}`)) continue;
@@ -125,9 +129,11 @@ export function createScene(canvas: HTMLCanvasElement) {
     });
     sprite("you", run.x, run.y);
     // the lamp's warm light, flickering a little
-    const cx = run.x * T + 8, cy = run.y * T + 8, rad = 74 + Math.sin(now / 130) * 2 + Math.sin(now / 47) * 1.5;
+    // (a torch: bigger, warmer, and it dances more)
+    const torch = run.torch > 0, cx = run.x * T + 8, cy = run.y * T + 8;
+    const rad = reach * 13.5 + Math.sin(now / 130) * (torch ? 4 : 2) + Math.sin(now / 47) * (torch ? 3 : 1.5);
     const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-    g.addColorStop(0, "rgba(255,196,120,.12)"); g.addColorStop(1, "rgba(255,170,90,0)");
+    g.addColorStop(0, torch ? "rgba(255,170,80,.22)" : "rgba(255,196,120,.12)"); g.addColorStop(1, "rgba(255,150,70,0)");
     ctx.fillStyle = g; ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
     ctx.restore();
     if (now - hurtAt < 320) { ctx.fillStyle = `rgba(200,40,40,${0.28 * (1 - (now - hurtAt) / 320)})`; ctx.fillRect(0, 0, canvas.width, canvas.height); }

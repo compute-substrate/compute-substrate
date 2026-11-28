@@ -17,7 +17,7 @@
 //
 // One ending per going-down, written by whoever went down, within END_WITHIN blocks. Records count in
 // the order they landed, so when two people bring up the same relic, the first one home has it.
-import { start, step, descend, atStairs, unpack, relicName, deepestStart, draughtsFor, LAMP, DEPTH, type State, type Grave, type Start } from "./dungeon";
+import { start, step, descend, atStairs, unpack, relicName, deepestStart, draughtsFor, LAMP, DEPTH, TORCH, MAX_TORCHES, TORCH_LOGS, type State, type Grave, type Start } from "./dungeon";
 import { eventOf, hourStart } from "../../games/events";
 
 export const GO = "deep.go", UP = "deep.up", FELL = "deep.fell", DOWN = "deep.down";
@@ -29,9 +29,9 @@ export const goText = (from = 1) => from > 1 ? `go ${from}` : "go";
 export function goFrom(text: string): number | null { const m = /^go(?: ([1-9]\d?))?$/.exec(text); return m ? (m[1] ? Math.min(+m[1], DEPTH) : 1) : null; }
 export const endText = (kind: "up" | "fell" | "down", go: string, packed: string) => `${kind} ${go.toLowerCase()} ${packed}`;
 export function parseEnd(text: string): { kind: "up" | "fell" | "down"; go: string; moves: string } | null {
-  const m = /^(up|fell|down) (0x[0-9a-f]{64}) ([0-9a-zA-T]{1,450})$/.exec(text);
+  const m = /^(up|fell|down) (0x[0-9a-f]{64}) ([0-9a-zA-U]{1,450})$/.exec(text);
   const moves = m && unpack(m[3]);
-  return m && moves && moves.length <= LAMP ? { kind: m[1] as "up" | "fell" | "down", go: m[2], moves } : null;
+  return m && moves && moves.length <= LAMP + MAX_TORCHES * (TORCH + 1) ? { kind: m[1] as "up" | "fell" | "down", go: m[2], moves } : null;
 }
 
 // A descent's seed: the block after the going-down, and the going-down itself
@@ -46,9 +46,22 @@ export type Replay = { seeds: string[]; segments: string[]; from: number; state:
 // What a descent brings: draughts from the goer's fishing level when it landed (Stillwater's records,
 // worked out by anyone), and whether its hour was one where the deep sleeps
 export type Fishing = (who: string, height: number) => number;
-export async function startOf(g: Rec, block: (h: number) => Promise<Block>, fishing?: Fishing): Promise<Start> {
+export async function startOf(g: Rec, block: (h: number) => Promise<Block>, fishing?: Fishing, torches = 0): Promise<Start> {
   const hb = await block(hourStart(g.height + 1)).catch(() => null);
-  return { draughts: fishing ? draughtsFor(fishing(g.author!.toLowerCase(), g.height)) : 0, sleep: hb ? (await eventOf(hb.hash)) === "sleep" : false };
+  return { draughts: fishing ? draughtsFor(fishing(g.author!.toLowerCase(), g.height)) : 0, sleep: hb ? (await eventOf(hb.hash)) === "sleep" : false, torches };
+}
+// Torches: every going-down takes up to MAX_TORCHES from the logs its goer has chopped at Stillwater
+// by then (TORCH_LOGS a torch), less what their earlier goings-down took. Taken is gone, lit or not.
+export type Logs = (who: string, height: number) => number;
+export function torchesFor(gos: Rec[], logs?: Logs): Map<string, number> {
+  const out = new Map<string, number>(), taken = new Map<string, number>();
+  if (!logs) return out;
+  for (const g of [...gos].filter(g => g.author && goFrom(g.text)).sort((a, b) => a.height - b.height || a.id.localeCompare(b.id))) {
+    const by = g.author!.toLowerCase(), had = taken.get(by) ?? 0;
+    const n = Math.max(0, Math.min(MAX_TORCHES, Math.floor(logs(by, g.height) / TORCH_LOGS) - had));
+    taken.set(by, had + n); out.set(g.id.toLowerCase(), n);
+  }
+  return out;
 }
 export type Return = { id: string; go: string; by: string; at: number; height: number; depth: number; turns: number; relics: string[]; beaten: string[]; replay: Replay };
 export type Fall = Grave & { id: string; go: string; at: number; height: number; turns: number; replay: Replay };
@@ -58,10 +71,12 @@ export type History = {
   firstTo: Map<number, { by: string; at: number }>;                            // floor -> first to reach it (and live or leave a grave)
   deepest: number;
   stateAt: (height: number) => State;                                         // the deep as it stood at a height
+  torches: Map<string, number>;                                                // going-down id -> torches it brought
 };
 
 // The whole history of the deep, worked out from its records
-export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, fishing?: Fishing): Promise<History> {
+export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, fishing?: Fishing, logs?: Logs): Promise<History> {
+  const torches = torchesFor(gos.filter(g => !g.pending), logs);
   const goBy = new Map<string, Rec & { from: number }>();
   for (const g of gos) { const from = goFrom(g.text); if (from && g.author && !g.pending) goBy.set(g.id.toLowerCase(), { ...g, from }); }
   // what happened, in the order it landed: relics coming home, people falling
@@ -90,7 +105,7 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     if (!b) continue;
     const st = stateAt(g.height);
     if (g.from > deepestStart(st)) continue; // nobody's rope went that deep yet
-    const w = await startOf(g, block, fishing), seeds = [await seedOf(b.hash, g.id)], segments: string[] = [];
+    const w = await startOf(g, block, fishing, torches.get(g.id.toLowerCase()) ?? 0), seeds = [await seedOf(b.hash, g.id)], segments: string[] = [];
     let run = start(seeds[0], st, g.from, w), prev = g.height;
     // the floors gone down, in order: each written after the block its floor's fights came from, each
     // ending on the stairs
@@ -124,7 +139,7 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
   }
   const home = new Map<string, { by: string; at: number; height: number; from: number }>();
   for (const x of homeAt) if (!home.has(x.id)) home.set(x.id, x);
-  return { returns, falls, home, firstTo, deepest: Math.max(0, ...firstTo.keys()), stateAt };
+  return { returns, falls, home, firstTo, deepest: Math.max(0, ...firstTo.keys()), stateAt, torches };
 }
 
 export { relicName };

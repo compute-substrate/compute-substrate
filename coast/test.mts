@@ -87,5 +87,20 @@ ok(events.shoal > 30 && events.sleep > 30 && events.null > 800, `out of 1,000 ho
 ok(hourStart(1234) === 1230 && hourStart(1230) === 1230, "an hour starts on a round block");
 let plain = 0, boosted = 0; for (let i = 0; i < 40000; i++) { if (roll(rnd(i), REEDS, t)?.species.name === "pike") plain++; if (roll(rnd(i), REEDS, t, true)?.species.name === "pike") boosted++; }
 ok(boosted > plain * 4, `in a shoal, rare fish come up far more often (pike: ${plain} without, ${boosted} with)`);
+// woodcutting: trees on the land, a log every few blocks, a level for the better trees
+const { TREES } = await import("./src/world.ts");
+const kindsOfTree = new Set(a.trees.map(t => t.kind.name));
+ok(TREES.every(k => kindsOfTree.has(k.name)) && a.trees.every(t => a.tile(t.x, t.y) === LAND), `${a.trees.length} trees on the land: ${TREES.map(k => `${a.trees.filter(t => t.kind === k).length} ${k.name}`).join(", ")}`);
+ok(a.trees.some(t => t.kind.name === "birch" && Math.hypot(t.x - a.fire.x, t.y - a.fire.y) < 9), "birches near the fire, for whoever's new");
+const birch = a.trees.find(t => t.kind.name === "birch")!, yew = a.trees.find(t => t.kind.name === "yew")!;
+ok(R.parseChop(R.chopText(birch.x, birch.y, 8))?.hours === 8 && !R.parseChop(R.chopText(a.fire.x, a.fire.y)) && !R.parseChop(`chop ${birch.x} ${birch.y} 9`), "chop at a tree, for up to eight hours; nowhere else");
+const chopRec = (x: number, y: number, h: number, who = alice, hours = 8, id = "0x" + h.toString(16).padStart(64, "c")) => ({ id, text: R.chopText(x, y, hours), height: h, time: 0, author: who });
+const w1 = await R.coast([], [], block, 5000, [chopRec(birch.x, birch.y, 4000)]);
+ok(w1.logsOf(alice) === 120 && w1.wcXpOf(alice) === 120 * 250, "a night at a birch: a log every other block, 120 logs");
+ok(w1.logsOf(alice, 4010) === 5 && R.logAt(w1.choppings[0], 4002) && !R.logAt(w1.choppings[0], 4003), "counted block by block, nothing to fetch");
+const w2 = await R.coast([], [], block, 5000, [chopRec(yew.x, yew.y, 4000)]);
+ok(w2.logsOf(alice) === 0 && !w2.choppings[0].valid, "a yew needs level 60");
+const w3 = await R.coast([{ ...sit, height: 4000 }], [], block, 5000, [chopRec(birch.x, birch.y, 4010)]);
+ok(w3.sittings[0].end === 4010 && w3.xpOf(sit.author!.toLowerCase()) >= 0, "starting to chop ends your fishing, and the other way round");
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all coast checks passed");

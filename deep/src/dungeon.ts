@@ -177,11 +177,18 @@ function floorOf(depth: number, state: State): Floor {
 export type Run = {
   seed: string; state: State; from: number; turn: number; draughts: number; sleep: boolean; floor: Floor; x: number; y: number; hp: number; dmg: number;
   carried: string[]; deepest: number; over: null | "out" | "dead" | "dark"; killedBy?: string;
+  // the light: oil burnt from the lamp (a turn each, except while a torch burns), torches carried, and
+  // how long the lit one has left
+  burnt: number; torches: number; torch: number;
 };
+export const TORCH = 120;           // turns a torch burns, bright, sparing the lamp
+export const MAX_TORCHES = 3;       // torches a descent can bring (made from logs chopped at Stillwater)
+export const TORCH_LOGS = 10;       // logs a torch takes
+export const LIGHT = 't';           // the move that lights one (not one of MOVES: it packs on its own)
 export const MOVES = "nsewzxq"; // north, south, east, west, wait, climb out (on the rope), drink a draught you brought
 // what a descent brings with it: draughts from the fishing (one for every ten levels), and whether the
 // deep was sleeping when it was drawn
-export type Start = { draughts?: number; sleep?: boolean };
+export type Start = { draughts?: number; sleep?: boolean; torches?: number };
 export const draughtsFor = (fishingLevel: number) => Math.min(9, Math.floor(fishingLevel / 10));
 const DIR: Record<string, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
 
@@ -189,8 +196,10 @@ const DIR: Record<string, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0]
 export function start(seed: string, state: State = EMPTY, from = 1, o: Start = {}): Run {
   const d = Math.max(1, Math.min(from, deepestStart(state)));
   const floor = floorOf(d, state);
-  return { seed, state, from: d, turn: 0, draughts: Math.max(0, Math.min(9, o.draughts ?? 0)), sleep: !!o.sleep, floor, x: floor.rope.x, y: floor.rope.y, hp: MAX_HP, dmg: 0, carried: [], deepest: d, over: null };
+  return { seed, state, from: d, turn: 0, draughts: Math.max(0, Math.min(9, o.draughts ?? 0)), sleep: !!o.sleep, floor, x: floor.rope.x, y: floor.rope.y, hp: MAX_HP, dmg: 0, carried: [], deepest: d, over: null, burnt: 0, torches: Math.max(0, Math.min(MAX_TORCHES, o.torches ?? 0)), torch: 0 };
 }
+// how much light there is, 0 to 1: the lamp's oil left, or full while a torch burns
+export const lightOf = (r: Run) => r.torch > 0 ? 1 : Math.max(0, 1 - r.burnt / LAMP);
 export const onRope = (r: Run) => r.x === r.floor.rope.x && r.y === r.floor.rope.y;
 const a = (n: string) => (/^[aeiou]/.test(n) ? "an " : "a ") + n;
 // someone, in a line of the log: "@0x…" for the page to put a name to
@@ -198,9 +207,11 @@ const at = (who: string) => `@${who}`;
 
 // One move. Returns what happened, as lines for a log. Changes the run in place.
 export function step(run: Run, m: string): string[] {
-  if (run.over || !MOVES.includes(m) || m.length !== 1) return [];
+  if (run.over || m.length !== 1 || !(MOVES.includes(m) || (m === LIGHT && run.torches > 0 && run.torch === 0))) return [];
   run.turn++;
   const ev: string[] = [];
+  if (m === LIGHT) { run.torches--; run.torch = TORCH; ev.push(run.torches ? `You light a torch. ${run.torches} left.` : "You light your last torch."); }
+  if (run.torch > 0) run.torch--; else run.burnt++;
   const u = (k: string | number) => rnd(run.seed, "turn", run.turn, k);
   const f = run.floor;
   if (m === "q") {
@@ -260,8 +271,9 @@ export function step(run: Run, m: string): string[] {
   return lamp(run, ev);
 }
 function lamp(run: Run, ev: string[]) {
-  if (run.turn >= LAMP && !run.over) { run.over = "dark"; ev.push(`Your lamp goes out on floor ${run.floor.depth}.`); }
-  else if (run.turn === LAMP - 100) ev.push("Your lamp is getting low.");
+  if (run.torch === 1) ev.push(run.torches ? "Your torch is burning out." : "Your torch is burning out. Back to the lamp.");
+  if (run.burnt >= LAMP && !run.over) { run.over = "dark"; ev.push(`Your lamp goes out on floor ${run.floor.depth}.`); }
+  else if (run.burnt === LAMP - 100 && !run.torch) ev.push("Your lamp is getting low.");
   return ev;
 }
 
@@ -291,10 +303,15 @@ export function play(seeds: string | string[], segments: string | string[], stat
 
 // Moves packed two to a character, so a whole run fits in one record
 const ALPHA = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM", ODD = "NOPQRST", K = MOVES.length;
+const LIT = "U";
 export function pack(moves: string): string {
   let s = "";
-  for (let i = 0; i + 1 < moves.length; i += 2) s += ALPHA[MOVES.indexOf(moves[i]) * K + MOVES.indexOf(moves[i + 1])];
-  if (moves.length % 2) s += ODD[MOVES.indexOf(moves[moves.length - 1])];
+  for (const run of moves.split(LIGHT).map((part, i) => [part, i] as const)) {
+    const [ms, i] = run;
+    if (i) s += LIT;
+    for (let j = 0; j + 1 < ms.length; j += 2) s += ALPHA[MOVES.indexOf(ms[j]) * K + MOVES.indexOf(ms[j + 1])];
+    if (ms.length % 2) s += ODD[MOVES.indexOf(ms[ms.length - 1])];
+  }
   return s;
 }
 export function unpack(s: string): string | null {
@@ -303,7 +320,8 @@ export function unpack(s: string): string | null {
     const j = ALPHA.indexOf(s[i]);
     if (j >= 0 && j < K * K) { m += MOVES[Math.floor(j / K)] + MOVES[j % K]; continue; }
     const o = ODD.indexOf(s[i]);
-    if (o >= 0 && i === s.length - 1) { m += MOVES[o]; continue; }
+    if (o >= 0 && (i === s.length - 1 || s[i + 1] === LIT)) { m += MOVES[o]; continue; }
+    if (s[i] === LIT) { m += LIGHT; continue; }
     return null;
   }
   return m;

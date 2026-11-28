@@ -97,6 +97,7 @@ async function load(g: R.Rec, with_: Start): Promise<Here> {
   h.log.push(run.from > 1 ? `Down the rope to floor ${run.from}.` : `Floor ${run.from}.`);
   if (run.sleep) h.log.push("The deep is sleeping. Its monsters won't stir until you're beside them.");
   if (run.draughts) h.log.push(`You brought ${run.draughts} draught${run.draughts === 1 ? "" : "s"} from the water.`);
+  if (run.torches) h.log.push(`You brought ${run.torches} torch${run.torches === 1 ? "" : "es"} from the woods. Press T to light one.`);
   const parts = saved(g.id), downs = myDowns(g.id);
   for (let i = 0; i < parts.length; i++) {
     for (const m of parts[i]) { h.log.push(...step(run, m)); look(h); }
@@ -121,6 +122,8 @@ async function advance() {
   here.seen = new Set(); look(here); sound.down();
 }
 
+// the light, in the bar: a torch burning, or the lamp's oil (and torches still to light)
+const light = (r: Run) => `${r.torch > 0 ? `Torch ${r.torch}.` : `Lamp ${LAMP - r.burnt}.`}${r.torches ? ` Torches ${r.torches}.` : ""}`;
 function move(m: string) {
   if (!here || here.run.over || state !== "down" || sentDown()) return;
   const r = here.run;
@@ -131,6 +134,7 @@ function move(m: string) {
   }
   if (m === "x" && !onRope(r)) return;
   if (m === "q" && !r.draughts) return;
+  if (m === "t" && (!r.torches || r.torch > 0)) return;
   const hp = r.hp;
   const ev = step(r, m);
   here.parts[part()] += m; save();
@@ -145,6 +149,7 @@ function move(m: string) {
     if (/You (hit|kill) the/.test(said)) sound.swing(true); else if (/You miss/.test(said)) sound.swing(false); else if (d[m]) sound.step();
     if (/In the chest|You take/.test(said)) sound.chest();
     if (/You drink/.test(said) || m === "q") sound.drink();
+    if (m === "t") sound.torch();
     if (/The stairs down/.test(said)) sound.chest();
     if (r.hp < hp) setTimeout(() => sound.hurt(), 90);
   }
@@ -163,7 +168,7 @@ async function sync() {
   else if (g.pending) state = "going";
   else if (tip < g.height + 1) state = "opening";
   else {
-    if (!here || here.go !== g.id) here = await load(g, await R.startOf(g, block, W?.fishing));
+    if (!here || here.go !== g.id) here = await load(g, await R.startOf(g, block, W?.fishing, hist?.torches.get(g.id.toLowerCase()) ?? 0));
     else await advance();
     const e = endFor(g.id), id = g.id.toLowerCase();
     state = e ? (e.pending ? "ending" : hist?.returns.some(r => r.go === id) ? "home" : hist?.falls.some(f => f.go === id) ? "grave" : "down")
@@ -193,8 +198,9 @@ function render() {
   const rope = hist?.stateAt(Infinity).rope;
   const downs = `<button class="quiet" id="go">Go down${here ? " again" : ""}</button>${rope && rope.depth > 1 ? `<button id="rope">Down ${who(rope.by) === "you" ? "your" : esc(who(rope.by)) + "'s"} rope to floor ${rope.depth}</button>` : ""}`;
   const downsOnly = rope && rope.depth > 1 ? downs : `<button id="go">Go down${here ? " again" : ""}</button>`;
-  const bring = draughtsFor(W?.fishing(mine) ?? 1), asleep = W?.eventNow === "sleep";
-  const prep = `${asleep ? " The deep is sleeping this hour." : ""} ${bring ? `You'll bring ${bring} draught${bring === 1 ? "" : "s"} from your fishing.` : "Fish at Stillwater to bring draughts down with you."}`;
+  const bring = draughtsFor(W?.fishing(mine) ?? 1), torches = W?.torchesNow(mine) ?? 0, asleep = W?.eventNow === "sleep";
+  const brings = [bring ? `${bring} draught${bring === 1 ? "" : "s"} from your fishing` : "", torches ? `${torches} torch${torches === 1 ? "" : "es"} from your woodcutting` : ""].filter(Boolean);
+  const prep = `${asleep ? " The deep is sleeping this hour." : ""} ${brings.length ? `You'll bring ${brings.join(" and ")}.` : "Fish and chop wood at Stillwater to bring draughts and torches down with you."}`;
   if (state === "none") bar(`<div class="text"><b>The way down.</b> <span>One dungeon, the same for everyone. Every relic in it can only be brought up once.${prep}</span></div>${downsOnly}`);
   else if (state === "going" || state === "opening") bar(`<div class="text"><b class="working">Going down</b> <span>The way opens in a minute or two.</span></div>`);
   else if (state === "ending") bar(`<div class="text">${r?.over === "out" ? "Bringing it home…" : "Leaving your name…"} <span>On the record in a minute or two.</span></div>`);
@@ -211,10 +217,10 @@ function render() {
   } else if (r && sentDown()) {
     bar(`<div class="text"><b class="working">Going down to floor ${r.floor.depth + 1}</b> <span>It opens in a minute or two. You rest on the stairs meanwhile.</span></div>`);
   } else if (r && atStairs(r)) {
-    bar(`<div class="text"><b>The stairs down to floor ${r.floor.depth + 1}.</b> <span>Strength ${r.hp} of ${MAX_HP}. Lamp ${LAMP - r.turn}.${r.draughts ? ` Draughts ${r.draughts}.` : ""} The next floor waits for the next block.</span></div><button id="stairs">Go down</button>`);
+    bar(`<div class="text"><b>The stairs down to floor ${r.floor.depth + 1}.</b> <span>Strength ${r.hp} of ${MAX_HP}. ${light(r)}${r.draughts ? ` Draughts ${r.draughts}.` : ""} The next floor waits for the next block.</span></div><button id="stairs">Go down</button>`);
   } else if (r) {
-    bar(`<div class="text"><b>Floor ${r.floor.depth}${r.floor.depth === DEPTH ? ", the bottom" : ""}.</b> <span>Strength ${r.hp} of ${MAX_HP}. Lamp ${LAMP - r.turn}.${r.draughts ? ` Draughts ${r.draughts}.` : ""}${r.carried.length ? ` Carrying ${esc(list(r.carried.map(the)))}.` : ""}</span></div>
-      <button class="quiet" id="wait">Wait</button>${r.draughts ? `<button class="quiet" id="drink">Drink</button>` : ""}${onRope(r) ? `<button id="climb">Climb out</button>` : ""}`);
+    bar(`<div class="text"><b>Floor ${r.floor.depth}${r.floor.depth === DEPTH ? ", the bottom" : ""}.</b> <span>Strength ${r.hp} of ${MAX_HP}. ${light(r)}${r.draughts ? ` Draughts ${r.draughts}.` : ""}${r.carried.length ? ` Carrying ${esc(list(r.carried.map(the)))}.` : ""}</span></div>
+      <button class="quiet" id="wait">Wait</button>${r.draughts ? `<button class="quiet" id="drink">Drink</button>` : ""}${r.torches && !r.torch ? `<button class="quiet" id="torch">Light a torch</button>` : ""}${onRope(r) ? `<button id="climb">Climb out</button>` : ""}`);
   }
   if ($("go")) $("go").onclick = () => goDown(1);
   if ($("rope")) $("rope").onclick = () => goDown(rope!.depth);
@@ -222,6 +228,7 @@ function render() {
   if ($("fell")) $("fell").onclick = () => end("fell");
   if ($("wait")) $("wait").onclick = () => move("z");
   if ($("drink")) $("drink").onclick = () => move("q");
+  if ($("torch")) $("torch").onclick = () => move("t");
   if ($("stairs")) $("stairs").onclick = () => goDownStairs();
   if ($("climb")) $("climb").onclick = () => move("x");
   $("help").hidden = state !== "down" || !!r?.over || (here?.parts.join("").length ?? 0) > 12;
@@ -268,7 +275,7 @@ requestAnimationFrame(drawGhostLabels);
 // ── moving: keys, or a tap toward where you want to go ──
 addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.tagName === "INPUT" || !$("recordsview").hidden) return;
-  const m = ({ ArrowUp: "n", ArrowDown: "s", ArrowRight: "e", ArrowLeft: "w", w: "n", s: "s", d: "e", a: "w", k: "n", j: "s", l: "e", h: "w", " ": "z", ".": "z", q: "q" } as Record<string, string>)[e.key];
+  const m = ({ ArrowUp: "n", ArrowDown: "s", ArrowRight: "e", ArrowLeft: "w", w: "n", s: "s", d: "e", a: "w", k: "n", j: "s", l: "e", h: "w", " ": "z", ".": "z", q: "q", t: "t" } as Record<string, string>)[e.key];
   if (!m) return;
   e.preventDefault(); move(m);
 });
@@ -368,11 +375,11 @@ const HELLO = {
   key: "lamplight", kicker: "Welcome to", title: "Lamplight", button: "Take a look",
   lead: "One dungeon, the same for everyone, twenty floors deep. Every relic in it comes up once, and there's one thing at the bottom.",
   steps: [
-    ["Go down", "Find chests, fight what lives there or slip past it, and drink a draught when you're hurt."],
+    ["Go down", "Find chests, fight what lives there or slip past it, and drink a draught when you're hurt. Your lamp burns as you go, and its light closes in as the oil runs low."],
     ["Take the stairs, a floor at a time", "Each new floor opens a minute or two after you choose to go down. Catch your breath on the stairs."],
     ["Climb the rope out", "What you carry out is yours for good. If you fall, it stays down there with your name, for whoever comes next."],
   ] as [string, string][],
-  note: "Fishing at Stillwater lets you bring draughts down with you. Starting is free.",
+  note: "Fishing at Stillwater lets you bring draughts down with you, and chopping wood there makes torches for your lamp. Starting is free.",
   colors: LOOK,
 };
 hello(HELLO);

@@ -24,7 +24,16 @@ function smooth(seed: number, x: number, y: number, scale: number) {
 }
 const fbm = (seed: number, x: number, y: number) => 0.7 * smooth(seed, x, y, 13) + 0.3 * smooth(seed + 1, x, y, 6);
 
-export type World = { tiles: Tile[]; fire: { x: number; y: number }; tile: (x: number, y: number) => Tile; dist: (x: number, y: number) => number };
+// Trees on the land, for woodcutting: birch anywhere, oak in the groves, willow by the water, and
+// the odd yew. Each kind needs a woodcutting level, and gives a log every so many blocks.
+export type TreeKind = { name: string; level: number; every: number; xp: number };
+export const TREES: TreeKind[] = [
+  { name: "birch", level: 1, every: 2, xp: 250 },
+  { name: "oak", level: 15, every: 3, xp: 600 },
+  { name: "willow", level: 30, every: 3, xp: 1100 },
+  { name: "yew", level: 60, every: 5, xp: 3500 },
+];
+export type World = { tiles: Tile[]; fire: { x: number; y: number }; tile: (x: number, y: number) => Tile; dist: (x: number, y: number) => number; tree: (x: number, y: number) => TreeKind | null; trees: { x: number; y: number; kind: TreeKind }[] };
 
 export function build(seed = SEED): World {
   const s = hash32(seed);
@@ -81,7 +90,28 @@ export function build(seed = SEED): World {
     const score = (shore && !beside ? 10 : 0) - Math.abs(y - H / 2) * 0.5 - Math.abs(x - W * 0.42) * 0.25;
     if (score > best) { best = score; fire = { x, y }; }
   }
-  return { tiles, fire, tile, dist: (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? 99 : dist[y * W + x]) };
+  // how far each square of land is from water, for where willows grow
+  const shore = new Array(W * H).fill(99), sq: number[] = [];
+  for (let i = 0; i < W * H; i++) if (isWater(tiles[i])) { shore[i] = 0; sq.push(i); }
+  for (let k = 0; k < sq.length; k++) {
+    const i = sq[k], x = i % W, y = (i / W) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, j = ny * W + nx; if (nx >= 0 && ny >= 0 && nx < W && ny < H && shore[j] > shore[i] + 1) { shore[j] = shore[i] + 1; sq.push(j); } }
+  }
+  const trees: { x: number; y: number; kind: TreeKind }[] = [], treeAt = new Map<number, TreeKind>();
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    if (tiles[i] !== LAND || shore[i] < 2 || Math.abs(x - fire.x) + Math.abs(y - fire.y) < 3) continue;
+    const grove = smooth(s + 13, x, y, 6), r = at(s + 14, x, y);
+    if (!(grove > 0.55 && r < 0.5) && !(r < 0.04)) continue;
+    // never two trees side by side across, so there's always somewhere to stand
+    if (treeAt.has(i - 1) || treeAt.has(i - W)) continue;
+    // birches by the fire, where everyone starts; the rarer trees further out
+    const home = Math.hypot(x - fire.x, y - fire.y) < 9;
+    const kind = !home && at(s + 15, x, y) < 0.09 && shore[i] >= 3 ? TREES[3] : shore[i] <= 3 && at(s + 17, x, y) < 0.7 ? TREES[2] : home ? TREES[0] : smooth(s + 16, x, y, 5) > 0.5 ? TREES[1] : TREES[0];
+    trees.push({ x, y, kind }); treeAt.set(i, kind);
+  }
+  const tree = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? null : treeAt.get(y * W + x) ?? null);
+  return { tiles, fire, tile, dist: (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? 99 : dist[y * W + x]), tree, trees };
 }
 
 // Where a line can go: water no more than four squares from land

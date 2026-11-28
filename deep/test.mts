@@ -151,6 +151,25 @@ ok(sw.draughts === 3, "the goer's fishing level, when the going-down landed, dec
 const awake = plan(3).monsters.length, asleep = (() => { const r = start("s", EMPTY, 3, { sleep: true }); for (let i = 0; i < 8; i++) step(r, "z"); return r.floor.monsters.filter(m => m.awake).length; })();
 ok(asleep === 0 && awake > 0, "when the deep sleeps, monsters don't stir until you're beside them");
 ok(MOVES.length === 7 && unpack(pack("qqnsewzx")) === "qqnsewzx", "seven moves, still two to a character");
+// light: the lamp burns a turn of oil a move; a torch brought from Stillwater's logs burns instead
+const { TORCH, MAX_TORCHES, TORCH_LOGS, lightOf } = await import("./src/dungeon.ts");
+ok(unpack(pack("nntsetzzzt")) === "nntsetzzzt" && unpack(pack("tt")) === "tt" && unpack(pack("nsewzxq")) === "nsewzxq" && unpack("N1") === null, "a torch packs on its own; old runs pack as they did");
+const lit = start("torch", EMPTY, 1, { torches: 2 }), dark = start("torch", EMPTY, 1, {});
+step(lit, "t"); step(dark, "t");
+ok(lit.torches === 1 && lit.torch === TORCH - 1 && lit.turn === 1 && dark.turn === 0, "lighting a torch takes a turn; with none, nothing happens");
+for (let i = 0; i < 50; i++) step(lit, "z");
+ok(lit.burnt === 0 && lightOf(lit) === 1, "while it burns, the lamp is spared");
+const long = start("long", EMPTY, 1, { torches: 3 }), plainRun = start("long", EMPTY, 1, {});
+long.floor.monsters = []; plainRun.floor.monsters = []; // just the light, nothing else
+for (const m of "ttt") { step(long, m); while (!long.over && long.torch > 0) step(long, "z"); }
+while (!long.over) step(long, "z");
+while (!plainRun.over) step(plainRun, "z");
+ok(long.over === "dark" && plainRun.over === "dark" && long.turn === plainRun.turn + 3 * TORCH, `three torches: light for ${long.turn} turns instead of ${plainRun.turn}, and then the lamp goes out all the same`);
+ok(start("x", EMPTY, 1, { torches: 9 }).torches === MAX_TORCHES, `at most ${MAX_TORCHES} torches down at once`);
+const logs: R.Logs = (_w, h) => (h >= 9000 ? 75 : 25);
+const tg = [goRec(100, 8000, alice), goRec(101, 8100, alice), goRec(102, 9100, alice), goRec(103, 9200, alice), goRec(104, 9300, alice)];
+const tf = R.torchesFor(tg, logs);
+ok(tg.map(g => tf.get(g.id.toLowerCase())).join() === "2,0,3,2,0", `${TORCH_LOGS} logs a torch; each going-down takes what it can, and what's taken is gone`);
 ok(MOVES.length === 7 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "and the small things");
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all deep checks passed");

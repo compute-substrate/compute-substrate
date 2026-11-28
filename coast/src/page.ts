@@ -3,7 +3,8 @@
 // haul: keep what's worth keeping, and it's yours for good, numbered and checked by anyone
 // (src/rules.ts). Drawn as a small pixel scene of where you are (src/scene.ts).
 import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
-import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN } from "./world";
+import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN, type TreeKind } from "./world";
+import { TORCH_LOGS } from "../../deep/src/dungeon";
 import { rarity, FISH, type Catch } from "./fish";
 import { createScene, drawMap, tintRGB, type Person } from "./scene";
 import { fishImage } from "./fishart";
@@ -58,7 +59,7 @@ async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
 }
 
 let W: World | null = null;
-let tip = 0, sitRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;
+let tip = 0, sitRecs: R.Rec[] = [], chopRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;
 let picked: { x: number; y: number } | null = null, sitting = false; // sitting: a sit on its way out
 const scene = createScene($("scene") as HTMLCanvasElement, R.world);
 
@@ -67,12 +68,12 @@ let misses = 0;
 async function refresh() {
   try {
     W = await loadWorld(net as any, block, "stillwater");
-    tip = W.tip; sitRecs = W.sits; keepRecs = W.keeps; sayRecs = W.says.filter(r => r.author && R.parseSay(r.text));
+    tip = W.tip; sitRecs = W.sits; chopRecs = W.chops; keepRecs = W.keeps; sayRecs = W.says.filter(r => r.author && R.parseSay(r.text));
     C = W.coast;
     banner($("news"), W.messages, tip, a => who(a));
     $("shoal").hidden = W.eventNow !== "shoal";
     await update(); drawTab(); drawTalk(); celebrate();
-    keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: myXp() > 0 });
+    keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: myXp() + myWcXp() > 0 });
     misses = 0; if ($("said").textContent === OFFLINE) say("");
   } catch (e) {
     // one miss is nothing (it tries again by itself); say so only when it keeps missing
@@ -81,37 +82,51 @@ async function refresh() {
   }
 }
 
-// ── you, and everyone by the water ──
+// ── you, and everyone by the water and in the woods ──
 const myXp = () => C?.xpOf(mine, tip) ?? 0;
 const myLevel = () => R.levelFor(myXp());
+const myWcXp = () => C?.wcXpOf(mine, tip) ?? 0;
+const myWcLevel = () => R.levelFor(myWcXp());
 const pendingSit = () => sitRecs.find(s => s.pending && s.author?.toLowerCase() === mine && R.parseSit(s.text));
+const pendingChop = () => chopRecs.find(s => s.pending && s.author?.toLowerCase() === mine && R.parseChop(s.text));
+const pending = () => pendingSit() ?? pendingChop();
 const mySitting = () => C?.sittings.filter(s => s.by === mine && s.valid).sort((x, y) => y.height - x.height)[0];
-const active = (s?: R.Sitting) => !!s && s.end > s.height && tip < s.end + 1 && s.end >= tip;
+const myChopping = () => C?.choppings.filter(s => s.by === mine && s.valid).sort((x, y) => y.height - x.height)[0];
+const active = (s?: { height: number; end: number }) => !!s && s.end > s.height && s.end >= tip;
+// torches you have for Lamplight: what your logs make, less what your descents took
+const torchesHave = () => Math.max(0, Math.floor((C?.logsOf(mine, tip) ?? 0) / TORCH_LOGS) - (W?.gos ?? []).filter(g => g.author?.toLowerCase() === mine).reduce((n, g) => n + (W!.deep.torches.get(g.id.toLowerCase()) ?? 0), 0));
+const RED = [216, 72, 58] as any;
 function people(): Person[] {
   const out: Person[] = [];
-  for (const s of C?.sittings ?? []) if (s.valid && s.end >= tip && s.height < tip) {
-    const latest = C!.sittings.filter(x => x.by === s.by && x.valid).sort((x, y) => y.height - x.height)[0];
-    if (latest === s) out.push({ cape: R.levelFor(C!.xpOf(s.by, tip)) >= 99, key: s.by, spot: s.spot, self: s.by === mine, color: s.by === mine ? [216, 72, 58] as any : tintRGB(s.by) });
+  const latestOf = (by: string) => [...(C?.sittings ?? []), ...(C?.choppings ?? [])].filter(x => x.by === by && x.valid).sort((x, y) => y.height - x.height)[0];
+  for (const s of [...(C?.sittings ?? []), ...(C?.choppings ?? [])]) if (s.valid && s.end >= tip && s.height < tip && latestOf(s.by) === s)
+    out.push({ cape: R.levelFor(C!.xpOf(s.by, tip)) >= 99 || R.levelFor(C!.wcXpOf(s.by, tip)) >= 99, key: s.by, spot: s.spot, self: s.by === mine, color: s.by === mine ? RED : tintRGB(s.by), chop: "tree" in s });
+  const p = pending();
+  if (p) {
+    const sp = (R.parseSit(p.text) ?? R.parseChop(p.text))!;
+    out.splice(0, out.length, ...out.filter(x => !x.self));
+    out.push({ cape: myLevel() >= 99 || myWcLevel() >= 99, key: mine, spot: { x: sp.x, y: sp.y }, self: true, color: RED, chop: !!R.parseChop(p.text) });
   }
-  const p = pendingSit(); if (p) { const sp = R.parseSit(p.text)!; out.splice(0, out.length, ...out.filter(x => !x.self)); out.push({ cape: myLevel() >= 99, key: mine, spot: { x: sp.x, y: sp.y }, self: true, color: [216, 72, 58] as any }); }
   return out;
 }
 
-// the level in the corner of the scene
-function hud(xp = myXp()) {
-  const l = R.levelFor(xp), lo = R.xpForLevel(l), hi = R.xpForLevel(l + 1);
-  $("hudlevel").textContent = String(l);
-  ($("hudbar") as HTMLElement).style.width = l >= 99 ? "100%" : `${((xp - lo) / (hi - lo)) * 100}%`;
-  $("hud").title = l >= 99 ? `${num(xp)} experience` : `${num(xp)} experience. ${num(hi - xp)} to level ${l + 1}`;
+// the levels in the corner of the scene
+function hud() {
+  for (const [xp, badge, track, row] of [[myXp(), "hudlevel", "hudbar", "hudfish"], [myWcXp(), "wclevel", "wcbar", "hudwood"]] as const) {
+    const l = R.levelFor(xp), lo = R.xpForLevel(l), hi = R.xpForLevel(l + 1);
+    $(badge).textContent = String(l);
+    ($(track) as HTMLElement).style.width = l >= 99 ? "100%" : `${((xp - lo) / (hi - lo)) * 100}%`;
+    $(row).title = l >= 99 ? `${num(xp)} experience` : `${num(xp)} experience. ${num(hi - xp)} to level ${l + 1}`;
+  }
 }
 
 // ── what's happening: one line inside the game, and what you caught under it ──
 const decided = new Set<string>(JSON.parse(store.get("coast.decided") ?? "[]"));
 const decide = (k: string) => { decided.add(k); store.set("coast.decided", JSON.stringify([...decided].slice(-2000))); };
 const isKept = (sit: string, h: number) => keepRecs.some(k => k.author?.toLowerCase() === mine && (() => { const p = R.parseKeep(k.text); return p && p.sit === sit.toLowerCase() && p.heights.includes(h); })());
-const seenOf = (s: R.Sitting) => Math.max(s.height, +(store.get(`coast.seen.${s.id}`) ?? 0));
-const setSeen = (s: R.Sitting, h: number) => store.set(`coast.seen.${s.id}`, String(Math.max(h, seenOf(s))));
-let lastBlockSeen = 0, barKey = "", haulOpen = false;
+const seenOf = (s: { id: string; height: number }) => Math.max(s.height, +(store.get(`coast.seen.${s.id}`) ?? 0));
+const setSeen = (s: { id: string; height: number }, h: number) => store.set(`coast.seen.${s.id}`, String(Math.max(h, seenOf(s))));
+let lastBlockSeen = 0, lastWoodSeen = 0, barKey = "", haulOpen = false;
 const bar = (key: string, html: string) => {
   const el = $("bar");
   if (key !== barKey) { el.classList.remove("got"); void el.offsetWidth; if (key.startsWith("catch")) el.classList.add("got"); }
@@ -123,39 +138,70 @@ async function castsOf(s: R.Sitting, from: number, to: number) {
   for (let i = 0; i < hs.length; i += 24) out.push(...await Promise.all(hs.slice(i, i + 24).map(async h => ({ h, c: await R.castWith(s, h, block).catch(() => null) }))));
   return out;
 }
+const treeSaid = (k: TreeKind) => k.name === "birch" ? "Quick to fell, and good for a start." : k.name === "oak" ? "Slow and steady, and worth the work." : k.name === "willow" ? "By the water. Soft wood, and plenty of it." : "Old and dark and very slow. The best wood there is.";
+const torchSaid = (n: number) => n ? `That's ${n} torch${n === 1 ? "" : "es"} for Lamplight.` : `Every ${TORCH_LOGS} logs make a torch for Lamplight.`;
 
-let shownLevel = 0;
+let shownLevel = 0, shownWc = 0;
 async function update() {
   scene.setPeople(people()); hud();
-  const lvl = myLevel();
-  if (shownLevel && lvl > shownLevel && !haulOpen) { floatUp([[`Level ${lvl}`, "lvl"]]); sound.level(); }
-  shownLevel = lvl;
-  const s = mySitting(), p = pendingSit();
+  const lvl = myLevel(), wl = myWcLevel();
+  if (shownLevel && lvl > shownLevel && !haulOpen) { floatUp([[`Fishing level ${lvl}`, "lvl"]]); sound.level(); }
+  if (shownWc && wl > shownWc && !haulOpen) { floatUp([[`Woodcutting level ${wl}`, "lvl"]]); sound.level(); }
+  shownLevel = lvl; shownWc = wl;
+  const s = mySitting(), c = myChopping(), p = pending();
   // a haul waiting: casts you haven't seen, from a sitting you can still keep from
   if (s && !haulOpen && tip > seenOf(s) + 3 && tip <= s.end + R.KEEP_WITHIN && seenOf(s) < s.end) {
     const last = Math.min(tip, s.end);
     shownLevel = 0; // the haul shows its own level-ups
     return openHaul(s, seenOf(s), last, await castsOf(s, seenOf(s), last));
   }
-  if (sitting) { bar("sitting", `<div class="text"><b class="working">Sitting down</b> <span>Getting your line ready.</span></div>`); return; }
-  if (p) { const sp = R.parseSit(p.text)!; scene.focus(sp.x, sp.y); scene.pick(null); bar("pending", `<div class="text"><b class="working">Settling in</b> <span>Usually a minute or two. Then every couple of minutes is a cast, even with this page closed.</span></div>`); drawLog(null); return; }
-  if (!active(s)) {
-    lastBlockSeen = 0;
+  // and logs you haven't seen come in
+  if (c && !haulOpen && tip > seenOf(c) + 3 && tip <= c.end + R.KEEP_WITHIN && seenOf(c) < c.end && R.logsBy(c, Math.min(tip, c.end)) > R.logsBy(c, seenOf(c))) {
+    shownWc = 0;
+    return openWoodHaul(c, seenOf(c), Math.min(tip, c.end));
+  }
+  if (sitting) { bar("sitting", `<div class="text"><b class="working">On your way</b> <span>Getting ready.</span></div>`); return; }
+  if (p) {
+    const chop = R.parseChop(p.text), sp = (R.parseSit(p.text) ?? chop)!;
+    scene.focus(sp.x, sp.y); scene.pick(null);
+    bar("pending", chop
+      ? `<div class="text"><b class="working">Getting to work</b> <span>Usually a minute or two. Then every few minutes is a log, even with this page closed.</span></div>`
+      : `<div class="text"><b class="working">Settling in</b> <span>Usually a minute or two. Then every couple of minutes is a cast, even with this page closed.</span></div>`);
+    drawLog(null); return;
+  }
+  const busy = active(s) ? "fishing" : active(c) ? "chopping" : "";
+  // somewhere picked: water to fish, or a tree to chop (moving on from where you are, if you're busy)
+  if (picked || !busy) {
+    lastBlockSeen = 0; lastWoodSeen = 0;
     scene.pick(picked);
-    if (picked) {
+    const stay = busy ? `<button class="quiet" id="stay">Stay ${busy === "fishing" ? "fishing" : "chopping"}</button>` : "";
+    const moving = busy ? ` You'll stop ${busy} where you are.` : "";
+    const tree = picked && R.world.tree(picked.x, picked.y);
+    if (picked && tree) {
+      scene.focus(picked.x, picked.y);
+      if (myWcLevel() < tree.level) bar("locked", `<div class="text"><b>${esc(cap(a(tree.name)))}.</b> <span>Chopping it needs woodcutting level ${tree.level}. You're level ${myWcLevel()}. Birches are open to everyone.</span></div>${stay}`);
+      else {
+        bar("pickedtree", `<div class="text"><b>${esc(cap(a(tree.name)))}.</b> <span>${esc(treeSaid(tree))}${moving}</span></div>${stay}<button class="quiet" id="sithour">An hour</button><button id="sitnight">Chop for the night</button>`);
+        const spot = picked;
+        $("sithour").onclick = () => chopDown(spot, 1);
+        $("sitnight").onclick = () => chopDown(spot, R.MAX_HOURS);
+      }
+    } else if (picked) {
       scene.focus(picked.x, picked.y);
       const w = waterOf(R.world, picked.x, picked.y), need = R.levelNeeded(picked.x, picked.y);
-      if (myLevel() < need) bar("locked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>Fishing here needs level ${need}. You're level ${myLevel()}. The shallows are open to everyone.</span></div>`);
+      if (myLevel() < need) bar("locked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>Fishing here needs level ${need}. You're level ${myLevel()}. The shallows are open to everyone.</span></div>${stay}`);
       else {
-        bar("picked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>${esc(waterSaid(w))}</span></div><button class="quiet" id="sithour">An hour</button><button id="sitnight">Sit for the night</button>`);
+        bar("picked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>${esc(waterSaid(w))}${moving}</span></div>${stay}<button class="quiet" id="sithour">An hour</button><button id="sitnight">Sit for the night</button>`);
         const spot = picked;
         $("sithour").onclick = () => sitDown(spot, 1);
         $("sitnight").onclick = () => sitDown(spot, R.MAX_HOURS);
       }
-    } else bar("find", `<div class="text">Click the water near the shore to sit down and fish. <span>Every cast is experience, even while you're away.</span></div>`);
+    } else bar("find", `<div class="text">Tap the water near the shore to fish, or a tree to chop. <span>Either way it carries on while you're away.</span></div>`);
+    if ($("stay")) $("stay").onclick = () => { picked = null; update(); };
     drawLog(null);
     return;
   }
+  if (busy === "chopping") return chopping(c!);
   scene.focus(s!.spot.x, s!.spot.y); scene.pick(null);
   const last = Math.min(tip, s!.end), left = s!.end - tip;
   const casts = await castsOf(s!, Math.max(s!.height, last - 30), last);
@@ -185,6 +231,21 @@ async function update() {
     bar(`wait${last}`, `<div class="text">${esc(said)} <span>${cap(leftSaid)}.</span></div>`);
   }
   drawLog({ sit: s!.id, casts: casts.filter(x => x !== now) });
+}
+// chopping, while you watch: a log every few blocks, rising over your head
+function chopping(c: R.Chopping) {
+  scene.focus(c.spot.x, c.spot.y); scene.pick(null);
+  const last = Math.min(tip, c.end), left = c.end - tip;
+  setSeen(c, last);
+  if (lastWoodSeen && last > lastWoodSeen) {
+    const got: number[] = []; for (let h = lastWoodSeen + 1; h <= last; h++) if (R.logAt(c, h)) got.push(h);
+    got.slice(-4).forEach((_, i) => setTimeout(() => floatUp([[`${cap(c.tree.name)} log`, "fish uncommon"], [`+${num(c.tree.xp)} xp`, "xp"]]), i * 1100));
+    if (got.length) { scene.bite(); sound.chop(); }
+  }
+  lastWoodSeen = last;
+  const now = R.logsBy(c, last), next = c.tree.every - ((last - c.height) % c.tree.every);
+  bar(`chop${last}`, `<div class="text"><b>Chopping ${esc(a(c.tree.name))}.</b> <span>${now ? `${now} log${now === 1 ? "" : "s"} so far. ` : ""}${left > 0 ? `The next in about ${hoursSaid(next)}. ${cap(hoursSaid(left))} left.` : "That was the last of it."} ${torchSaid(torchesHave())}</span></div>`);
+  $("log").innerHTML = "";
 }
 function drawLog(h: { sit: string; casts: { h: number; c: Catch | null }[] } | null) {
   const got = h ? h.casts.filter(x => x.c) : [];
@@ -328,13 +389,42 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
   if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "Keeping…"; if (await keep(s, [...pick], false)) done(); else label(); };
 }
 const unlock = (l: number) => l === 99 ? " You've mastered fishing." : l === R.WATER_LEVEL[REEDS] ? " The reed bed is open to you." : l === R.WATER_LEVEL[LEDGE] ? " The rock ledge is open to you." : l === R.WATER_LEVEL[OPEN] ? " Open water is yours to fish." : l === 99 ? " The most anyone can be." : "";
+// logs that came in while you were away: counted up, a level at a time, and what they make below
+function openWoodHaul(c: R.Chopping, from: number, to: number) {
+  haulOpen = true;
+  const logs = R.logsBy(c, to) - R.logsBy(c, from), before = C!.wcXpOf(mine, from), after = C!.wcXpOf(mine, to);
+  $("haul").innerHTML = `<div class="haulcard">
+    <p class="kicker">${to >= c.end ? "Your time in the woods is up" : "While you were away"}</p>
+    <h2>${esc(cap(a(c.tree.name)))}, ${hoursSaid(to - from)}</h2>
+    <div class="tally"><div><b id="tcasts">0</b><span>logs</span></div><div><b id="tbites">${torchesHave()}</b><span>torches' worth</span></div><div><b id="txp">0</b><span>experience</span></div></div>
+    <div class="lvl"><div class="lvlrow"><span>Woodcutting</span><b id="hlevel">${R.levelFor(before)}</b></div><div class="lvlbar"><i id="hbar"></i></div><p id="levelup" class="levelup" aria-live="polite"></p></div>
+    <p class="more">${esc(torchSaid(torchesHave()))} Bring up to three down with you, and light one when your lamp runs low.</p>
+    <div class="haulfoot" id="haulfoot" style="animation-delay:${still ? 0 : 1900}ms"><button id="letrest">Back to the woods</button></div>
+  </div>`;
+  $("haul").hidden = false;
+  requestAnimationFrame(() => $("haul").classList.add("on"));
+  const wait = still ? 0 : 450, dur = still ? 1 : 1700, t0 = performance.now() + wait;
+  let lv = R.levelFor(before);
+  const tick = (now: number) => {
+    const k = Math.max(0, Math.min(1, (now - t0) / dur)), e = 1 - Math.pow(1 - k, 3);
+    $("tcasts").textContent = num(logs * e); $("txp").textContent = `+${num((after - before) * e)}`;
+    const xp = before + (after - before) * e, l = R.levelFor(xp), lo = R.xpForLevel(l), hi = R.xpForLevel(l + 1);
+    ($("hbar") as HTMLElement).style.width = l >= 99 ? "100%" : `${((xp - lo) / (hi - lo)) * 100}%`;
+    $("hlevel").textContent = String(l);
+    if (l > lv) { lv = l; sound.level(); const el = $("levelup"); const t = R.world.trees.find(x => x.kind.level === l)?.kind; el.textContent = `Level ${l}!${l === 99 ? " You've mastered woodcutting." : t ? ` You can chop ${t.name === "oak" ? "oaks" : t.name === "yew" ? "yews" : "willows"} now.` : ""}`; el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); }
+    if (k < 1 && $("haul").classList.contains("on")) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  sound.chop();
+  $("letrest").onclick = () => { setSeen(c, to); closeHaul(); };
+}
 function closeHaul() { $("haul").classList.remove("on"); setTimeout(() => { $("haul").hidden = true; haulOpen = false; update(); celebrate(); }, still ? 0 : 250); }
 
 // ── choosing a spot ──
 ($("scene") as HTMLCanvasElement).addEventListener("click", e => {
   const t = scene.at(e.clientX, e.clientY);
-  if (sitting || active(mySitting()) || pendingSit()) return;
-  picked = castable(R.world, t.x, t.y) ? t : null;
+  if (sitting || pending()) return;
+  picked = castable(R.world, t.x, t.y) || R.world.tree(t.x, t.y) ? t : null;
   update();
 });
 const mapDlg = $("mapdlg") as HTMLDialogElement;
@@ -343,15 +433,17 @@ $("closemap").onclick = () => mapDlg.close();
 ($("map") as HTMLCanvasElement).addEventListener("click", e => {
   const c = $("map") as HTMLCanvasElement, b = c.getBoundingClientRect();
   const x = Math.floor((e.clientX - b.left) / b.width * (c.width / 6)), y = Math.floor((e.clientY - b.top) / b.height * (c.height / 6));
-  if (sitting || !castable(R.world, x, y) || active(mySitting()) || pendingSit()) { scene.focus(x, y); mapDlg.close(); return; }
+  if (sitting || !(castable(R.world, x, y) || R.world.tree(x, y)) || pending()) { scene.focus(x, y); mapDlg.close(); return; }
   picked = { x, y }; mapDlg.close(); update();
 });
 
 // ── writing ──
-async function sitDown(spot: { x: number; y: number }, hours: number) {
+const sitDown = (spot: { x: number; y: number }, hours: number) => goTo(R.SIT, R.sitText(spot.x, spot.y, hours));
+const chopDown = (spot: { x: number; y: number }, hours: number) => goTo(R.CHOP, R.chopText(spot.x, spot.y, hours));
+async function goTo(topic: string, text: string) {
   if (sitting) return;
   sitting = true; update();
-  try { await write(R.SIT, R.sitText(spot.x, spot.y, hours)); picked = null; }
+  try { await write(topic, text); picked = null; }
   catch (e: any) { await trouble(e); }
   finally { sitting = false; }
   await refresh();
@@ -396,6 +488,10 @@ function drawTab() {
   if (tab === "fishing") {
     $("tabview").innerHTML = fishers.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Kept</th></tr></thead><tbody>${fishers.map((x, i) =>
       `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${kept.filter(k => k.by === x.f).length}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has fished here yet. The first name on this board is still free.</p>`;
+  } else if (tab === "woodcutting") {
+    const cutters = (C?.choppers ?? []).map(f => ({ f, xp: C!.wcXpOf(f, tip), logs: C!.logsOf(f, tip) })).sort((x, y) => y.xp - x.xp);
+    $("tabview").innerHTML = cutters.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Logs</th></tr></thead><tbody>${cutters.map((x, i) =>
+      `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${num(x.logs)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has chopped a tree yet. The birches by the fire are a good place to start.</p>`;
   } else if (tab === "biggest") {
     $("tabview").innerHTML = b.overall.length ? `<table><thead><tr><th>#</th><th class="l">Fish</th><th>Size</th><th class="l">Caught by</th><th>When</th></tr></thead><tbody>${b.overall.map((k, i) =>
       `<tr${k.by === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${pic(k.catch.species.name, sizeOf(k.catch))}${esc(cap(k.catch.species.name))}${k.catch.specimen ? ` <span class="tag">specimen</span>` : ""}</td><td>${cm(k.catch.cm)}</td><td class="l name">${esc(Who(k.by))}</td><td>${day(k.at)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nothing kept yet. The biggest of everything is still out there.</p>`;
@@ -413,8 +509,8 @@ const HELLO = {
   key: "stillwater", kicker: "Welcome to", title: "Stillwater", button: "Find a spot",
   lead: "A coast everyone fishes together. Nobody runs it, and what you catch is yours for good.",
   steps: [
-    ["Pick a spot", "Tap the water near the shore. The shallows are open to everyone; deeper water opens as your fishing level grows."],
-    ["Sit down for an hour, or the night", "Every couple of minutes you cast, even with this page closed. Settling in takes a minute or two."],
+    ["Pick a spot", "Tap the water near the shore to fish, or a tree to chop. The shallows and the birches are open to everyone; the rest opens as your levels grow."],
+    ["Stay for an hour, or the night", "Every couple of minutes you cast, or every few a log comes free, even with this page closed. Getting started takes a minute or two."],
     ["Come back to your haul", "Keep the best and let the rest go. What you keep is numbered and yours for good, and your level only ever goes up."],
   ] as [string, string][],
   note: "Starting is free.",
@@ -426,7 +522,7 @@ const firstSpot = () => {
   for (let y = 0; y < 40; y++) for (let x = 0; x < 60; x++) if (castable(R.world, x, y) && waterOf(R.world, x, y) === SHALLOWS) { const d = Math.hypot(x - R.world.fire.x, y - R.world.fire.y); if (d < bd) { bd = d; best = { x, y }; } }
   return best;
 };
-const startHere = () => { if (!active(mySitting()) && !pendingSit() && !picked) { picked = firstSpot(); update(); } };
+const startHere = () => { if (!active(mySitting()) && !active(myChopping()) && !pending() && !picked) { picked = firstSpot(); update(); } };
 hello(HELLO, startHere);
 $("howto").onclick = e => { e.preventDefault(); hello(HELLO, startHere, true); };
 route(); update();

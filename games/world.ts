@@ -26,22 +26,27 @@ export async function readChecked(net: Net, topic: string, limit: number): Promi
 // a world message: "@0x…" where a person's name goes
 export type Message = { height: number; text: string; game: "stillwater" | "lamplight"; big?: boolean };
 export type World = {
-  tip: number; sits: Rec[]; keeps: Rec[]; says: Rec[]; gos: Rec[]; ends: Rec[];
-  coast: Coast.Coast; deep: Deep.History; fishing: (who: string, at?: number) => number;
+  tip: number; sits: Rec[]; keeps: Rec[]; says: Rec[]; chops: Rec[]; gos: Rec[]; ends: Rec[];
+  coast: Coast.Coast; deep: Deep.History; fishing: (who: string, at?: number) => number; woodcutting: (who: string, at?: number) => number;
+  // torches someone would bring if they went down now (what their logs make, less what they've taken)
+  torchesNow: (who: string) => number;
   messages: Message[]; eventNow: WorldEvent; eventOf: (h: number) => Promise<WorldEvent>;
 };
 export const MASTERY = [50, 75, 90, 99];
 
 export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, only?: "stillwater" | "lamplight"): Promise<World> {
   const tip = (await net.api.tip()).height;
-  const [sits, keeps, says, gos, ups, falls, downs] = await Promise.all([
+  const [sits, keeps, says, gos, ups, falls, downs, chops] = await Promise.all([
     readChecked(net, Coast.SIT, 800), readChecked(net, Coast.KEEP, 1500), only === "lamplight" ? [] : readChecked(net, Coast.SAY, 60),
-    readChecked(net, Deep.GO, 500), readChecked(net, Deep.UP, 800), readChecked(net, Deep.FELL, 800), readChecked(net, Deep.DOWN, 3000),
+    readChecked(net, Deep.GO, 500), readChecked(net, Deep.UP, 800), readChecked(net, Deep.FELL, 800), readChecked(net, Deep.DOWN, 3000), readChecked(net, Coast.CHOP, 800),
   ]);
-  const coast = await Coast.coast(sits, keeps, block, tip);
+  const coast = await Coast.coast(sits, keeps, block, tip, chops);
   const fishing = (who: string, at = tip) => Coast.levelFor(coast.xpOf(who.toLowerCase(), at));
+  const woodcutting = (who: string, at = tip) => Coast.levelFor(coast.wcXpOf(who.toLowerCase(), at));
+  const logs = (who: string, at: number) => coast.logsOf(who.toLowerCase(), at);
   const ends = [...ups, ...falls, ...downs];
-  const deep = await Deep.history(gos, ends, block, fishing);
+  const deep = await Deep.history(gos, ends, block, fishing, logs);
+  const torchesNow = (who: string) => Deep.torchesFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: tip + 1, time: 0, author: who }], logs).get("0x" + "f".repeat(64)) ?? 0;
   const evAt = async (h: number) => { const b = await block(hourStart(h)).catch(() => null); return b ? eventOf(b.hash) : null; };
   const messages: Message[] = [];
   // Stillwater: firsts, records, specimens
@@ -53,14 +58,14 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
     if (k.catch.specimen) messages.push({ height: k.landed, game: "stillwater", text: `@${k.by} caught a specimen ${n}.`, big: true });
     best.set(n, Math.max(had ?? 0, k.catch.cm));
   }
-  // fishing masteries: the block each fisher crossed 50, 75, 90 and 99
-  for (const f of coast.fishers) {
-    const lvl = fishing(f);
+  // masteries: the block each fisher (and woodcutter) crossed 50, 75, 90 and 99
+  for (const [skill, who, level] of [["fishing", coast.fishers, fishing], ["woodcutting", coast.choppers, woodcutting]] as const) for (const f of who) {
+    const lvl = level(f);
     for (const m of MASTERY) {
       if (lvl < m) break;
       let lo = 0, hi = tip;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (fishing(f, mid) >= m) hi = mid; else lo = mid + 1; }
-      messages.push({ height: lo, game: "stillwater", big: m === 99, text: m === 99 ? `@${f} has mastered fishing: level 99.` : `@${f} reached fishing level ${m}.` });
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (level(f, mid) >= m) hi = mid; else lo = mid + 1; }
+      messages.push({ height: lo, game: "stillwater", big: m === 99, text: m === 99 ? `@${f} has mastered ${skill}: level 99.` : `@${f} reached ${skill} level ${m}.` });
     }
   }
   // Lamplight: deeper than anyone, and the relics there are only one of
@@ -77,7 +82,7 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
     if (e === "sleep") messages.push({ height: h, game: "lamplight", text: "The deep is sleeping. Its monsters won't stir until you're beside them, for the hour." });
   }
   messages.sort((a, b) => b.height - a.height);
-  return { tip, sits, keeps, says, gos, ends, coast, deep, fishing, messages, eventNow: await evAt(tip), eventOf: evAt };
+  return { tip, sits, keeps, says, chops, gos, ends, coast, deep, fishing, woodcutting, torchesNow, messages, eventNow: await evAt(tip), eventOf: evAt };
 }
 
 // The banner over a game: the newest world message, standing still. A new one slides in once.

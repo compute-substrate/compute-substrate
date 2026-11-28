@@ -16,9 +16,17 @@ const P = {
   log: hex("#5b3e2b"), flame1: hex("#f8d35e"), flame2: hex("#f08436"), flame3: hex("#c2461f"),
   skin: hex("#e9b58b"), hat: hex("#3b4a5c"), legs: hex("#3a3f4a"), rod: hex("#6b4a30"), line: hex("#ece6d9"),
   floatR: hex("#d8483a"), floatW: hex("#f3efe6"), cape: hex("#e8c26a"), capeEdge: hex("#9c7a2c"),
+  axe: hex("#c9d0d4"), haft: hex("#7a5232"), chip: hex("#e6c98f"), shadow: hex("#4f7537"),
+};
+// each tree's colours: crown dark, mid and light, and its trunk
+const TREE_LOOK: Record<string, { d: RGB; m: RGB; l: RGB; trunk: RGB; mark?: RGB; berry?: RGB }> = {
+  birch: { d: hex("#5f9440"), m: hex("#86b955"), l: hex("#b0d77a"), trunk: hex("#ece8dc"), mark: hex("#3a3a36") },
+  oak: { d: hex("#2f5f2c"), m: hex("#457c38"), l: hex("#64994a"), trunk: hex("#6b4a30") },
+  willow: { d: hex("#5c8a3a"), m: hex("#80ab4c"), l: hex("#a8c96a"), trunk: hex("#6e5a3c") },
+  yew: { d: hex("#1f4630"), m: hex("#2d5e3d"), l: hex("#44784f"), trunk: hex("#5a3a2a"), berry: hex("#d8483a") },
 };
 
-export type Person = { spot: { x: number; y: number }; self: boolean; color: RGB; key?: string; cape?: boolean };
+export type Person = { spot: { x: number; y: number }; self: boolean; color: RGB; key?: string; cape?: boolean; chop?: boolean };
 export const tintRGB = (s: string): RGB => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; const hue = h % 360; return hsl(hue, 0.5, 0.55); };
 function hsl(h: number, s: number, l: number): RGB {
   const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
@@ -26,17 +34,27 @@ function hsl(h: number, s: number, l: number): RGB {
   return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
 }
 
-// where someone fishing a spot sits: the nearest dry square to it
+// where someone fishing a spot sits: the nearest dry square to it (not under a tree)
 export function standFor(w: World, spot: { x: number; y: number }) {
   let best = { x: spot.x, y: spot.y }, bd = 1e9;
   for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
     const x = spot.x + dx, y = spot.y + dy;
-    if (x < 0 || y < 0 || x >= W || y >= H || isWater(w.tile(x, y))) continue;
+    if (x < 0 || y < 0 || x >= W || y >= H || isWater(w.tile(x, y)) || w.tree(x, y)) continue;
     const d = dx * dx + dy * dy;
     if (d < bd) { bd = d; best = { x, y }; }
   }
   return best;
 }
+
+// where someone chopping a tree stands: beside it, to one side if there's room
+export function standByTree(w: World, t: { x: number; y: number }) {
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, 1], [-1, 1], [1, 1], [0, -1]]) {
+    const x = t.x + dx, y = t.y + dy;
+    if (x >= 0 && y >= 0 && x < W && y < H && !isWater(w.tile(x, y)) && !w.tree(x, y)) return { x, y };
+  }
+  return { x: t.x - 1, y: t.y };
+}
+export const standOf = (w: World, p: Person) => p.chop ? standByTree(w, p.spot) : standFor(w, p.spot);
 
 export function createScene(canvas: HTMLCanvasElement, w: World) {
   // the whole coast painted once, a pixel at a time
@@ -95,6 +113,36 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     // the ledge: a dark rock just under the surface
     if (t === LEDGE && r(tx, ty, 60) < 0.5) { const lx = tx * T + 4 + ((r(tx, ty, 61) * 7) | 0), ly = ty * T + 5 + ((r(tx, ty, 62) * 6) | 0); for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) put(big, lx + i, ly + j, P.mid); }
   }
+  // the trees: a trunk, and a crown shaded from the top left, each kind its own shape
+  for (const t of w.trees) {
+    const L = TREE_LOOK[t.kind.name], cx = t.x * T + 8, base0 = t.y * T + 15, k = r(t.x, t.y, 90);
+    const crown = (x: number, y: number, rx: number, ry: number) => {
+      for (let py = Math.floor(y - ry); py <= y + ry; py++) for (let px = Math.floor(x - rx); px <= x + rx; px++) {
+        const dx = (px - x) / rx, dy = (py - y) / ry, d = dx * dx + dy * dy;
+        if (d > 1 - (r(px, py, 91) < 0.25 ? 0.15 : 0)) continue;
+        put(big, px, py, dx + dy < -0.55 ? L.l : dx + dy > 0.45 || d > 0.8 ? L.d : L.m);
+      }
+    };
+    // a shadow on the ground
+    for (let px = -5; px <= 5; px++) put(big, cx + px, base0, P.shadow);
+    if (t.kind.name === "birch") {
+      for (let y = base0 - 9; y < base0; y++) { put(big, cx, y, L.trunk); put(big, cx + 1, y, L.trunk); if ((y + t.x) % 3 === 0) put(big, cx + (y & 1), y, L.mark!); }
+      crown(cx + 0.5, base0 - 12, 4.5, 5.5);
+    } else if (t.kind.name === "oak") {
+      for (let y = base0 - 7; y < base0; y++) for (let x = -1; x <= 1; x++) put(big, cx + x, y, L.trunk);
+      crown(cx - 2, base0 - 11, 5, 4.5); crown(cx + 3, base0 - 10, 4.5, 4); crown(cx, base0 - 14, 5.5, 4.5);
+    } else if (t.kind.name === "willow") {
+      for (let y = base0 - 8; y < base0; y++) { put(big, cx, y, L.trunk); put(big, cx + 1, y, L.trunk); }
+      crown(cx + 0.5, base0 - 13, 6.5, 4);
+      // hanging strands
+      for (let i = -6; i <= 6; i += 2) { const len = 5 + ((r(t.x + i, t.y, 92) * 5) | 0); for (let j = 0; j < len; j++) put(big, cx + i + (j > len - 2 && k < 0.5 ? 1 : 0), base0 - 11 + j, j % 3 === 2 ? L.d : L.m); }
+    } else {
+      for (let y = base0 - 5; y < base0; y++) for (let x = 0; x <= 1; x++) put(big, cx + x, y, L.trunk);
+      // a dark cone, layered
+      for (let row = 0; row < 15; row++) { const half = Math.round(1 + row * 0.42); for (let x = -half; x <= half + 1; x++) put(big, cx + x, base0 - 20 + row, x < -half + 2 ? L.l : x > half - 1 ? L.d : L.m); }
+      for (let i = 0; i < 4; i++) put(big, cx - 3 + ((r(t.x, t.y, 93 + i) * 8) | 0), base0 - 14 + ((r(t.x, t.y, 97 + i) * 10) | 0), L.berry!);
+    }
+  }
   const base = document.createElement("canvas");
   base.width = big.width; base.height = big.height;
   base.getContext("2d")!.putImageData(big, 0, 0);
@@ -113,7 +161,32 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
   let heads: { key: string; x: number; y: number; self: boolean }[] = [];
 
   // a person sitting on the shore, facing the water, rod out over it
+  // someone chopping: standing beside the tree, swinging an axe; chips fly when a log comes
+  function chopper(p: Person, now: number) {
+    const s = standByTree(w, p.spot), left = p.spot.x < s.x || (p.spot.x === s.x && hash32(s.x, s.y) % 2 === 0);
+    const bx = s.x * T + 5, by = s.y * T + 2;
+    const f = (x: number) => left ? bx + 6 - x : bx + x;
+    if (p.cape) { for (let y = 3; y < 12; y++) for (let x = -2; x < 1; x++) px(f(x), by + y, y === 11 || x === -2 ? P.capeEdge : P.cape); }
+    for (let x = 1; x < 5; x++) px(f(x), by, P.hat);
+    for (let x = 0; x < 6; x++) px(f(x), by + 1, P.hat);
+    for (let x = 1; x < 5; x++) for (let y = 2; y < 4; y++) px(f(x), by + y, P.skin);
+    for (let x = 1; x < 5; x++) for (let y = 4; y < 9; y++) px(f(x), by + y, p.color);
+    for (let y = 9; y < 13; y++) { px(f(1), by + y, P.legs); px(f(2), by + y, P.legs); px(f(3), by + y, P.legs); px(f(4), by + y, P.legs); if (y > 10) px(f(2), by + y, P.grass); }
+    if (p.cape) for (let x = 0; x < 5; x++) px(f(x), by + 4, P.cape);
+    // the axe: raised, then into the trunk
+    const phase = ((now + hash32(s.x, s.y) % 900) / 900) % 1, up = phase < 0.55;
+    const hand = { x: f(5), y: by + 5 }, head = up ? { x: f(6), y: by - 3 } : { x: f(10), y: by + 6 };
+    for (let i = 0; i <= 5; i++) px(hand.x + (head.x - hand.x) * i / 5, hand.y + (head.y - hand.y) * i / 5, P.haft);
+    rect(head.x - (left ? 2 : 0), head.y - 1, 3, 3, P.axe);
+    const logged = p.self && now - biteAt < 1400;
+    if ((!up && phase < 0.62) || logged) {
+      const k = logged ? (now - biteAt) / 1400 : 0.3, tx = f(11), ty = by + 7;
+      for (let i = 0; i < (logged ? 8 : 3); i++) px(tx + (left ? -1 : 1) * Math.cos(i * 0.9) * k * 10, ty - Math.sin(i * 1.3 + 0.4) * k * 9 + k * k * 10, P.chip, logged ? 1 - k : 0.9);
+    }
+  }
+
   function person(p: Person, now: number) {
+    if (p.chop) return chopper(p, now);
     const s = standFor(w, p.spot), left = p.spot.x < s.x;
     const bx = s.x * T + 5, by = s.y * T + 4;
     const f = (x: number) => left ? bx + 6 - x : bx + x;
@@ -173,7 +246,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     fire(now);
     for (const p of people) if (!p.self) person(p, now);
     for (const p of people) if (p.self) person(p, now);
-    heads = people.filter(p => p.key).map(p => { const st = standFor(w, p.spot); return { key: p.key!, self: p.self, x: (st.x * T + 8 - ox) / (VW * T), y: (st.y * T + 3 - oy) / (VH * T) }; });
+    heads = people.filter(p => p.key).map(p => { const st = standOf(w, p); return { key: p.key!, self: p.self, x: (st.x * T + 8 - ox) / (VW * T), y: (st.y * T + (p.chop ? 1 : 3) - oy) / (VH * T) }; });
     if (picked && !people.some(p => p.self)) {
       const blink = Math.floor(now / 500) % 2;
       ctx.strokeStyle = `rgba(255,255,255,${blink ? 0.9 : 0.5})`; ctx.lineWidth = 1;
@@ -189,6 +262,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
   return {
     // looking at a spot: the view leans out over the water, so you see what you're fishing
     focus(x: number, y: number) {
+      if (w.tree(x, y)) { target = { x: x * T, y: y * T }; return; } // a tree: just look at it
       const st = standFor(w, { x, y });
       target = { x: (x + (x - st.x) * 2.5) * T, y: (y + (y - st.y) * 2.5) * T };
     },
@@ -220,6 +294,7 @@ export function drawMap(canvas: HTMLCanvasElement, w: World, people: Person[], p
     const water = t === OPEN || w.dist(x, y) > 2 ? OPEN : t;
     if (isWater(t) && w.dist(x, y) <= 4 && (need[water] ?? 1) > level) { c.fillStyle = "rgba(10,20,30,.45)"; c.fillRect(x * S, y * S, S, S); if ((x + y) % 2 === 0) { c.fillStyle = "rgba(255,255,255,.08)"; c.fillRect(x * S + 2, y * S + 2, 2, 2); } }
   }
+  for (const t of w.trees) { c.fillStyle = TREE_LOOK[t.kind.name].d.length ? `rgb(${TREE_LOOK[t.kind.name].m.join(",")})` : "#2f5f2c"; c.fillRect(t.x * S + 1, t.y * S + 1, S - 2, S - 2); c.fillStyle = "rgba(0,0,0,.25)"; c.fillRect(t.x * S + 1, t.y * S + S - 2, S - 2, 1); }
   c.fillStyle = "#f08436"; c.beginPath(); c.arc(w.fire.x * S + 3, w.fire.y * S + 3, 3, 0, 7); c.fill();
   for (const p of people) { c.fillStyle = p.self ? "#d8483a" : `rgb(${p.color.join(",")})`; c.beginPath(); c.arc(p.spot.x * S + 3, p.spot.y * S + 3, p.self ? 3.5 : 2.6, 0, 7); c.fill(); c.strokeStyle = "#fff"; c.lineWidth = 1; c.stroke(); }
   if (picked) { c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.strokeRect(picked.x * S - 1, picked.y * S - 1, S + 2, S + 2); }
