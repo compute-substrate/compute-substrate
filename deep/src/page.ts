@@ -4,7 +4,7 @@
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
 import { blockReader } from "../../games/blocks";
 import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
-import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
+import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, rarityOf, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { sound } from "../../games/sound";
@@ -146,6 +146,7 @@ function move(m: string): string[] {
   if (m === "q" && !r.food.length) return [];
   if (m === "t" && (!r.torches || r.torch > 0)) return [];
   const hp = r.hp, me0 = { x: r.x, y: r.y };
+  const carriedBefore = [...r.carried];
   const before = new Map(r.floor.monsters.map(o => [o.id, { hp: o.hp, x: o.x, y: o.y }]));
   const target = d[m] ? r.floor.monsters.find(o => o.hp > 0 && o.x === r.x + d[m][0] && o.y === r.y + d[m][1]) : undefined;
   const ev = step(r, m);
@@ -172,10 +173,15 @@ function move(m: string): string[] {
     if (/You (hit|kill) the/.test(said)) sound.swing(true, /You kill the/.test(said)); else if (/You miss/.test(said)) sound.swing(false); else if (d[m]) sound.step();
     // whatever came for you, by what it is, landing or not
     for (const a of attacks) sound.struck(a[1], a[2] === "hits");
-    if (/In the chest|You take/.test(said)) sound.chest();
+    // what you found: a relic by its rarity, an empty chest, a grave's leavings, a whetstone
+    const found = r.carried.filter(id => !carriedBefore.includes(id));
+    if (/In the chest/.test(said) && found.length) sound.loot(isBottom(found[0]) ? "one" : rarityOf(relicName(found[0])));
+    else if (/You take/.test(said)) sound.grave();
+    else if (/The chest is empty/.test(said)) sound.empty();
+    if (/You sharpen/.test(said)) sound.whet();
     if (/You drink/.test(said) || m === "q") sound.drink();
     if (m === "t") sound.torch();
-    if (/The stairs down/.test(said)) sound.chest();
+    if (/The stairs down/.test(said)) sound.stairs();
   }
   render();
   return ev;

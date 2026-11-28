@@ -126,6 +126,26 @@ export const sound = {
   },
   hurt() { tone("sawtooth", 220, 90, 0.18, 0.08); },
   chest() { [659, 880, 1319].forEach((f, i) => tone("triangle", f, f, 0.16, 0.07, i * 0.06)); },
+  // a relic out of a chest, by how rare it is: a chime for the common ones, a run of notes for the
+  // rare, a fanfare for the legendary, and for the one thing at the bottom, something more
+  loot(rarity: string) {
+    const lid = () => { burst(500, 1, 0.08, 0.08, 0, "lowpass"); tone("triangle", 140, 110, 0.08, 0.05); };
+    lid();
+    const run = (notes: number[], gap: number, len: number, vol: number, at = 0.12, type: OscillatorType = "triangle") => notes.forEach((f, i) => tone(type, f, f, len, vol, at + i * gap));
+    if (rarity === "one") { run([392, 523, 659, 784, 1047, 1319, 1568], 0.11, 0.5, 0.07); run([196, 262, 330], 0.33, 1.2, 0.05, 0.2, "sine"); burst(6000, 0.5, 1.4, 0.02, 0.9); }
+    else if (rarity === "legendary") run([523, 659, 784, 1047, 1319, 1568], 0.09, 0.32, 0.07);
+    else if (rarity === "rare") run([587, 740, 880, 1175, 1480], 0.08, 0.24, 0.065);
+    else if (rarity === "scarce") run([659, 880, 1109, 1319], 0.07, 0.18, 0.06);
+    else run([659, 880, 1319], 0.06, 0.16, 0.06);
+  },
+  // nothing in it: the lid, and a hollow knock
+  empty() { burst(500, 1, 0.08, 0.08, 0, "lowpass"); tone("sine", 180, 150, 0.25, 0.05, 0.1); },
+  // taking what someone left in their grave: low, careful notes
+  grave() { [330, 294, 392].forEach((f, i) => tone("sine", f, f, 0.3, 0.05, i * 0.14)); },
+  // a whetstone: a blade drawn along stone
+  whet() { burst(4200, 2, 0.18, 0.05); burst(4800, 2, 0.16, 0.04, 0.2); },
+  // the stairs down, found: a draught of cold air
+  stairs() { burst(700, 0.5, 0.6, 0.04, 0, "lowpass"); tone("sine", 220, 196, 0.5, 0.025, 0.1); },
   drink() { tone("sine", 300, 600, 0.25, 0.06); },
   down() { [392, 330, 262, 196].forEach((f, i) => tone("triangle", f, f * 0.98, 0.2, 0.05, i * 0.08)); },
   out() { [262, 330, 392, 523, 659].forEach((f, i) => tone("triangle", f, f, 0.2, 0.06, i * 0.08)); },
