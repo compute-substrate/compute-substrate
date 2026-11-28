@@ -8,7 +8,7 @@ import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { sound } from "../../games/sound";
 import { loadWorld, banner, type World } from "../../games/world";
-import { draughtsFor, type Start } from "./dungeon";
+import { draughtsFor, descend, atStairs, type Start } from "./dungeon";
 import { keepSafe } from "../../games/keepsafe";
 
 const INVITES = "csd.welcome";
@@ -63,33 +63,53 @@ async function refresh() {
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
 }
 
-// ── the run you're on ──
+// ── the run you're on: floor by floor, each floor's moves a part of its own ──
 const scene = createScene($("scene") as HTMLCanvasElement);
-type Here = { go: string; run: Run; moves: string; seen: Set<string>; log: string[] };
+type Here = { go: string; g: R.Rec; run: Run; parts: string[]; seeds: string[]; seen: Set<string>; log: string[] };
 let here: Here | null = null;
-const saved = (go: string) => { try { return localStorage.getItem(`deep.moves.${go}`) ?? ""; } catch { return ""; } };
-const save = () => { try { if (here) localStorage.setItem(`deep.moves.${here.go}`, here.moves); } catch {} };
+const saved = (go: string): string[] => { try { const v = JSON.parse(localStorage.getItem(`deep.parts.${go}`) ?? "null"); return Array.isArray(v) && v.length ? v.map(String) : [""]; } catch { return [""]; } };
+const save = () => { try { if (here) localStorage.setItem(`deep.parts.${here.go}`, JSON.stringify(here.parts)); } catch {} };
 const look = (h: Here) => { for (const k of visible(h.run)) h.seen.add(k); };
+// my down records for a descent, in the order they landed (still-pending ones last)
+const myDowns = (go: string) => ends.filter(e => e.author?.toLowerCase() === mine && (() => { const p = R.parseEnd(e.text); return p?.kind === "down" && p.go === go.toLowerCase(); })()).sort((a, b) => (a.pending ? 1e12 : a.height) - (b.pending ? 1e12 : b.height));
+const part = () => here!.parts.length - 1;
+// waiting on the stairs: the down for this floor is written, and the next floor isn't drawn yet
+const sentDown = () => !!here && myDowns(here.go).length > part();
 
-function load(g: R.Rec, seed: string, with_: Start): Here {
+async function load(g: R.Rec, with_: Start): Promise<Here> {
   const st = hist ? hist.stateAt(g.height) : EMPTY;
-  const run = start(seed, st, R.goFrom(g.text) ?? 1, with_), h: Here = { go: g.id, run, moves: "", seen: new Set(), log: [] };
+  const seeds = [await R.seedFor(g, block)];
+  const run = start(seeds[0], st, R.goFrom(g.text) ?? 1, with_), h: Here = { go: g.id, g, run, parts: [""], seeds, seen: new Set(), log: [] };
   look(h);
-  h.log.push(run.from > 1 ? `Down the rope to floor ${run.from}.` : "Floor 1.");
+  h.log.push(run.from > 1 ? `Down the rope to floor ${run.from}.` : `Floor ${run.from}.`);
   if (run.sleep) h.log.push("The deep is sleeping. Its monsters won't stir until you're beside them.");
   if (run.draughts) h.log.push(`You brought ${run.draughts} draught${run.draughts === 1 ? "" : "s"} from the water.`);
-  for (const m of saved(g.id)) {
-    const depth = run.floor.depth, ev = step(run, m);
-    h.moves += m; h.log.push(...ev);
-    if (run.floor.depth !== depth) h.seen = new Set();
-    look(h);
+  const parts = saved(g.id), downs = myDowns(g.id);
+  for (let i = 0; i < parts.length; i++) {
+    for (const m of parts[i]) { h.log.push(...step(run, m)); look(h); }
+    h.parts[i] = parts[i];
+    if (i < parts.length - 1) {
+      const d = downs[i];
+      if (!d || d.pending || tip < d.height + 1 || !atStairs(run)) break;
+      const seed = await R.seedOf((await block(d.height + 1)).hash, g.id, i + 1);
+      h.seeds.push(seed); h.log.push(...descend(run, seed)); h.parts.push(""); h.seen = new Set(); look(h);
+    }
   }
   h.log = h.log.slice(-40);
   return h;
 }
+// the next floor, once the block after this floor's down record exists
+async function advance() {
+  if (!here || !atStairs(here.run)) return;
+  const d = myDowns(here.go)[part()];
+  if (!d || d.pending || tip < d.height + 1) return;
+  const seed = await R.seedOf((await block(d.height + 1)).hash, here.go, part() + 1);
+  here.seeds.push(seed); here.log.push(...descend(here.run, seed)); here.parts.push(""); save();
+  here.seen = new Set(); look(here); sound.down();
+}
 
 function move(m: string) {
-  if (!here || here.run.over || state !== "down") return;
+  if (!here || here.run.over || state !== "down" || sentDown()) return;
   const r = here.run;
   const d: Record<string, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
   if (d[m]) {
@@ -98,10 +118,9 @@ function move(m: string) {
   }
   if (m === "x" && !onRope(r)) return;
   if (m === "q" && !r.draughts) return;
-  const hp = r.hp, depth = r.floor.depth;
+  const hp = r.hp;
   const ev = step(r, m);
-  here.moves += m; save();
-  if (r.floor.depth !== depth) here.seen = new Set();
+  here.parts[part()] += m; save();
   look(here);
   here.log.push(...ev); here.log = here.log.slice(-40);
   if (r.hp < hp) scene.hurt();
@@ -109,12 +128,11 @@ function move(m: string) {
   const said = ev.join(" ");
   if (/kills you|lamp goes out/.test(said)) sound.death();
   else if (/You climb out/.test(said)) sound.out();
-  else if (/^Floor \d+|Floor \d+\./.test(said) && r.floor.depth !== depth) sound.down();
   else {
     if (/You (hit|kill) the/.test(said)) sound.swing(true); else if (/You miss/.test(said)) sound.swing(false); else if (d[m]) sound.step();
     if (/In the chest|You take/.test(said)) sound.chest();
-    if (/You drink/.test(said)) sound.drink();
-    if (m === "q") sound.drink();
+    if (/You drink/.test(said) || m === "q") sound.drink();
+    if (/The stairs down/.test(said)) sound.chest();
     if (r.hp < hp) setTimeout(() => sound.hurt(), 90);
   }
   render();
@@ -124,7 +142,7 @@ function move(m: string) {
 type State = "none" | "going" | "opening" | "down" | "ending" | "home" | "grave" | "late";
 let state: State = "none";
 const myGo = () => gos.filter(g => g.author?.toLowerCase() === mine && R.goFrom(g.text)).sort((a, b) => (b.pending ? 1e12 : b.height) - (a.pending ? 1e12 : a.height))[0];
-const endFor = (go: string) => ends.find(o => o.author?.toLowerCase() === mine && R.parseEnd(o.text)?.go === go.toLowerCase());
+const endFor = (go: string) => ends.find(o => o.author?.toLowerCase() === mine && (() => { const p = R.parseEnd(o.text); return p && p.kind !== "down" && p.go === go.toLowerCase(); })());
 
 async function sync() {
   const g = myGo();
@@ -132,7 +150,8 @@ async function sync() {
   else if (g.pending) state = "going";
   else if (tip < g.height + 1) state = "opening";
   else {
-    if (!here || here.go !== g.id) here = load(g, await R.seedFor(g, block), await R.startOf(g, block, W?.fishing));
+    if (!here || here.go !== g.id) here = await load(g, await R.startOf(g, block, W?.fishing));
+    else await advance();
     const e = endFor(g.id), id = g.id.toLowerCase();
     state = e ? (e.pending ? "ending" : hist?.returns.some(r => r.go === id) ? "home" : hist?.falls.some(f => f.go === id) ? "grave" : "down")
       : tip > g.height + R.END_WITHIN ? "late" : "down";
@@ -176,6 +195,10 @@ function render() {
     bar(`<div class="text"><b>${r.over === "dark" ? `Your lamp went out on floor ${r.floor.depth}.` : `The ${r.killedBy} killed you on floor ${r.floor.depth}.`}</b> <span>${r.carried.length ? `Leave your name here, and ${esc(list(r.carried.map(the)))} lie${r.carried.length === 1 ? "s" : ""} with you for whoever comes next.` : "Leave your name here, for whoever comes next."}</span></div><button class="quiet" id="go">Go down again</button><button id="fell">Leave your name</button>`);
   } else if (r && r.over === "out") {
     bar(`<div class="text"><b>You're out${r.carried.length ? `, with ${esc(list(r.carried.map(the)))}` : ""}.</b> <span>${r.carried.length ? "Bring it home first and it's yours, for good. Nobody else can ever have it." : `Floor ${r.deepest} and back. Bring it home to put it on the record${r.deepest > (hist?.stateAt(Infinity).rope?.depth ?? 0) ? ", and leave your rope as the deepest" : ""}.`}</span></div><button id="home">Bring it home</button>`);
+  } else if (r && sentDown()) {
+    bar(`<div class="text"><b>Going down to floor ${r.floor.depth + 1}…</b> <span>Its fights are drawn from the next block, in a minute or two. You rest on the stairs.</span></div>`);
+  } else if (r && atStairs(r)) {
+    bar(`<div class="text"><b>The stairs down to floor ${r.floor.depth + 1}.</b> <span>Strength ${r.hp} of ${MAX_HP}. Lamp ${LAMP - r.turn}.${r.draughts ? ` Draughts ${r.draughts}.` : ""} The next floor waits for the next block.</span></div><button id="stairs">Go down</button>`);
   } else if (r) {
     bar(`<div class="text"><b>Floor ${r.floor.depth}${r.floor.depth === DEPTH ? ", the bottom" : ""}.</b> <span>Strength ${r.hp} of ${MAX_HP}. Lamp ${LAMP - r.turn}.${r.draughts ? ` Draughts ${r.draughts}.` : ""}${r.carried.length ? ` Carrying ${esc(list(r.carried.map(the)))}.` : ""}</span></div>
       <button class="quiet" id="wait">Wait</button>${r.draughts ? `<button class="quiet" id="drink">Drink</button>` : ""}${onRope(r) ? `<button id="climb">Climb out</button>` : ""}`);
@@ -186,8 +209,9 @@ function render() {
   if ($("fell")) $("fell").onclick = () => end("fell");
   if ($("wait")) $("wait").onclick = () => move("z");
   if ($("drink")) $("drink").onclick = () => move("q");
+  if ($("stairs")) $("stairs").onclick = goDownStairs;
   if ($("climb")) $("climb").onclick = () => move("x");
-  $("help").hidden = state !== "down" || !!r?.over || (here?.moves.length ?? 0) > 12;
+  $("help").hidden = state !== "down" || !!r?.over || (here?.parts.join("").length ?? 0) > 12;
 }
 
 // ── ghosts: every ending played again, floor by floor ──
@@ -195,10 +219,10 @@ type Track = { key: string; by: string; steps: { x: number; y: number }[]; end: 
 const tracks = new Map<string, Map<number, Track>>(); // ending id -> floor -> the walk on it
 function tracksOf(id: string, by: string, r: R.Replay, fell: boolean) {
   const had = tracks.get(id); if (had) return had;
-  const out = new Map<number, Track>(), run = start(r.seed, r.state, r.from);
+  const out = new Map<number, Track>(), run = start(r.seeds[0], r.state, r.from, r.with);
   const at = () => { const d = run.floor.depth; if (!out.has(d)) out.set(d, { key: `${id}:${d}`, by, steps: [], end: "down" }); out.get(d)!.steps.push({ x: run.x, y: run.y }); };
   at();
-  for (const m of r.moves) { step(run, m); at(); }
+  r.segments.forEach((seg, i) => { for (const m of seg) { step(run, m); at(); } if (i < r.segments.length - 1) { descend(run, r.seeds[i + 1]); at(); } });
   const last = out.get(run.floor.depth); if (last) last.end = fell ? "fell" : "out";
   tracks.set(id, out);
   return out;
@@ -251,7 +275,14 @@ async function goDown(from: number) {
 async function end(kind: "up" | "fell") {
   if (!here) return;
   say(kind === "up" ? "Bringing it home…" : "Leaving your name…");
-  try { await net.write(me.signer(net as any), kind === "up" ? R.UP : R.FELL, R.endText(kind, here.go, pack(here.moves))); say(""); await refresh(); }
+  try { await net.write(me.signer(net as any), kind === "up" ? R.UP : R.FELL, R.endText(kind, here.go, pack(here.parts[part()]))); say(""); await refresh(); }
+  catch (e: any) { await trouble(e); }
+}
+// going down the stairs: this floor's moves, written, and the next floor waits for the block after
+async function goDownStairs() {
+  if (!here || !atStairs(here.run) || sentDown()) return;
+  say("Going down…");
+  try { await net.write(me.signer(net as any), R.DOWN, R.endText("down", here.go, pack(here.parts[part()]))); say(""); sound.down(); await refresh(); }
   catch (e: any) { await trouble(e); }
 }
 async function trouble(e: any) {

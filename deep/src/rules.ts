@@ -4,7 +4,11 @@
 //                                        are decided by the block after the one this lands in, so
 //                                        nobody knew them in advance. A rope goes as deep as the
 //                                        deepest floor anyone had climbed out of when this landed.
-//   deep.up     "up <go id> <moves>"     you came back up: every move you made, packed. Anyone
+//   deep.down   "down <go id> <moves>"   you went down the stairs: the moves on this floor, packed,
+//                                        ending on the stairs. The next floor's fights are drawn from
+//                                        the block after this lands, so nobody, you included, can know
+//                                        them before you get there. A floor at a time.
+//   deep.up     "up <go id> <moves>"     you came back up: the moves on your last floor. Anyone
 //                                        replays them against the deep as it stood when you went
 //                                        down; if you climb out alive, every relic you carried that
 //                                        nobody brought up before you is yours, for good.
@@ -13,32 +17,32 @@
 //
 // One ending per going-down, written by whoever went down, within END_WITHIN blocks. Records count in
 // the order they landed, so when two people bring up the same relic, the first one home has it.
-import { play, unpack, relicName, deepestStart, draughtsFor, LAMP, DEPTH, type State, type Grave, type Start } from "./dungeon";
+import { start, step, descend, atStairs, unpack, relicName, deepestStart, draughtsFor, LAMP, DEPTH, type State, type Grave, type Start } from "./dungeon";
 import { eventOf, hourStart } from "../../games/events";
 
-export const GO = "deep.go", UP = "deep.up", FELL = "deep.fell";
+export const GO = "deep.go", UP = "deep.up", FELL = "deep.fell", DOWN = "deep.down";
 export const END_WITHIN = 720; // about a day
 export type Rec = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
 export type Block = { hash: string; time: number };
 
 export const goText = (from = 1) => from > 1 ? `go ${from}` : "go";
 export function goFrom(text: string): number | null { const m = /^go(?: ([1-9]\d?))?$/.exec(text); return m ? (m[1] ? Math.min(+m[1], DEPTH) : 1) : null; }
-export const endText = (kind: "up" | "fell", go: string, packed: string) => `${kind} ${go.toLowerCase()} ${packed}`;
-export function parseEnd(text: string): { kind: "up" | "fell"; go: string; moves: string } | null {
-  const m = /^(up|fell) (0x[0-9a-f]{64}) ([0-9a-zA-T]{1,450})$/.exec(text);
+export const endText = (kind: "up" | "fell" | "down", go: string, packed: string) => `${kind} ${go.toLowerCase()} ${packed}`;
+export function parseEnd(text: string): { kind: "up" | "fell" | "down"; go: string; moves: string } | null {
+  const m = /^(up|fell|down) (0x[0-9a-f]{64}) ([0-9a-zA-T]{1,450})$/.exec(text);
   const moves = m && unpack(m[3]);
-  return m && moves && moves.length <= LAMP ? { kind: m[1] as "up" | "fell", go: m[2], moves } : null;
+  return m && moves && moves.length <= LAMP ? { kind: m[1] as "up" | "fell" | "down", go: m[2], moves } : null;
 }
 
 // A descent's seed: the block after the going-down, and the going-down itself
-export async function seedOf(blockHash: string, go: string): Promise<string> {
-  const data = new TextEncoder().encode(`deep|${blockHash.toLowerCase().replace(/^0x/, "")}|${go.toLowerCase()}`);
+export async function seedOf(blockHash: string, go: string, part = 0): Promise<string> {
+  const data = new TextEncoder().encode(`deep|${blockHash.toLowerCase().replace(/^0x/, "")}|${go.toLowerCase()}${part ? `|${part}` : ""}`);
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 export const seedFor = async (go: Rec, block: (h: number) => Promise<Block>) => seedOf((await block(go.height + 1)).hash, go.id);
 
 // every ending keeps what it takes to play it again: the seed, where it started, every move, and the deep as it stood
-export type Replay = { seed: string; from: number; moves: string; state: State; with: Start };
+export type Replay = { seeds: string[]; segments: string[]; from: number; state: State; with: Start };
 // What a descent brings: draughts from the goer's fishing level when it landed (Stillwater's records,
 // worked out by anyone), and whether its hour was one where the deep sleeps
 export type Fishing = (who: string, height: number) => number;
@@ -75,17 +79,37 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     return { home, graves, rope };
   };
   const done = new Set<string>(), firstTo = new Map<number, { by: string; at: number }>();
-  for (const e of [...ends].filter(e => !e.pending && e.author).sort((a, b) => a.height - b.height || a.id.localeCompare(b.id))) {
-    const p = parseEnd(e.text), g = p && goBy.get(p.go);
-    if (!p || !g || done.has(p.go) || g.author!.toLowerCase() !== e.author!.toLowerCase()) continue;
-    if (e.height <= g.height + 1 || e.height > g.height + END_WITHIN) continue;
+  const all = [...ends].filter(e => !e.pending && e.author).map(e => ({ e, p: parseEnd(e.text) })).filter(x => x.p) as { e: Rec; p: NonNullable<ReturnType<typeof parseEnd>> }[];
+  all.sort((a, b) => a.e.height - b.e.height || a.e.id.localeCompare(b.e.id));
+  for (const { e, p } of all) {
+    if (p.kind === "down") continue;
+    const g = goBy.get(p.go);
+    if (!g || done.has(p.go) || g.author!.toLowerCase() !== e.author!.toLowerCase()) continue;
+    const by = e.author!.toLowerCase();
     const b = await block(g.height + 1).catch(() => null);
     if (!b) continue;
     const st = stateAt(g.height);
     if (g.from > deepestStart(st)) continue; // nobody's rope went that deep yet
-    const seed = await seedOf(b.hash, g.id), w = await startOf(g, block, fishing), replay: Replay = { seed, from: g.from, moves: p.moves, state: st, with: w };
-    const run = play(seed, p.moves, st, g.from, w);
-    const by = e.author!.toLowerCase();
+    const w = await startOf(g, block, fishing), seeds = [await seedOf(b.hash, g.id)], segments: string[] = [];
+    let run = start(seeds[0], st, g.from, w), prev = g.height;
+    // the floors gone down, in order: each written after the block its floor's fights came from, each
+    // ending on the stairs
+    for (const d of all) {
+      if (d.p.kind !== "down" || d.p.go !== p.go || d.e.author!.toLowerCase() !== by || d.e.height >= e.height) continue;
+      if (d.e.height <= prev + 1 || d.e.height > prev + END_WITHIN) continue;
+      const trial = structuredClone(run);
+      for (const m of d.p.moves) step(trial, m);
+      if (!atStairs(trial)) continue;
+      const nb = await block(d.e.height + 1).catch(() => null);
+      if (!nb) break;
+      const seed = await seedOf(nb.hash, g.id, seeds.length);
+      descend(trial, seed);
+      run = trial; seeds.push(seed); segments.push(d.p.moves); prev = d.e.height;
+    }
+    if (e.height <= prev + 1 || e.height > prev + END_WITHIN) continue;
+    for (const m of p.moves) step(run, m);
+    segments.push(p.moves);
+    const replay: Replay = { seeds, segments, from: g.from, state: st, with: w };
     if (p.kind === "up" && run.over === "out") {
       done.add(p.go);
       const taken = new Set(homeAt.map(x => x.id));

@@ -34,13 +34,13 @@ export const MASTERY = [50, 75, 90, 99];
 
 export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, only?: "stillwater" | "lamplight"): Promise<World> {
   const tip = (await net.api.tip()).height;
-  const [sits, keeps, says, gos, ups, falls] = await Promise.all([
+  const [sits, keeps, says, gos, ups, falls, downs] = await Promise.all([
     readChecked(net, Coast.SIT, 800), readChecked(net, Coast.KEEP, 1500), only === "lamplight" ? [] : readChecked(net, Coast.SAY, 60),
-    readChecked(net, Deep.GO, 500), readChecked(net, Deep.UP, 800), readChecked(net, Deep.FELL, 800),
+    readChecked(net, Deep.GO, 500), readChecked(net, Deep.UP, 800), readChecked(net, Deep.FELL, 800), readChecked(net, Deep.DOWN, 3000),
   ]);
   const coast = await Coast.coast(sits, keeps, block, tip);
   const fishing = (who: string, at = tip) => Coast.levelFor(coast.xpOf(who.toLowerCase(), at));
-  const ends = [...ups, ...falls];
+  const ends = [...ups, ...falls, ...downs];
   const deep = await Deep.history(gos, ends, block, fishing);
   const evAt = async (h: number) => { const b = await block(hourStart(h)).catch(() => null); return b ? eventOf(b.hash) : null; };
   const messages: Message[] = [];

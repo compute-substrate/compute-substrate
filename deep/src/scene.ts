@@ -91,7 +91,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     // the rope down from daylight, and the stairs on
     const rp = f.rope, sp = f.stairs;
     if (seen.has(`${rp.x},${rp.y}`)) { rect(rp.x * T + 2, rp.y * T + 2, T - 4, T - 4, C.light); rect(rp.x * T + 7, rp.y * T - 6, 2, T + 2, C.rope); rect(rp.x * T + 6, rp.y * T + 9, 4, 2, C.rope); }
-    if (seen.has(`${sp.x},${sp.y}`)) { const b = lit(sp.x, sp.y); rect(sp.x * T + 2, sp.y * T + 2, T - 4, T - 3, "#0c0b10"); for (let i = 0; i < 3; i++) { rect(sp.x * T + 2, sp.y * T + 3 + i * 4, T - 4 - i * 3, 3, shade([70, 63, 80], b * (1 - i * 0.25))); rect(sp.x * T + 2, sp.y * T + 3 + i * 4, T - 4 - i * 3, 1, shade([120, 110, 132], b * (1 - i * 0.25))); } }
+    if (sp && seen.has(`${sp.x},${sp.y}`)) { const b = lit(sp.x, sp.y); rect(sp.x * T + 2, sp.y * T + 2, T - 4, T - 3, "#0c0b10"); for (let i = 0; i < 3; i++) { rect(sp.x * T + 2, sp.y * T + 3 + i * 4, T - 4 - i * 3, 3, shade([70, 63, 80], b * (1 - i * 0.25))); rect(sp.x * T + 2, sp.y * T + 3 + i * 4, T - 4 - i * 3, 1, shade([120, 110, 132], b * (1 - i * 0.25))); } }
     for (const t of f.things) {
       if (!seen.has(`${t.x},${t.y}`)) continue;
       // graves and opened chests stay where they are; other things only while they're there

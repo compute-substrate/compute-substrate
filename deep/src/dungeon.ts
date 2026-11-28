@@ -217,12 +217,7 @@ export function step(run: Run, m: string): string[] {
       } else ev.push(`You miss the ${foe.kind}.`);
     } else if (tileAt(f, nx, ny) === FLOOR) {
       run.x = nx; run.y = ny;
-      if (f.stairs && nx === f.stairs.x && ny === f.stairs.y) {
-        const next = floorOf(f.depth + 1, run.state);
-        run.floor = next; run.x = next.rope.x; run.y = next.rope.y; run.deepest = Math.max(run.deepest, next.depth);
-        ev.push(next.depth === DEPTH ? `Floor ${next.depth}. The bottom.` : `Floor ${next.depth}.`);
-        return lamp(run, ev);
-      }
+      if (f.stairs && nx === f.stairs.x && ny === f.stairs.y) ev.push("The stairs down. Go down when you're ready; the next floor waits for the next block.");
       for (const t of f.things.filter(t => !t.taken && t.x === nx && t.y === ny)) {
         if (t.kind === "chest") {
           t.taken = true; run.carried.push(t.id!);
@@ -270,9 +265,27 @@ function lamp(run: Run, ev: string[]) {
   return ev;
 }
 
-export function play(seed: string, moves: string, state: State = EMPTY, from = 1, o: Start = {}): Run {
-  const r = start(seed, state, from, o);
-  for (const m of moves) step(r, m);
+// Going down: from the stairs, onto the next floor, whose fights are drawn from a new seed (the block
+// after you went down). You rest a little on the way.
+export const atStairs = (r: Run) => !r.over && !!r.floor.stairs && r.x === r.floor.stairs.x && r.y === r.floor.stairs.y;
+export const REST = 3;
+export function descend(run: Run, seed: string): string[] {
+  if (!atStairs(run)) return [];
+  const next = floorOf(run.floor.depth + 1, run.state);
+  run.seed = seed; run.floor = next; run.x = next.rope.x; run.y = next.rope.y; run.deepest = Math.max(run.deepest, next.depth);
+  const rested = run.hp < MAX_HP; run.hp = Math.min(MAX_HP, run.hp + REST);
+  return [...(rested ? ["You rest a while on the stairs."] : []), next.depth === DEPTH ? `Floor ${next.depth}. The bottom.` : `Floor ${next.depth}.`];
+}
+
+// A whole descent, floor by floor: each part's moves, and each part's seed. Every part but the last
+// has to end on the stairs. Returns the run, and whether every part did.
+export function play(seeds: string | string[], segments: string | string[], state: State = EMPTY, from = 1, o: Start = {}): Run & { broken?: boolean } {
+  const ss = typeof seeds === "string" ? [seeds] : seeds, ms = typeof segments === "string" ? [segments] : segments;
+  const r: Run & { broken?: boolean } = start(ss[0], state, from, o);
+  for (let i = 0; i < ms.length; i++) {
+    for (const m of ms[i]) step(r, m);
+    if (i < ms.length - 1) { if (!atStairs(r) || !ss[i + 1]) { r.broken = true; return r; } descend(r, ss[i + 1]); }
+  }
   return r;
 }
 

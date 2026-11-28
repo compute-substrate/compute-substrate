@@ -90,7 +90,7 @@ export async function coast(sits: Rec[], keeps: Rec[], block: (h: number) => Pro
     return xp;
   };
   type Ev = { h: number; kind: 0 | 1; s?: Sitting; k?: Rec };
-  const events: Ev[] = [...all.map(s => ({ h: s.height, kind: 0 as const, s })), ...keeps.filter(k => !k.pending && k.author).map(k => ({ h: k.height, kind: 1 as const, k }))]
+  const events: Ev[] = [...all.map((s): Ev => ({ h: s.height, kind: 0, s })), ...keeps.filter(k => !k.pending && k.author).map((k): Ev => ({ h: k.height, kind: 1, k }))]
     .sort((a, b) => a.h - b.h || a.kind - b.kind || (a.s?.id ?? a.k!.id).localeCompare(b.s?.id ?? b.k!.id));
   const kept: Kept[] = [], seen = new Set<string>();
   for (const e of events) {
