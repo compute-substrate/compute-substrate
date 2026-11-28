@@ -3,7 +3,7 @@
 // leave your name where you fell (a post). Anyone can replay the moves, so every relic belongs to
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
 import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
-import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf, copiesOf, relicsOf, bottomOf, isBottom, ordinalWord, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
+import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { sound } from "../../games/sound";
@@ -21,9 +21,7 @@ const net = connect({ node: new URLSearchParams(location.search).get("node") ?? 
 const me = await writingKey("stillwater-lamplight");
 const mine = me.address.toLowerCase();
 const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : friendlyName(a);
-const Who = (a?: string) => { const w = who(a); return w[0].toUpperCase() + w.slice(1); };
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-const day = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 const list = (xs: string[]) => xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 const the = (id: string) => isBottom(id) ? `the ${relicName(id)}` : relicName(id);
 // which one of its kind a relic is, in the order they came up: "bone dice, the 2nd of 4"
@@ -46,16 +44,6 @@ const block = (h: number) => {
   if (!b) { b = fetch(`${net.node}/block/height/${h}`).then(r => r.json()).then(j => { if (!j.hash) throw new Error("no block"); return { hash: String(j.hash), time: Number(j.header.time) }; }); b.catch(() => blocks.delete(h)); blocks.set(h, b); }
   return b;
 };
-const proven = new Map<string, string>();
-async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
-  const rows = await net.read(topic, { limit, check: false });
-  const todo = rows.filter(r => !r.pending && !proven.has(r.id));
-  for (let i = 0; i < todo.length; i += 6) {
-    const got = await Promise.all(todo.slice(i, i + 6).map(async r => ({ r, c: await net.check(r.id as any) })));
-    for (const { r, c } of got) if (c.ok) proven.set(r.id, c.author);
-  }
-  return rows.filter(r => r.pending || proven.has(r.id)).map(r => ({ ...r, author: (r as any).author ?? proven.get(r.id) }));
-}
 
 let W: World | null = null;
 let tip = 0, gos: R.Rec[] = [], ends: R.Rec[] = [], hist: R.History | null = null;
@@ -69,8 +57,8 @@ async function refresh() {
     $("sleepsign").hidden = W.eventNow !== "sleep";
     scene.setLook(W.look(mine));
     $("sleepsign").title = "For this hour, monsters won't stir until you're right beside them.";
-    await sync(); drawTab();
-    keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: !!myGo() });
+    await sync();
+    keepSafe($("keepsafe"), me, { who: "You", game: "Fathom", file: "fathom-key.txt", show: !!myGo() });
     misses = 0; if ($("said").textContent === OFFLINE) say("");
   } catch (e) {
     // one miss is nothing (it tries again by itself); say so only when it keeps missing
@@ -296,7 +284,7 @@ requestAnimationFrame(drawGhostLabels);
 
 // ── moving: keys, or a tap toward where you want to go ──
 addEventListener("keydown", e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.tagName === "INPUT" || !$("recordsview").hidden) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.tagName === "INPUT") return;
   const m = ({ ArrowUp: "n", ArrowDown: "s", ArrowRight: "e", ArrowLeft: "w", w: "n", s: "s", d: "e", a: "w", k: "n", j: "s", l: "e", h: "w", " ": "z", ".": "z", q: "q", t: "t" } as Record<string, string>)[e.key];
   if (!m) return;
   e.preventDefault(); move(m);
@@ -336,59 +324,11 @@ async function trouble(e: any) {
   say("That didn't go through. Nothing was spent. Try again in a minute.");
 }
 
-// ── the records, on their own page (#records) ──
-let tab = "players";
-const route = () => { const rec = location.hash === "#records"; $("game").hidden = rec; $("recordsview").hidden = !rec; if (rec) drawTab(); scrollTo(0, 0); };
-addEventListener("hashchange", route);
-document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab!; drawTab(); });
-const dayShort = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
-function drawTab() {
-  if ($("recordsview").hidden) return;
-  document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
-  const h = hist, now = h?.stateAt(Infinity), age = now?.age ?? EMPTY.age, relics = allRelics(age);
-  // which deep this is, once there's been more than one
-  $("which").textContent = age.n > 1 ? `The ${ordinalWord(age.n)} deep. ${(h?.ages ?? []).slice(0, -1).map(a => a.ended?.by ? `${cap(ordinalWord(a.n))} fell in when ${Who(a.ended.by)} brought up the ${bottomOf(a).name}.` : `${cap(ordinalWord(a.n))} sank.`).join(" ")}` : "";
-  const rank = (i: number) => `<td class="rank r${i + 1}">${i + 1}</td>`;
-  const dot = (name: string) => `<span class="dot ${rarityOf(name)}"></span>`;
-  if (tab === "players") {
-    // everyone who has gone down: deepest floor, relics held, times back up, graves
-    const by = new Map<string, { deepest: number; relics: number; ups: number; graves: number; at: number }>();
-    const of = (a: string) => by.get(a) ?? (by.set(a, { deepest: 0, relics: 0, ups: 0, graves: 0, at: 0 }), by.get(a)!);
-    for (const r of h?.returns ?? []) { const p = of(r.by); p.deepest = Math.max(p.deepest, r.depth); p.ups++; p.at = Math.max(p.at, r.height); }
-    for (const f of h?.falls ?? []) { const p = of(f.by); p.deepest = Math.max(p.deepest, f.depth); p.graves++; }
-    for (const [, x] of h?.home ?? []) of(x.by).relics++;
-    const rows = [...by.entries()].sort((a, b) => b[1].deepest - a[1].deepest || b[1].relics - a[1].relics || b[1].ups - a[1].ups);
-    $("tabview").innerHTML = rows.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Deepest</th><th>Relics</th><th>Runs</th><th>Deaths</th></tr></thead><tbody>${rows.map(([a, p], i) =>
-      `<tr${a === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(a))}</td><td>${p.deepest}</td><td>${p.relics}</td><td>${p.ups + p.graves}</td><td>${p.graves}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has gone down yet. The first name here is still free.</p>`;
-  } else if (tab === "relics") {
-    // every kind of relic, deepest first: how many there are, how many have been found, and by whom
-    const kinds = [...relicsOf(age).map(r => r.name), bottomOf(age).name].map(name => {
-      const ids = relics.filter(r => r.name === name), floors = [...new Set(ids.map(r => r.depth))].sort((a, b) => a - b);
-      const up = ids.filter(r => h?.home.has(r.id)).map(r => h!.home.get(r.id)!).sort((a, b) => a.height - b.height);
-      return { name, ids, floors, up };
-    }).sort((a, b) => b.floors[0] - a.floors[0]);
-    $("tabview").innerHTML = `<table><thead><tr><th class="l">Relic</th><th>Floors</th><th>Found</th><th class="l">Found by</th></tr></thead><tbody>${kinds.map(k => {
-      const one = k.ids.length === 1, lies = one && now?.graves.find(g => g.relics.includes(k.ids[0].id));
-      const holders = one ? (k.up[0] ? esc(Who(k.up[0].by)) : lies ? `<span class="muted">In ${esc(who(lies.by))}'s grave</span>` : `<span class="muted">Still down there</span>`) : k.up[0] ? esc(Who(k.up[0].by)) : `<span class="muted">Nobody yet</span>`;
-      const mineToo = k.up.some(u => u.by === mine);
-      return `<tr class="${k.up.length ? "" : "unclaimed"}${mineToo ? " me" : ""}"><td class="l name">${dot(k.name)}${esc(k.name === bottomOf(age).name ? `The ${k.name}` : cap(k.name))}</td><td>${k.floors.length > 1 ? `${k.floors[0]} to ${k.floors[k.floors.length - 1]}` : k.floors[0]}</td><td>${k.up.length} of ${k.ids.length}</td><td class="l name">${holders}</td></tr>`;
-    }).join("")}</tbody></table>`;
-  } else {
-    // floor by floor: who got there first, what's left, who lies there
-    const rows: string[] = [];
-    for (let d = 1; d <= DEPTH; d++) {
-      const first = h?.firstTo.get(d), chests = plan(d, age).chests, left = chests.filter(c => !h?.home.has(c.id)).length, graves = (h?.falls ?? []).filter(f => f.depth === d && f.age === age.n).length;
-      rows.push(`<tr class="${first ? "" : "unclaimed"}"><td>${d}${d === DEPTH ? ` <span class="muted">bottom</span>` : ""}</td><td class="l name">${first ? esc(Who(first.by)) : `<span class="muted">Nobody yet</span>`}${now?.rope?.depth === d ? ` <span class="tag">rope</span>` : ""}</td><td>${first ? esc(dayShort(first.at)) : ""}</td><td>${left} of ${chests.length}</td><td>${graves || ""}</td></tr>`);
-    }
-    $("tabview").innerHTML = `<table><thead><tr><th>Floor</th><th class="l">First there</th><th>When</th><th>Relics left</th><th>Deaths</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
-  }
-}
-
 if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
 sound.cave(); sound.button($("sound") as HTMLButtonElement);
 // the first time here: what this is
 const HELLO = {
-  key: "lamplight", kicker: "Welcome to", title: "Lamplight", button: "Take a look",
+  key: "lamplight", kicker: "Fathom", title: "Lamplight", button: "Take a look",
   lead: "One dungeon, the same for everyone, twenty floors deep. Every relic in it comes up once, and there's one thing at the bottom.",
   steps: [
     ["Go down", "Find chests, fight what lives there or slip past it, and eat when you're hurt. Your lamp burns as you go, and its light closes in as the oil runs low."],
@@ -400,6 +340,6 @@ const HELLO = {
 };
 hello(HELLO);
 $("howto").onclick = e => { e.preventDefault(); hello(HELLO, undefined, true); };
-route(); render();
+render();
 await refresh();
 setInterval(refresh, 20_000);

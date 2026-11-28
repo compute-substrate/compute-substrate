@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lamplight</title>
+<title>Lamplight, Fathom</title>
 <meta name="description" content="Lamplight: one dungeon, the same for everyone. Every relic in it can only be brought up once, and there's one thing at the bottom. Whoever brings something up first has it for good.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <!-- deep: each dungeon is drawn from the block after you go down; you play it here, and your moves
@@ -126,7 +126,7 @@
 <body>
 <main>
   <section id="game">
-    <header><h1>Lamplight</h1><nav class="links"><a href="#" id="howto">How it works</a><a href="../stillwater/">Stillwater</a><a href="#records">Hiscores</a></nav></header>
+    <header><h1>Lamplight</h1><nav class="links"><a href="#" id="howto">How it works</a><a href="../stillwater/">Stillwater</a><a href="../hiscores/#deep">Hiscores</a></nav></header>
     <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
       <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div><div class="hud" id="hud" hidden></div><span class="sleepsign" id="sleepsign" hidden>The deep is asleep</span><button id="sound" class="soundbtn"></button></div>
@@ -137,13 +137,7 @@
     <ul id="log"></ul>
     <p id="keepsafe" class="keepsafe" hidden></p>
   </section>
-  <section id="recordsview" hidden>
-    <header><h1>Hiscores</h1><a href="#">Back down</a></header>
-    <div class="tabs" role="group"><button data-tab="players" aria-pressed="true">Players</button><button data-tab="relics">Relics</button><button data-tab="floors">Floors</button></div>
-    <p class="which" id="which"></p>
-    <div id="tabview" class="frame"></div>
-    <footer>Nobody runs Lamplight. It's the same twenty floors for everyone, and every ending is every move made, so anyone can play it again and see the same thing happen. The fights in each descent are drawn from a block nobody could know in advance. Whoever climbs out of the deepest floor leaves a rope there for everyone.</footer>
-  </section>
+  
 </main>
 <script type="module" src="page.js"></script>
 </body>

@@ -5,7 +5,7 @@
 import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
 import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN, type TreeKind } from "./world";
 import { TORCH_LOGS } from "../../deep/src/dungeon";
-import { rarity, FISH, type Catch } from "./fish";
+import { rarity, type Catch } from "./fish";
 import { createScene, drawMap, tintRGB, standOf, type Person } from "./scene";
 import { copiesOf, ageOfId, ordinalWord } from "../../deep/src/dungeon";
 import { fishImage } from "./fishart";
@@ -29,7 +29,6 @@ const cm = (n: number) => n >= 100 ? `${(n / 100).toFixed(2)} m` : `${n.toFixed(
 const a = (n: string) => n === "driftwood" ? n : (/^[aeiou]/.test(n) ? "an " : "a ") + n;
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
-const day = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
 const say = (t: string) => { $("said").textContent = t; };
 // writing that waits for a first-timer's free start by itself
 const LOOK = { bg: "#14262e", edge: "#2b4652", ink: "#eef1ec", muted: "#a9b6b4", accent: "#e8c26a", accentInk: "#1a1408", accentEdge: "#b88a32" };
@@ -63,8 +62,8 @@ async function refresh() {
     C = W.coast;
     banner($("news"), W.messages, tip, a => who(a));
     $("shoal").hidden = W.eventNow !== "shoal";
-    await update(); drawTab(); drawTalk(); celebrate();
-    keepSafe($("keepsafe"), me, { who: "You", game: "Stillwater and Lamplight", file: "stillwater-lamplight.txt", show: myXp() + myWcXp() > 0 });
+    await update(); drawTalk(); celebrate();
+    keepSafe($("keepsafe"), me, { who: "You", game: "Fathom", file: "fathom-key.txt", show: myXp() + myWcXp() > 0 });
     misses = 0; if ($("said").textContent === OFFLINE) say("");
   } catch (e) {
     // one miss is nothing (it tries again by itself); say so only when it keeps missing
@@ -525,53 +524,13 @@ async function trouble(e: any) {
   say("That didn't go through. Nothing was spent. Try again in a minute.");
 }
 
-// ── the hiscores, on their own page (#records) ──
-let tab = "overall";
-const route = () => { const rec = location.hash === "#records"; $("game").hidden = rec; $("recordsview").hidden = !rec; document.body.classList.toggle("records", rec); if (rec) drawTab(); scrollTo(0, 0); };
-addEventListener("hashchange", route);
-document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab!; drawTab(); });
-function drawTab() {
-  if ($("recordsview").hidden) return;
-  document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
-  const kept = C?.kept ?? [], b = R.boards(kept), fishers = (C?.fishers ?? []).map(f => ({ f, xp: C!.xpOf(f, tip) })).sort((x, y) => y.xp - x.xp);
-  // overall: every skill's level added up (the experience breaks a tie)
-  const everyone = [...new Set([...(C?.fishers ?? []), ...(C?.choppers ?? []), ...(C?.cooks ?? [])])].map(f => {
-    const xs = [C!.xpOf(f, tip), C!.wcXpOf(f, tip), C!.cookXpOf(f, tip)];
-    return { f, xs, total: xs.reduce((n, x) => n + R.levelFor(x), 0), xp: xs.reduce((n, x) => n + x, 0) };
-  }).sort((x, y) => y.total - x.total || y.xp - x.xp);
-  const top = b.overall[0];
-  const rank = (i: number) => `<td class="rank r${i + 1}">${i + 1}</td>`;
-  const pic = (name: string, size = 0.5) => `<img class="tpic" src="${fishImage(name, size)}" alt="">`;
-  if (tab === "overall") {
-    $("tabview").innerHTML = everyone.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Total</th><th>Fishing</th><th>Woodcutting</th><th>Cooking</th><th>Experience</th></tr></thead><tbody>${everyone.map((x, i) =>
-      `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${x.total}</td>${x.xs.map(v => `<td>${R.levelFor(v)}</td>`).join("")}<td>${num(x.xp)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody is on the board yet. The first name here is still free.</p>`;
-  } else if (tab === "fishing") {
-    $("tabview").innerHTML = fishers.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Kept</th></tr></thead><tbody>${fishers.map((x, i) =>
-      `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${kept.filter(k => k.by === x.f).length}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has fished here yet. The first name on this board is still free.</p>`;
-  } else if (tab === "woodcutting") {
-    const cutters = (C?.choppers ?? []).map(f => ({ f, xp: C!.wcXpOf(f, tip), logs: C!.logsOf(f, tip) })).sort((x, y) => y.xp - x.xp);
-    $("tabview").innerHTML = cutters.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Logs</th></tr></thead><tbody>${cutters.map((x, i) =>
-      `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${num(x.logs)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has chopped a tree yet. The birches by the fire are a good place to start.</p>`;
-  } else if (tab === "cooking") {
-    const cooks = (C?.cooks ?? []).map(f => ({ f, xp: C!.cookXpOf(f, tip), n: C!.cooked.filter(c => c.by === f && !c.burnt).length, burnt: C!.cooked.filter(c => c.by === f && c.burnt).length })).sort((x, y) => y.xp - x.xp);
-    $("tabview").innerHTML = cooks.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Cooked</th><th>Burnt</th></tr></thead><tbody>${cooks.map((x, i) =>
-      `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${num(x.n)}</td><td>${num(x.burnt)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has cooked a fish yet. Whatever you don't keep can go on the fire.</p>`;
-  } else if (tab === "biggest") {
-    $("tabview").innerHTML = b.overall.length ? `<table><thead><tr><th>#</th><th class="l">Fish</th><th>Size</th><th class="l">Caught by</th><th>When</th></tr></thead><tbody>${b.overall.map((k, i) =>
-      `<tr${k.by === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${pic(k.catch.species.name, sizeOf(k.catch))}${esc(cap(k.catch.species.name))}${k.catch.specimen ? ` <span class="tag">specimen</span>` : ""}</td><td>${cm(k.catch.cm)}</td><td class="l name">${esc(Who(k.by))}</td><td>${day(k.at)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nothing kept yet. The biggest of everything is still out there.</p>`;
-  } else {
-    $("tabview").innerHTML = `<table><thead><tr><th class="l">Fish</th><th>Kept</th><th>Biggest</th><th class="l">By</th><th class="l">First by</th></tr></thead><tbody>${b.species.map(s =>
-      `<tr class="${s.count ? "" : "unclaimed"}"><td class="l name">${pic(s.species.name)}${esc(cap(s.species.name))} <span class="dot ${rarity(s.species)}"></span></td><td>${s.count || ""}</td><td>${s.biggest ? cm(s.biggest.catch.cm) : ""}</td><td class="l name">${s.biggest ? esc(Who(s.biggest.by)) : `<span class="muted">Never kept</span>`}</td><td class="l name">${s.first ? esc(Who(s.first.by)) : ""}</td></tr>`).join("")}</tbody></table>`;
-  }
-}
-void FISH;
 
 if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
 sound.sea(); sound.button($("sound") as HTMLButtonElement);
 // the first time here: what this is, and a spot to start from
 const HELLO = {
-  key: "stillwater", kicker: "Welcome to", title: "Stillwater", button: "Find a spot",
-  lead: "A coast everyone fishes together. Nobody runs it, and what you catch is yours for good.",
+  key: "stillwater", kicker: "Fathom", title: "Stillwater", button: "Find a spot",
+  lead: "A coast in Fathom that everyone fishes together, with the deep of Lamplight underneath. Nobody runs it, and what you catch is yours for good.",
   steps: [
     ["Pick a spot", "Tap the water near the shore to fish, or a tree to chop. The shallows and the birches are open to everyone; the rest opens as your levels grow."],
     ["Stay for an hour, or the night", "Every couple of minutes you cast, or every few a log comes free, even with this page closed. Getting started takes a minute or two."],
@@ -589,6 +548,6 @@ const firstSpot = () => {
 const startHere = () => { if (!active(mySitting()) && !active(myChopping()) && !pending() && !picked) { picked = firstSpot(); update(); } };
 hello(HELLO, startHere);
 $("howto").onclick = e => { e.preventDefault(); hello(HELLO, startHere, true); };
-route(); update();
+update();
 await refresh();
 setInterval(refresh, 20_000);

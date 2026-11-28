@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hiscores, Fathom</title>
+<meta name="description" content="Fathom's hiscores: levels at Stillwater, and how deep everyone has been in Lamplight. Every rank can be worked out again by anyone.">
+<link rel="icon" href="../fathom.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #0d151a; --card: #13212a; --line: #22343e; --ink: #eef1ec; --muted: #93a3a6; --gold: #e8c26a; --lamp: #f3b45c;
+          --common: #9aa19c; --uncommon: #4a9a5f; --scarce: #3a78b8; --rare: #9057c6; --legendary: #d4921f; --one: #5fd0c8; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: linear-gradient(180deg, #132a33 0, var(--bg) 340px); background-color: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", Inter, Helvetica, Arial, sans-serif; min-height: 100vh; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 22px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+  header h1 { margin: 0; font: 700 28px Georgia, serif; }
+  header h1 a { color: inherit; text-decoration: none; }
+  header h1 span { color: var(--muted); font-weight: 400; }
+  header nav { display: flex; gap: 18px; }
+  header nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
+  header nav a:hover { color: var(--ink); }
+  .groups { display: flex; gap: 22px; flex-wrap: wrap; margin-bottom: 14px; }
+  .group { display: flex; flex-direction: column; gap: 6px; }
+  .group > span { font: 600 10px Georgia, serif; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); padding-left: 2px; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tabs a { background: var(--card); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; font: 600 12px Georgia, serif; letter-spacing: .1em; text-transform: uppercase; text-decoration: none; }
+  .tabs a[aria-current="true"] { color: var(--gold); border-color: var(--gold); }
+  .group.deep .tabs a[aria-current="true"] { color: var(--lamp); border-color: var(--lamp); }
+  .which { margin: 0 2px 12px; color: var(--muted); font-size: 14px; }
+  .which:empty { display: none; }
+  #tabview { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums lining-nums; }
+  th { font: 600 10px Georgia, serif; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); background: #0f1c23; text-align: right; padding: 13px 16px 11px; white-space: nowrap; }
+  td { text-align: right; padding: 9px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: 0; }
+  th.l, td.l { text-align: left; }
+  td.name { font-family: Georgia, serif; font-size: 16px; }
+  td.lvlcell { font: 700 17px Georgia, serif; color: var(--gold); }
+  .tpic { width: 42px; image-rendering: pixelated; vertical-align: middle; margin-right: 10px; }
+  tbody tr:hover td { background: rgba(255,255,255,.025); }
+  tr.me td { background: rgba(232,194,106,.14); }
+  tr.unclaimed td { color: var(--muted); }
+  tr.unclaimed .tpic { opacity: .35; filter: grayscale(1); }
+  .rank { width: 44px; text-align: center !important; font: 700 15px Georgia, serif; color: var(--muted); }
+  .rank.r1 { color: #d9a63a; } .rank.r2 { color: #a5aeb6; } .rank.r3 { color: #c07a48; }
+  .muted { color: var(--muted); }
+  .tag { font: 600 9px Georgia, serif; letter-spacing: .12em; text-transform: uppercase; color: var(--legendary); border: 1px solid currentColor; border-radius: 4px; padding: 1px 5px; margin-left: 6px; vertical-align: 2px; }
+  .empty { padding: 22px; margin: 0; color: var(--muted); text-align: center; font-family: Georgia, serif; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--common); margin-right: 8px; vertical-align: 1px; }
+  .dot.uncommon { background: var(--uncommon); } .dot.scarce { background: var(--scarce); } .dot.rare { background: var(--rare); } .dot.legendary { background: var(--legendary); } .dot.one { background: var(--one); box-shadow: 0 0 6px var(--one); }
+  footer { margin-top: 26px; color: var(--muted); font-size: 13px; max-width: 70ch; }
+  @media (max-width: 560px) { td, th { padding-left: 10px; padding-right: 10px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1><a href="../">Fathom</a> <span>Hiscores</span></h1><nav><a href="../stillwater/">Stillwater</a><a href="../lamplight/">Lamplight</a></nav></header>
+  <div class="groups">
+    <div class="group"><span>Everyone</span><div class="tabs"><a href="#overall" data-tab="overall">Overall</a></div></div>
+    <div class="group"><span>Stillwater</span><div class="tabs"><a href="#fishing" data-tab="fishing">Fishing</a><a href="#woodcutting" data-tab="woodcutting">Woodcutting</a><a href="#cooking" data-tab="cooking">Cooking</a><a href="#biggest" data-tab="biggest">Biggest</a><a href="#kinds" data-tab="kinds">Every fish</a></div></div>
+    <div class="group deep"><span>Lamplight</span><div class="tabs"><a href="#deep" data-tab="deep">The deep</a><a href="#relics" data-tab="relics">Relics</a><a href="#floors" data-tab="floors">Floors</a></div></div>
+  </div>
+  <p class="which" id="which"></p>
+  <div id="tabview"></div>
+  <footer>Nobody runs Fathom. Every level, catch and relic here is worked out from the record, and anyone can work it out again. Stillwater's shallows are open to everyone; the reed bed from fishing level 10, the rock ledge from 25, open water from 40. Its clock is UTC: dawn is 5 to 8.</footer>
+</div>
+<script type="module" src="page.js"></script>
+</body>
+</html>

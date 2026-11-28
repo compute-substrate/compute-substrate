@@ -1,4 +1,4 @@
-// One world: Stillwater and Lamplight read each other's records. Lamplight needs everyone's fishing
+// One world, Fathom: Stillwater and Lamplight read each other's records. Lamplight needs everyone's fishing
 // logs and cooked fish (a descent brings torches and food), and both show the same world messages: firsts,
 // records, masteries and the deepest anyone has been.
 import * as Coast from "../coast/src/rules";

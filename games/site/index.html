@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Stillwater and Lamplight</title>
-<meta name="description" content="Two games in one world. Fish at Stillwater, a coast everyone shares, whether you're watching or not. Go down into Lamplight, one dungeon for everyone, where every relic comes up once.">
-<link rel="icon" href="stillwater.svg" type="image/svg+xml">
+<title>Fathom</title>
+<meta name="description" content="Fathom: one world nobody runs. Fish, chop and cook at Stillwater, a coast everyone shares, whether you're watching or not. Go down into Lamplight, the deep beneath it, where every relic comes up once.">
+<link rel="icon" href="fathom.svg" type="image/svg+xml">
 <style>
   :root { --ink: #eeebe6; --muted: #a5a2aa; --gold: #e8c26a; color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; background: #0f0e13; color: var(--ink); font: 16px/1.5 -apple-system, "Segoe UI", Inter, Helvetica, Arial, sans-serif; display: flex; flex-direction: column; }
-  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: calc(100vh - 50px); }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: calc(100vh - 60px); }
   a.game { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; padding: max(40px, 8vh) max(24px, 6vw); color: inherit; text-decoration: none; overflow: hidden; }
   a.game::before { content: ""; position: absolute; inset: 0; transition: opacity .3s steps(3); opacity: .9; }
   .stillwater::before { background: linear-gradient(180deg, #2a5a6e 0%, #1c3a52 45%, #132128 100%); }
@@ -23,8 +23,12 @@
   .lamplight p { color: #c4bfc9; }
   .play { margin-top: 10px; align-self: flex-start; padding: 11px 22px; border-radius: 3px; background: var(--gold); color: #1a1408; font-weight: 800; box-shadow: inset 0 -3px 0 #b88a32; }
   .lamplight .play { background: #f3b45c; box-shadow: inset 0 -3px 0 #b97f31; }
-  .one { margin: 0; max-width: none; min-height: 0; padding: 14px max(16px, env(safe-area-inset-left)); text-align: center; font-size: 14px; color: var(--muted); background: #0f0e13; border-bottom: 1px solid #24222b; }
-  .one b { color: var(--ink); font-weight: 700; }
+  .top { display: flex; align-items: center; gap: 18px; padding: 14px max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left)); background: #0d151a; border-bottom: 1px solid #22343e; }
+  .top h2 { margin: 0; display: flex; align-items: center; gap: 10px; font: 700 22px Georgia, serif; white-space: nowrap; }
+  .top h2 img { width: 28px; height: 28px; image-rendering: pixelated; border-radius: 6px; }
+  .top p { margin: 0; max-width: none; min-height: 0; flex: 1; font-size: 14px; color: var(--muted); }
+  .top a { color: var(--gold); text-decoration: none; font-size: 14px; font-weight: 700; white-space: nowrap; }
+  @media (max-width: 720px) { .top { flex-wrap: wrap; } .top p { flex-basis: 100%; order: 3; } }
   @media (max-width: 720px) {
     main { grid-template-columns: 1fr; }
     a.game { min-height: 56vh; padding-top: 110px; }
@@ -33,18 +37,18 @@
 </style>
 </head>
 <body>
-<p class="one"><b>Two games, one world.</b> Fishing at Stillwater brings draughts down into Lamplight, chopping wood there makes torches for it, and you're the same person in both.</p>
+<header class="top"><h2><img src="fathom.svg" alt="">Fathom</h2><p>One world nobody runs. You're the same person in both places: fish you cook at the water are food down below, wood you chop is torches, and what you bring up, you wear.</p><a href="hiscores/">Hiscores</a></header>
 <main>
   <a class="game stillwater" href="stillwater/">
     <img class="mark" src="stillwater.svg" alt="">
     <h1>Stillwater</h1>
-    <p>A coast everyone fishes and chops wood on together. Stay for an hour or the night; it carries on whether you're watching or not. Come back to your haul.</p>
+    <p>The coast. Fish, chop and cook with everyone else at the water. Stay for an hour or the night; it carries on whether you're watching or not.</p>
     <span class="play">Go to the water</span>
   </a>
   <a class="game lamplight" href="lamplight/">
     <img class="mark" src="lamplight.svg" alt="">
     <h1>Lamplight</h1>
-    <p>One dungeon, the same for everyone, twenty floors deep. Every relic in it comes up once, and there's one thing at the bottom.</p>
+    <p>The deep beneath it, the same for everyone, twenty floors down. Every relic in it comes up once, and when the thing at the bottom does, a new deep opens.</p>
     <span class="play">Go down</span>
   </a>
 </main>

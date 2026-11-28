@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Stillwater</title>
+<title>Stillwater, Fathom</title>
 <meta name="description" content="Stillwater: a coast everyone fishes together. Sit down for an hour or the night, and every block is a cast. Your fishing level grows while you're away; what you keep is yours for good, numbered and checkable by anyone.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <!-- coast: one shore everyone fishes, drawn from a seed. Sitting and keeping are records; what bit,
@@ -198,11 +198,6 @@
 
   /* hiscores */
   /* in the game's own colours, whatever the device's theme */
-  #recordsview { --card: #14262e; --line: #24404b; --ink: #eef1ec; --muted: #9fb0b0; --accent: #e8c26a; color: var(--ink); }
-  body.records { background: #0f1b20; color: #eef1ec; }
-  #recordsview header a { color: #9fb0b0; }
-  #recordsview tr.me td { background: rgba(232,194,106,.16); }
-  #recordsview .tabs button[aria-pressed="true"] { border-color: var(--gold); }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 6px 0 18px; }
   .stat { background: var(--sea); color: var(--foam); border-radius: 12px; padding: 12px 14px 13px; display: flex; flex-direction: column; text-align: center; min-width: 0; box-shadow: inset 0 0 0 1px #2e4d5a; }
   .stat span { font: 600 10px/1.5 Georgia, serif; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -250,7 +245,7 @@
 <body>
 <main>
   <section id="game">
-    <header><h1>Stillwater</h1><nav class="links"><a href="#" id="howto">How it works</a><a href="../lamplight/">Lamplight</a><a href="#records">Hiscores</a></nav></header>
+    <header><h1>Stillwater</h1><nav class="links"><a href="#" id="howto">How it works</a><a href="../lamplight/">Lamplight</a><a href="../hiscores/">Hiscores</a></nav></header>
     <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
       <div class="view"><canvas id="scene" aria-label="Stillwater, where you are"></canvas><div class="labels" id="labels" aria-hidden="true"></div></div>
@@ -268,12 +263,7 @@
     </section>
     <p id="keepsafe" class="keepsafe" hidden></p>
   </section>
-  <section id="recordsview" hidden>
-    <header><h1>Hiscores</h1><a href="#">Back to the water</a></header>
-    <div class="tabs" role="group"><button data-tab="overall" aria-pressed="true">Overall</button><button data-tab="fishing">Fishing</button><button data-tab="woodcutting">Woodcutting</button><button data-tab="cooking">Cooking</button><button data-tab="biggest">Biggest</button><button data-tab="kinds">Every fish</button></div>
-    <div id="tabview"></div>
-    <footer>Nobody runs Stillwater. What bites is decided by each new block, which nobody can know in advance, and everyone's level and every kept fish can be worked out again by anyone, so nobody can fake one. The shallows are open to everyone; the reed bed from level 10, the rock ledge from 25, open water from 40. Stillwater's clock is UTC: dawn is 5 to 8.</footer>
-  </section>
+  
 </main>
 <div class="haul mastery" id="mastery" hidden role="dialog" aria-modal="true" aria-label="Fishing mastered"></div>
 <div class="haul" id="haul" hidden role="dialog" aria-modal="true" aria-label="Your haul"></div>
