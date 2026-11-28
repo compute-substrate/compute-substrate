@@ -2,7 +2,7 @@
 // it here at your own pace; climb out with what you found and post your way back up, or fall and
 // leave your name where you fell (a post). Anyone can replay the moves, so every relic belongs to
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
-import { connect, writingKey, claimInvite, openInvites, welcome, friendlyName, doorwayAdd } from "../../kit/src/index";
+import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
 import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf, copiesOf, RELICS, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, BOTTOM, BOTTOM_NAME, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
@@ -34,7 +34,8 @@ function nthOf(id: string) {
 const owned = (id: string) => { const c = copiesOf(relicName(id)); return c === 1 ? `${the(id)}, the only one` : `${the(id)}, the ${R.ordinal(nthOf(id))} of ${c}`; };
 const say = (t: string) => { $("said").textContent = t; };
 // writing that waits for a first-timer's free start by itself
-const write = makeWriter(net, me, html => { $("said").innerHTML = html; });
+const LOOK = { bg: "#17151c", edge: "#3b3546", ink: "#eeebe6", muted: "#aaa5b0", accent: "#f3b45c", accentInk: "#1a140c", accentEdge: "#b97f31" };
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES);
 // lines from the game name people as "@0x…"
 const named = (line: string) => line.replace(/@(0x[0-9a-fA-F]{40})/g, (_, a) => who(a));
 
@@ -299,18 +300,11 @@ const goDownStairs = once(async () => {
   try { await write(R.DOWN, R.endText("down", here.go, pack(here.parts[part()]))); say(""); sound.down(); await refresh(); }
   catch (e: any) { await trouble(e); }
 });
+// anything the writer didn't already say: in plain words, never the raw error
 async function trouble(e: any) {
   if (e?.handled) return;
-  const m = String(e?.message ?? e);
-  if (/Declined/.test(m)) return say("");
-  if (!/Not enough CSD/.test(m)) { console.error(e); return say(/fetch|network|load failed/i.test(m) ? OFFLINE : "That didn't go through. Try once more."); }
-  if (me.doorway) { $("said").innerHTML = `You've run out for now. <button id="topUp">Top up in Doorway</button>, then try again.`; $("topUp").onclick = () => doorwayAdd(); return; }
-  try {
-    const open = await openInvites(net as any, INVITES);
-    if (!open.length) { $("said").innerHTML = `You've run out for now. Open this in <a href="https://doorway.place">Doorway</a> to top up.`; return; }
-    await claimInvite(net as any, open[Math.floor(Math.random() * open.length)].code, me.address);
-    say("Someone left you a free start. Try again in a moment.");
-  } catch (err: any) { say(String(err?.message ?? err)); }
+  console.error(e);
+  say("That didn't go through. Nothing was spent. Try again in a minute.");
 }
 
 // ── the records, on their own page (#records) ──
@@ -379,7 +373,7 @@ const HELLO = {
     ["Climb the rope out", "What you carry out is yours for good. If you fall, it stays down there with your name, for whoever comes next."],
   ] as [string, string][],
   note: "Fishing at Stillwater lets you bring draughts down with you. Starting is free.",
-  colors: { bg: "#17151c", edge: "#3b3546", ink: "#eeebe6", muted: "#aaa5b0", accent: "#f3b45c", accentInk: "#1a140c", accentEdge: "#b97f31" },
+  colors: LOOK,
 };
 hello(HELLO);
 $("howto").onclick = e => { e.preventDefault(); hello(HELLO, undefined, true); };

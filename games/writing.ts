@@ -1,41 +1,104 @@
-// Writing for the games, so a first-timer never sees "try again": if the key has nothing to write
-// with yet, it takes a free start from the open invites (once) and waits for it to arrive, then
-// writes by itself. Whoever is playing sees one calm line meanwhile. Under Doorway, running out
-// means topping up there.
+// Writing for the games, so nobody ever sees an error meant for a programmer. Every move is a
+// record, and a record costs a little to write. When a write can't go through, this works out why
+// and handles it, saying it in plain words:
+//
+//   - the last move is still settling (what's left comes back once it's in, a minute or two):
+//     wait, then write by itself
+//   - a first-timer with nothing yet: take a free start (once, and once more if it never comes),
+//     wait for it, then write by itself
+//   - used up for real: a panel that says what that means. Under Doorway, a button to add more;
+//     once it arrives the move goes through by itself
+//   - the network didn't answer: say so, and that nothing was spent
+//
+// It throws HANDLED when it has already said everything; the page only says "" or nothing.
 import { welcome, openInvites, claimInvite, doorwayAdd, type BrowserKey } from "../kit/src/index";
+import { notice, type Look } from "./welcome";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 export const HANDLED = Object.assign(new Error("shown already"), { handled: true });
+const NEED = 25_000_000n; // one record
+const working = (s: string) => `<span class="working">${s}</span>`;
 
-export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, invites = "csd.welcome") {
+// what an error from writing means, whoever's wallet it came from
+export const outOf = (m: string) => /not.enough|NOT_ENOUGH/i.test(m);
+const offline = (m: string) => /fetch|network|load failed|timed? ?out|NODE_5\d\d|Doorway answered 5/i.test(m);
+const busy = (m: string) => /already spent|in mempool|conflict|missing utxo|prevout/i.test(m);
+
+export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites = "csd.welcome") {
   let starting: Promise<void> | null = null;
-  const funded = async () => { try { return (await net.api.utxos(me.address)).length > 0; } catch { return false; } };
-  // a free start: once per browser, and once more if the first never arrives
+  const sum = (us: { value: bigint | number | string }[]) => us.reduce((s, u) => s + BigInt(u.value), 0n);
+  // what can be spent now, and what's tied up in moves still on their way
+  const wallet = async () => {
+    try {
+      const [now, all] = await Promise.all([net.api.utxos(me.address), net.api.utxos(me.address, true)]);
+      return { now: sum(now), settling: sum(all) > sum(now) };
+    } catch { return null; }
+  };
   const freeStart = async (again: boolean) => {
     if (!again) { await welcome(net, me, invites).catch(() => null); return; }
     const open = await openInvites(net, invites).catch(() => []);
     for (const o of open.sort(() => Math.random() - 0.5)) { try { await claimInvite(net, o.code, me.address); return; } catch {} }
   };
+  // wait until there's enough for a record (or give up after `ms`), saying `line` meanwhile
+  const waitFor = async (line: string, ms: number) => {
+    show(working(line));
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(6000)) { const w = await wallet(); if (w && w.now >= NEED) return true; }
+    return false;
+  };
+  // the panel for having used it all up
+  const usedUp = () => new Promise<boolean>(resolve => notice({
+    look, kicker: "Before your next move", title: "You've used up what you had",
+    lead: "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little, and you've used what you had.",
+    points: [
+      ["Nothing is lost", "Your level, your catches and your finds are all still yours. Only the next move is waiting."],
+      me.doorway
+        ? ["Add more in Doorway", "It takes a minute. Your move goes through by itself once it's there."]
+        : ["Come back a little later", "People leave free starts for newcomers now and then. Or open the games in Doorway, where you can add more yourself."],
+    ],
+    button: me.doorway ? "Add more" : "Okay", secondary: me.doorway ? "Not now" : undefined,
+    onClose: resolve,
+  }));
+
   return async function write(topic: string, text: string): Promise<void> {
+    // a free start is for a newcomer: twice at most for a key, ever (the second if the first never came)
+    const tried = `games.freestart.${me.address}`;
+    let freeTries = 0; try { freeTries = +(localStorage.getItem(tried) ?? 0); } catch {}
     for (let i = 0; ; i++) {
-      try { await net.write(me.signer(net), topic, text); if (i) show(""); return; }
+      try { await net.write(me.signer(net), topic, text); show(""); return; }
       catch (e: any) {
         const m = String(e?.message ?? e);
         if (/Declined/.test(m)) { show(""); throw HANDLED; }
-        if (!/Not enough CSD/.test(m)) throw e;
-        if (me.doorway) {
-          show(`You've run out for now. <button type="button" id="topUp">Top up in Doorway</button>, then try again.`);
-          document.getElementById("topUp")?.addEventListener("click", () => doorwayAdd());
-          throw HANDLED;
+        if (offline(m)) { show("Couldn't reach the network just now. Nothing was spent. Try again in a moment."); throw HANDLED; }
+        if (i > 60) { show("That didn't go through. Nothing was spent. Try again in a minute."); throw HANDLED; }
+        if (!outOf(m) && !busy(m)) { console.error(e); show("That didn't go through. Nothing was spent. Try again in a minute."); throw HANDLED; }
+        const w = await wallet();
+        // the last move is still on its way: what's left comes back with it
+        if (busy(m) || w?.settling) {
+          if (await waitFor("Your last move is still settling. This one goes through right after", 6 * 60_000)) continue;
+          show("Your last move is taking a while to settle. Try again in a few minutes."); throw HANDLED;
         }
-        if (i > 45) { show(`Nobody has left a free start just now. Open this in <a href="https://doorway.place" target="_blank" rel="noopener">Doorway</a> to get going.`); throw HANDLED; }
-        if (i === 0 || i === 25) {
-          show(`<span class="working">Getting your free start ready. The first time takes a minute or two</span>`);
-          starting ??= freeStart(i === 25).finally(() => { starting = null; });
-          await starting;
+        // Doorway's own add window already opened (from its approval window): wait for it
+        if (me.doorway && /Topping up in Doorway/.test(m)) {
+          if (await waitFor("Waiting for what you added. Your move goes through by itself", 15 * 60_000)) continue;
+          show(""); throw HANDLED;
         }
-        // wait for it to arrive, then try again by itself
-        for (let k = 0; k < 2 && !(await funded()); k++) await sleep(5000);
+        // a first-timer here on the web: a free start, then by itself
+        if (!me.doorway && freeTries < 2) {
+          show(working("Getting your free start ready. The first time takes a minute or two"));
+          starting ??= freeStart(freeTries === 1).finally(() => { starting = null; });
+          await starting; freeTries++; try { localStorage.setItem(tried, String(freeTries)); } catch {}
+          if (await waitFor("Getting your free start ready. The first time takes a minute or two", 3 * 60_000)) continue;
+          if (freeTries < 2) continue;
+        }
+        // used up, for real
+        show("");
+        const add = await usedUp();
+        if (me.doorway && add) {
+          doorwayAdd();
+          if (await waitFor("Waiting for what you added. Your move goes through by itself", 15 * 60_000)) continue;
+          show("");
+        }
+        throw HANDLED;
       }
     }
   };

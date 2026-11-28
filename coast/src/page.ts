@@ -2,7 +2,7 @@
 // whether you're watching or not. When you come back, what bit while you were away comes in as a
 // haul: keep what's worth keeping, and it's yours for good, numbered and checked by anyone
 // (src/rules.ts). Drawn as a small pixel scene of where you are (src/scene.ts).
-import { connect, writingKey, claimInvite, openInvites, welcome, friendlyName, doorwayAdd } from "../../kit/src/index";
+import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
 import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN } from "./world";
 import { rarity, FISH, type Catch } from "./fish";
 import { createScene, drawMap, tintRGB, type Person } from "./scene";
@@ -30,7 +30,8 @@ const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const day = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
 const say = (t: string) => { $("said").textContent = t; };
 // writing that waits for a first-timer's free start by itself
-const write = makeWriter(net, me, html => { $("said").innerHTML = html; });
+const LOOK = { bg: "#14262e", edge: "#2b4652", ink: "#eef1ec", muted: "#a9b6b4", accent: "#e8c26a", accentInk: "#1a1408", accentEdge: "#b88a32" };
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES);
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} } };
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const waterSaid = (w: number) => w === REEDS ? "Perch and roach, pike in the shadows, eels after dark." : w === LEDGE ? "Wrasse and coalfish off the rock; conger and ling for the patient." : w === SHALLOWS ? "Flatfish over the sand, bass at dawn and dusk." : "Herring and mackerel, cod in the cold months, and something very big, once in a while.";
@@ -367,18 +368,11 @@ async function keep(s: R.Sitting, heights: number[], refreshAfter = true): Promi
     return true;
   } catch (e: any) { await trouble(e); return false; }
 }
+// anything the writer didn't already say: in plain words, never the raw error
 async function trouble(e: any) {
   if (e?.handled) return;
-  const m = String(e?.message ?? e);
-  if (/Declined/.test(m)) return say("");
-  if (!/Not enough CSD/.test(m)) { console.error(e); return say(/fetch|network|load failed/i.test(m) ? OFFLINE : "That didn't go through. Try once more."); }
-  if (me.doorway) { $("said").innerHTML = `You've run out for now. <button id="topUp">Top up in Doorway</button>, then try again.`; $("topUp").onclick = () => doorwayAdd(); return; }
-  try {
-    const open = await openInvites(net as any, INVITES);
-    if (!open.length) { $("said").innerHTML = `You've run out for now. Open this in <a href="https://doorway.place">Doorway</a> to top up.`; return; }
-    await claimInvite(net as any, open[Math.floor(Math.random() * open.length)].code, me.address);
-    say("Someone left you a free start. Try again in a moment.");
-  } catch (err: any) { say(String(err?.message ?? err)); }
+  console.error(e);
+  say("That didn't go through. Nothing was spent. Try again in a minute.");
 }
 
 // ── the hiscores, on their own page (#records) ──
@@ -424,7 +418,7 @@ const HELLO = {
     ["Come back to your haul", "Keep the best and let the rest go. What you keep is numbered and yours for good, and your level only ever goes up."],
   ] as [string, string][],
   note: "Starting is free.",
-  colors: { bg: "#14262e", edge: "#2b4652", ink: "#eef1ec", muted: "#a9b6b4", accent: "#e8c26a", accentInk: "#1a1408", accentEdge: "#b88a32" },
+  colors: LOOK,
 };
 // a spot in the shallows near the fire, ready to sit at
 const firstSpot = () => {

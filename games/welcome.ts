@@ -1,7 +1,8 @@
 // The first time someone opens a game: a short welcome, in the game's own look, saying what it is
 // and what to do, without anything technical. Shown once per browser; a "How it works" link brings
 // it back.
-export type Welcome = { key: string; kicker: string; title: string; lead: string; steps: [string, string][]; note?: string; button: string; colors: { bg: string; edge: string; ink: string; muted: string; accent: string; accentInk: string; accentEdge: string } };
+export type Look = { bg: string; edge: string; ink: string; muted: string; accent: string; accentInk: string; accentEdge: string };
+export type Welcome = { key: string; kicker: string; title: string; lead: string; steps: [string, string][]; note?: string; button: string; colors: Look };
 
 export function welcome(w: Welcome, onClose?: () => void, force = false) {
   let seen = false; try { seen = localStorage.getItem(`games.welcome.${w.key}`) === "1"; } catch {}
@@ -21,6 +22,8 @@ export function welcome(w: Welcome, onClose?: () => void, force = false) {
     .welcome li b { display: block; margin-bottom: 1px; }
     .welcome li p { margin: 0; color: ${c.muted}; font-size: 14px; }
     .welcome .note { margin: 14px 2px 0; font-size: 13px; color: ${c.muted}; }
+    .welcome .two { display: flex; gap: 10px; } .welcome .two button { flex: 1; }
+    .welcome button.second { background: transparent; color: ${c.muted}; box-shadow: inset 0 0 0 2px ${c.edge}; }
     .welcome button { margin-top: 18px; width: 100%; padding: 12px; border: 0; border-radius: 3px; background: ${c.accent}; color: ${c.accentInk}; font: 800 16px -apple-system, "Segoe UI", Inter, sans-serif; cursor: pointer; box-shadow: inset 0 -3px 0 ${c.accentEdge}; }
     @keyframes wfade { from { opacity: 0; } } @keyframes wrise { from { transform: translateY(14px); opacity: 0; } }
     @media (prefers-reduced-motion: reduce) { .welcome, .welcome .card { animation: none; } }
@@ -28,8 +31,29 @@ export function welcome(w: Welcome, onClose?: () => void, force = false) {
     <ol>${w.steps.map(([t, d], i) => `<li><span>${i + 1}</span><div><b>${t}</b><p>${d}</p></div></li>`).join("")}</ol>
     ${w.note ? `<p class="note">${w.note}</p>` : ""}<button type="button">${w.button}</button></div>`;
   document.body.appendChild(el);
-  const close = () => { try { localStorage.setItem(`games.welcome.${w.key}`, "1"); } catch {} el.remove(); onClose?.(); };
+  const close = () => { try { if (w.key) localStorage.setItem(`games.welcome.${w.key}`, "1"); } catch {} el.remove(); onClose?.(); };
   el.querySelector("button")!.addEventListener("click", close);
   el.addEventListener("click", e => { if (e.target === el) close(); });
   (el.querySelector("button") as HTMLButtonElement).focus();
+}
+
+// A panel in the same look, for something the player needs to know before going on (running out,
+// say). Numbered points like the welcome's; a main button, and maybe a second one. onClose gets
+// true for the main button.
+export function notice(n: { look: Look; kicker: string; title: string; lead: string; points: [string, string][]; button: string; secondary?: string; onClose?: (main: boolean) => void }) {
+  document.querySelector(".welcome.notice")?.remove();
+  welcome({ key: "", kicker: n.kicker, title: n.title, lead: n.lead, steps: n.points, button: n.button, colors: n.look }, undefined, true);
+  const el = document.querySelectorAll<HTMLElement>(".welcome")[document.querySelectorAll(".welcome").length - 1];
+  el.classList.add("notice");
+  const main = el.querySelector("button")!;
+  const done = (yes: boolean) => { el.remove(); n.onClose?.(yes); };
+  const fresh = main.cloneNode(true) as HTMLButtonElement; main.replaceWith(fresh); // drop the welcome's own close
+  fresh.onclick = () => done(true);
+  if (n.secondary) {
+    const two = document.createElement("div"); two.className = "two";
+    const b = document.createElement("button"); b.type = "button"; b.className = "second"; b.textContent = n.secondary; b.onclick = () => done(false);
+    fresh.replaceWith(two); two.append(b, fresh);
+  }
+  el.onclick = e => { if (e.target === el) done(false); };
+  fresh.focus();
 }
