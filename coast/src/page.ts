@@ -105,14 +105,27 @@ function people(): Person[] {
 }
 
 // the levels in the corner of the scene
+// the levels in the corner: all three skills at a glance, and a bar for the one in focus (what
+// you're doing, or whichever you tapped)
+const SKILL_NAMES = ["fishing", "woodcutting", "cooking"] as const;
+type Skill = typeof SKILL_NAMES[number];
+let chosen: Skill = (store.get("coast.skill") as Skill) || "fishing", chosenAt = 0, doing: Skill | null = null, cookedAt = 0;
+document.querySelectorAll<HTMLButtonElement>(".chip").forEach(b => b.onclick = () => { chosen = b.dataset.skill as Skill; chosenAt = Date.now(); store.set("coast.skill", chosen); hud(); });
 function hud() {
-  $("hudcook").hidden = !myCookXp();
-  for (const [xp, badge, track, row] of [[myXp(), "hudlevel", "hudbar", "hudfish"], [myWcXp(), "wclevel", "wcbar", "hudwood"], [myCookXp(), "cklevel", "ckbar", "hudcook"]] as const) {
-    const l = R.levelFor(xp), lo = R.xpForLevel(l), hi = R.xpForLevel(l + 1);
-    $(badge).textContent = String(l);
-    ($(track) as HTMLElement).style.width = l >= 99 ? "100%" : `${((xp - lo) / (hi - lo)) * 100}%`;
-    $(row).title = l >= 99 ? `${num(xp)} experience` : `${num(xp)} experience. ${num(hi - xp)} to level ${l + 1}`;
-  }
+  const xpOf: Record<Skill, number> = { fishing: myXp(), woodcutting: myWcXp(), cooking: myCookXp() };
+  const focus: Skill = Date.now() - chosenAt < 20_000 ? chosen : Date.now() - cookedAt < 12_000 ? "cooking" : doing ?? chosen;
+  const icons: Record<Skill, string> = { fishing: FISH_ICON, woodcutting: AXE_ICON, cooking: FOOD_ICON };
+  document.querySelectorAll<HTMLButtonElement>(".chip").forEach(b => {
+    const k = b.dataset.skill as Skill, l = R.levelFor(xpOf[k]), hi = R.xpForLevel(l + 1);
+    const html = `${icons[k]}<span>${l}</span>`;
+    if (b.dataset.html !== html) { b.innerHTML = html; b.dataset.html = html; }
+    b.setAttribute("aria-pressed", String(k === focus));
+    b.title = `${cap(k)} ${l}. ${l >= 99 ? `${num(xpOf[k])} experience` : `${num(xpOf[k])} experience, ${num(hi - xpOf[k])} to level ${l + 1}`}`;
+  });
+  const x = xpOf[focus], l = R.levelFor(x), lo = R.xpForLevel(l), hi = R.xpForLevel(l + 1);
+  $("focusname").textContent = `${cap(focus)} ${l}`;
+  ($("focusbar") as HTMLElement).style.width = l >= 99 ? "100%" : `${((x - lo) / (hi - lo)) * 100}%`;
+  ($("hud") as HTMLElement).style.setProperty("--c", focus === "fishing" ? "#e8c26a" : focus === "woodcutting" ? "#8fc45a" : "#e08a4a");
 }
 
 // ── what's happening: one line inside the game, and what you caught under it ──
@@ -151,7 +164,7 @@ async function update() {
   if (mineCooked.length) store.set("coast.cookedupto", String(Math.max(upto, ...mineCooked.map(c => c.landed))));
   else if (upto < 0) store.set("coast.cookedupto", "0");
   if (fresh.length && !haulOpen) {
-    scene.cook(); sound.sizzle();
+    scene.cook(); sound.sizzle(); cookedAt = Date.now(); hud();
     const ok = fresh.filter(c => !c.burnt), burnt = fresh.length - ok.length;
     const xp = ok.reduce((n, c) => n + R.XP_COOK[rarity(c.catch.species)], 0);
     floatUp([[ok.length ? `${ok.length} fish cooked` : "Burnt", ok.length ? "fish uncommon" : "fish junk"], ...(burnt && ok.length ? [[`${burnt} burnt`, "fish junk"] as [string, string]] : []), ...(xp ? [[`+${num(xp)} xp`, "xp"] as [string, string]] : [])]);
@@ -190,6 +203,8 @@ async function update() {
   clearWait("sit.next"); // whatever was on its way is here
   const busy = active(s) ? "fishing" : active(c) ? "chopping" : "";
   sound.woods(busy === "chopping");
+  const was = doing; doing = busy === "chopping" ? "woodcutting" : busy === "fishing" ? "fishing" : null;
+  if (was !== doing) hud();
   // somewhere picked: water to fish, or a tree to chop (moving on from where you are, if you're busy)
   if (picked || !busy) {
     lastBlockSeen = 0; lastWoodSeen = 0;
@@ -260,6 +275,7 @@ const px = (rows: string[], pal: Record<string, string>) => `<svg viewBox="0 0 $
 const LOG_ICON = px(["..........", "..........", ".bbbbbbbo.", "bBBBBBBBoy", "bBbBBbBBoy", "bBBBBBBBoy", ".bbbbbbbo.", ".........."], { b: "#5b3e2b", B: "#7a5232", o: "#c9a36a", y: "#e6c98f" });
 const TORCH_ICON = px(["...r...", "..ryr..", "..ryyr.", "..ryr..", "...b...", "...b...", "...b...", "...b...", "...b..."], { r: "#f08436", y: "#f8d35e", b: "#6b4a30" });
 const FOOD_ICON = px(["..........", "...ddd....", "..dbbbd.d.", ".dbbwbbdd.", ".dbbbbbdd.", "..dbbbd.d.", "...ddd....", "pppppppppp", ".pppppppp."], { d: "#6b3a1c", b: "#b0652e", w: "#f3e2b8", p: "#c9d0d4" });
+const AXE_ICON = px(["......mm..", ".....mmmm.", ".....mmhm.", "......bm..", ".....b....", "....b.....", "...b......", "..b.......", ".b........"], { m: "#c9d0d4", h: "#f3f5f6", b: "#7a5232" });
 const FISH_ICON = px([".........", "..sss..s.", ".sssss.ss", "sesssssss", ".sssss.ss", "..sss..s.", "........."], { s: "#9fb0b0", e: "#14232a" });
 const slot = (icon: string, n: number, title: string) => ({ icon, n, title });
 let packEnd = 0, packEndAt = 0, packWas = "", packTotal = 1;
