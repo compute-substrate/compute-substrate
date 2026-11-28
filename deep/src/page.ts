@@ -169,12 +169,13 @@ function move(m: string): string[] {
   if (/kills you|lamp goes out/.test(said)) sound.death();
   else if (/You climb out/.test(said)) sound.out();
   else {
-    if (/You (hit|kill) the/.test(said)) sound.swing(true); else if (/You miss/.test(said)) sound.swing(false); else if (d[m]) sound.step();
+    if (/You (hit|kill) the/.test(said)) sound.swing(true, /You kill the/.test(said)); else if (/You miss/.test(said)) sound.swing(false); else if (d[m]) sound.step();
+    // whatever came for you, by what it is, landing or not
+    for (const a of attacks) sound.struck(a[1], a[2] === "hits");
     if (/In the chest|You take/.test(said)) sound.chest();
     if (/You drink/.test(said) || m === "q") sound.drink();
     if (m === "t") sound.torch();
     if (/The stairs down/.test(said)) sound.chest();
-    if (r.hp < hp) setTimeout(() => sound.hurt(), 90);
   }
   render();
   return ev;

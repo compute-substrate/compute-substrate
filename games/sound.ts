@@ -38,6 +38,7 @@ function burst(freq: number, q: number, len: number, vol: number, at = 0, type: 
   src.connect(f).connect(g).connect(master); src.start(t); src.stop(t + len + 0.05);
 }
 
+let woodsOn = false, woodsTimer = 0;
 export const sound = {
   get on() { return on; },
   set(v: boolean) { on = v; try { localStorage.setItem("games.sound", v ? "on" : "off"); } catch {} if (master && ctx) master.gain.setTargetAtTime(v ? 0.9 : 0, now(), 0.05); },
@@ -72,6 +73,18 @@ export const sound = {
   chop() { tone("triangle", 190, 90, 0.09, 0.2); burst(900, 1.2, 0.09, 0.18); burst(2400, 2, 0.06, 0.1, 0.12); tone("square", 140, 70, 0.12, 0.05, 0.12); },
   // fish on the fire
   sizzle() { burst(5200, 0.7, 1.1, 0.05); burst(3400, 0.9, 0.8, 0.04, 0.25); tone("sine", 220, 180, 0.3, 0.02); },
+  // an axe going into a trunk: a dull knock, never quite the same twice (quieter for someone else's)
+  knock(vol = 1) { const p = 150 + Math.random() * 40; tone("triangle", p, p * 0.55, 0.08, 0.13 * vol); burst(700 + Math.random() * 300, 1.4, 0.06, 0.1 * vol); },
+  // the line going out and the float landing
+  cast() { burst(3200, 0.6, 0.12, 0.025); tone("sine", 900, 500, 0.06, 0.02, 0.22); burst(1400, 1, 0.05, 0.03, 0.24); },
+  // birds in the trees, now and then, while you're chopping
+  woods(on: boolean) {
+    woodsOn = on;
+    if (on && !woodsTimer) {
+      const chirp = () => { woodsTimer = 0; if (!woodsOn) return; if (ctx && Math.random() < 0.7) { const b = 2200 + Math.random() * 1400, n = 2 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) tone("sine", b, b * (1.15 + Math.random() * 0.2), 0.07, 0.012, i * 0.11); } woodsTimer = setTimeout(chirp, 4000 + Math.random() * 9000) as any; };
+      woodsTimer = setTimeout(chirp, 1500) as any;
+    }
+  },
   // a torch catching
   torch() { burst(600, 0.6, 0.5, 0.14, 0, "lowpass"); burst(3000, 0.8, 0.25, 0.05, 0.05); },
 
@@ -88,7 +101,29 @@ export const sound = {
     if (ctx) ambience();
   },
   step() { burst(500 + Math.random() * 200, 1.2, 0.05, 0.05, 0, "lowpass"); },
-  swing(hit: boolean) { burst(2500, 0.7, 0.07, 0.06); if (hit) { tone("square", 160, 70, 0.1, 0.09, 0.03); burst(300, 1, 0.08, 0.1, 0.03); } },
+  // your swing: the whoosh, then (if it lands) the thwack; a kill crumbles away
+  swing(hit: boolean, killed = false) {
+    burst(2600, 0.7, 0.08, hit ? 0.05 : 0.08);
+    if (hit) { tone("square", 170, 70, 0.09, 0.09, 0.04); burst(380, 1, 0.09, 0.12, 0.04); }
+    if (killed) { burst(900, 0.6, 0.35, 0.08, 0.12, "lowpass"); tone("triangle", 330, 110, 0.3, 0.05, 0.12); }
+  },
+  // something coming at you: what it sounds like, and then whether it landed
+  struck(kind: string, hit: boolean) {
+    const at = 0.24;
+    const v: Record<string, () => void> = {
+      rat: () => tone("square", 1800, 2600, 0.05, 0.02, at - 0.05),
+      bat: () => { tone("sine", 3400, 4200, 0.04, 0.02, at - 0.06); tone("sine", 3600, 4400, 0.04, 0.02, at - 0.02); },
+      goblin: () => tone("sawtooth", 260, 340, 0.09, 0.03, at - 0.08),
+      skeleton: () => { for (let i = 0; i < 4; i++) burst(3000 + i * 300, 3, 0.02, 0.04, at - 0.1 + i * 0.025); },
+      spider: () => burst(5000, 1.5, 0.12, 0.03, at - 0.1),
+      ogre: () => tone("sawtooth", 90, 60, 0.2, 0.06, at - 0.12),
+      wraith: () => { tone("sine", 600, 300, 0.35, 0.025, at - 0.2); burst(2000, 0.5, 0.3, 0.02, at - 0.2); },
+      warden: () => tone("sawtooth", 70, 45, 0.3, 0.08, at - 0.15),
+    };
+    v[kind]?.();
+    if (hit) { burst(260, 1, 0.12, 0.16, at); tone("sawtooth", 200, 90, 0.16, 0.06, at + 0.02); }
+    else burst(1600, 0.7, 0.09, 0.05, at);
+  },
   hurt() { tone("sawtooth", 220, 90, 0.18, 0.08); },
   chest() { [659, 880, 1319].forEach((f, i) => tone("triangle", f, f, 0.16, 0.07, i * 0.06)); },
   drink() { tone("sine", 300, 600, 0.25, 0.06); },

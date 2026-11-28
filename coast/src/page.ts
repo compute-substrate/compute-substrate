@@ -189,6 +189,7 @@ async function update() {
   }
   clearWait("sit.next"); // whatever was on its way is here
   const busy = active(s) ? "fishing" : active(c) ? "chopping" : "";
+  sound.woods(busy === "chopping");
   // somewhere picked: water to fish, or a tree to chop (moving on from where you are, if you're busy)
   if (picked || !busy) {
     lastBlockSeen = 0; lastWoodSeen = 0;
@@ -232,7 +233,7 @@ async function update() {
       const c = x.c;
       floatUp(c ? [[c.species.junk ? cap(a(c.species.name)) : `${cap(c.species.name)} ${cm(c.cm)}`, `fish ${rarity(c.species)}`], [`+${R.xpPerCast(s!.spot)} xp`, "xp"]] : [[`+${R.xpPerCast(s!.spot)} xp`, "xp"]]);
     }, i * 1100));
-    if (casts[0]?.c) { scene.bite(); sound.bite(); }
+    if (casts[0]?.c) { scene.bite(); sound.bite(); } else sound.cast();
   }
   lastBlockSeen = last;
   const open = casts.filter(x => x.c && !x.c.species.junk && !isKept(s!.id, x.h) && !decided.has(`${s!.id}:${x.h}`));
@@ -528,6 +529,9 @@ async function trouble(e: any) {
 
 if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
 sound.sea(); sound.button($("sound") as HTMLButtonElement);
+// chopping you can hear: every bite of an axe on screen (but not a whole forest of them at once)
+let lastKnock = 0;
+scene.onKnock(vol => { const t = performance.now(); if (vol < 1 && t - lastKnock < 250) return; lastKnock = t; sound.knock(vol); });
 // the first time here: what this is, and a spot to start from
 const HELLO = {
   key: "stillwater", kicker: "Fathom", title: "Stillwater", button: "Find a spot",

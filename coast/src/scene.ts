@@ -158,6 +158,8 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
   let cam = { x: w.fire.x * T, y: w.fire.y * T }, target = { ...cam };
   let people: Person[] = [], picked: { x: number; y: number } | null = null;
   let biteAt = 0, frame = 0, cookAt = -1e9;
+  const axeUp = new Map<string, boolean>();
+  let knock: ((vol: number) => void) | null = null;
   // where each person's head is on the canvas, as a fraction of its width and height, for names and
   // speech drawn over it
   let heads: { key: string; x: number; y: number; self: boolean }[] = [];
@@ -182,6 +184,10 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     glow(p, pts.back, now);
     // the axe: raised, then into the trunk
     const phase = ((now + hash32(s.x, s.y) % 900) / 900) % 1, up = phase < 0.55, dir = left ? -1 : 1;
+    // the moment the axe bites: a knock (loud for you, soft for anyone else on screen)
+    const k = p.key ?? "", wasUp = axeUp.get(k);
+    if (wasUp && !up) knock?.(p.self ? 1 : 0.3);
+    axeUp.set(k, up);
     const hand = pts.front, head = up ? { x: hand.x + dir * 1, y: hand.y - 9 } : { x: hand.x + dir * 6, y: hand.y + 1 };
     for (let i = 0; i <= 6; i++) px(hand.x + (head.x - hand.x) * i / 6, hand.y + (head.y - hand.y) * i / 6, P.haft);
     rect(head.x - (left ? 2 : 0), head.y - 1, 3, 3, P.axe);
@@ -291,6 +297,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     setPeople(p: Person[]) { people = p; },
     pick(p: { x: number; y: number } | null) { picked = p; },
     bite() { biteAt = performance.now(); },
+    onKnock(f: (vol: number) => void) { knock = f; },
     // something going on the fire: it flares and smokes a while
     cook() { cookAt = performance.now(); },
     heads: () => heads,
