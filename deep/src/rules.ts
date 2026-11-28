@@ -36,8 +36,10 @@ export async function seedOf(blockHash: string, go: string): Promise<string> {
 }
 export const seedFor = async (go: Rec, block: (h: number) => Promise<Block>) => seedOf((await block(go.height + 1)).hash, go.id);
 
-export type Return = { id: string; go: string; by: string; at: number; height: number; depth: number; turns: number; relics: string[]; beaten: string[] };
-export type Fall = Grave & { id: string; go: string; at: number; height: number; turns: number };
+// every ending keeps what it takes to play it again: the seed, where it started, every move, and the deep as it stood
+export type Replay = { seed: string; from: number; moves: string; state: State };
+export type Return = { id: string; go: string; by: string; at: number; height: number; depth: number; turns: number; relics: string[]; beaten: string[]; replay: Replay };
+export type Fall = Grave & { id: string; go: string; at: number; height: number; turns: number; replay: Replay };
 export type History = {
   returns: Return[]; falls: Fall[];
   home: Map<string, { by: string; at: number; height: number; from: number }>; // relic id -> who brought it up, when, from which floor
@@ -73,17 +75,18 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     if (!b) continue;
     const st = stateAt(g.height);
     if (g.from > deepestStart(st)) continue; // nobody's rope went that deep yet
-    const run = play(await seedOf(b.hash, g.id), p.moves, st, g.from);
+    const seed = await seedOf(b.hash, g.id), replay: Replay = { seed, from: g.from, moves: p.moves, state: st };
+    const run = play(seed, p.moves, st, g.from);
     const by = e.author!.toLowerCase();
     if (p.kind === "up" && run.over === "out") {
       done.add(p.go);
       const taken = new Set(homeAt.map(x => x.id));
       const relics = run.carried.filter(id => !taken.has(id)), beaten = run.carried.filter(id => taken.has(id));
       for (const id of relics) homeAt.push({ id, by, at: e.time, height: e.height, from: +id.split(".")[0] });
-      returns.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, depth: run.deepest, turns: run.turn, relics, beaten });
+      returns.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, depth: run.deepest, turns: run.turn, relics, beaten, replay });
     } else if (p.kind === "fell" && (run.over === "dead" || run.over === "dark")) {
       done.add(p.go);
-      falls.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, turns: run.turn, depth: run.floor.depth, x: run.x, y: run.y, killedBy: run.killedBy, relics: run.carried.filter(id => !homeAt.some(x => x.id === id)) });
+      falls.push({ id: e.id, go: p.go, by, at: e.time, height: e.height, turns: run.turn, depth: run.floor.depth, x: run.x, y: run.y, killedBy: run.killedBy, relics: run.carried.filter(id => !homeAt.some(x => x.id === id)), replay });
     } else continue;
     for (let d = run.from; d <= run.deepest; d++) if (!firstTo.has(d)) firstTo.set(d, { by, at: e.time });
   }

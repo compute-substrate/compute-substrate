@@ -26,6 +26,9 @@
   /* the game */
   .stage { border-radius: 14px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.22); background: #0e0d12; }
   #scene { width: 100%; height: auto; display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: pointer; touch-action: manipulation; }
+  .view { position: relative; }
+  .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .ghostname { position: absolute; transform: translate(-50%, -100%); font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #cfe0ff; opacity: .75; text-shadow: 0 1px 0 #000, 0 0 4px rgba(0,0,0,.9); white-space: nowrap; }
   .bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #17151c; color: #eeebe6; font-size: 14px; min-height: 52px; }
   .bar .text { flex: 1; min-width: 0; }
   .bar .text span { color: #a9a4ae; }
@@ -100,7 +103,7 @@
     <header><h1>Lamplight</h1><a href="#records">Hiscores</a></header>
     <p id="standing" class="small standing"></p>
     <div class="stage">
-      <canvas id="scene" aria-label="The floor you're on"></canvas>
+      <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div></div>
       <div class="bar" id="bar"></div>
     </div>
     <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out.</p>

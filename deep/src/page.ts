@@ -4,7 +4,7 @@
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
 import { connect, writingKey, claimInvite, openInvites, welcome, friendlyName, doorwayAdd } from "../../kit/src/index";
 import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf, copiesOf, RELICS, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, BOTTOM, BOTTOM_NAME, EMPTY, type Run } from "./dungeon";
-import { createScene, visible } from "./scene";
+import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { keepSafe } from "../../games/keepsafe";
 
@@ -137,6 +137,7 @@ function bar(html: string) { $("bar").innerHTML = html; }
 function render() {
   const r = here?.run;
   if (r && state !== "none") scene.show(r, here!.seen); else scene.show(doorway.run, doorway.seen);
+  scene.setGhosts(ghostsFor(r && state !== "none" ? r.floor.depth : 1));
   $("log").innerHTML = here ? here.log.slice(-6).reverse().map((l, i) => `<li${i ? "" : ` class="new"`}>${esc(named(l))}</li>`).join("") : "";
   $("standing").textContent = standing();
   const rope = hist?.stateAt(Infinity).rope;
@@ -167,6 +168,40 @@ function render() {
   if ($("climb")) $("climb").onclick = () => move("x");
   $("help").hidden = state !== "down" || !!r?.over || (here?.moves.length ?? 0) > 12;
 }
+
+// ── ghosts: every ending played again, floor by floor ──
+type Track = { key: string; by: string; steps: { x: number; y: number }[]; end: Ghost["end"] };
+const tracks = new Map<string, Map<number, Track>>(); // ending id -> floor -> the walk on it
+function tracksOf(id: string, by: string, r: R.Replay, fell: boolean) {
+  const had = tracks.get(id); if (had) return had;
+  const out = new Map<number, Track>(), run = start(r.seed, r.state, r.from);
+  const at = () => { const d = run.floor.depth; if (!out.has(d)) out.set(d, { key: `${id}:${d}`, by, steps: [], end: "down" }); out.get(d)!.steps.push({ x: run.x, y: run.y }); };
+  at();
+  for (const m of r.moves) { step(run, m); at(); }
+  const last = out.get(run.floor.depth); if (last) last.end = fell ? "fell" : "out";
+  tracks.set(id, out);
+  return out;
+}
+function ghostsFor(depth: number): Ghost[] {
+  const ends = [...(hist?.returns ?? []).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: false, h: x.height, go: x.go })), ...(hist?.falls ?? []).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: true, h: x.height, go: x.go }))]
+    .filter(e => e.go !== here?.go.toLowerCase()).sort((a, b) => b.h - a.h).slice(0, 40);
+  const out: Ghost[] = [];
+  for (const e of ends) { const t = tracksOf(e.id, e.by, e.r, e.fell).get(depth); if (t && t.steps.length > 1) out.push({ key: t.key, name: who(e.by), steps: t.steps, end: t.end }); if (out.length >= 6) break; }
+  return out;
+}
+const ghostLabels = new Map<string, HTMLElement>();
+function drawGhostLabels() {
+  const over = $("labels"), seen = new Set<string>();
+  for (const h of scene.heads()) {
+    seen.add(h.key);
+    let el = ghostLabels.get(h.key);
+    if (!el) { el = document.createElement("div"); el.className = "ghostname"; el.textContent = h.name; over.appendChild(el); ghostLabels.set(h.key, el); }
+    el.style.left = `${h.x * 100}%`; el.style.top = `${h.y * 100}%`;
+  }
+  for (const [k, el] of ghostLabels) if (!seen.has(k)) { el.remove(); ghostLabels.delete(k); }
+  requestAnimationFrame(drawGhostLabels);
+}
+requestAnimationFrame(drawGhostLabels);
 
 // ── moving: keys, or a tap toward where you want to go ──
 addEventListener("keydown", e => {

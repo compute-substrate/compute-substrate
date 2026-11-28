@@ -13,6 +13,7 @@ const C = {
 };
 // little sprites, a character per pixel
 const SPRITES: Record<string, { map: string[]; pal: Record<string, RGB> }> = {
+  ghost: { map: ["  hhhh  ", " hhhhhh ", "  ssss  ", "  ssss  ", " cccc ll", "ccccccll", " cccc   ", " cccc   ", "  g  g  ", "  g  g  "], pal: { h: "#bcd3f2", s: "#e6f0ff", c: "#9fbde8", g: "#7f9bc7", l: "#fff1c2" } },
   you: { map: ["  hhhh  ", " hhhhhh ", "  ssss  ", "  ssss  ", " cccc ll", "ccccccll", " cccc   ", " cccc   ", "  g  g  ", "  g  g  "], pal: { h: C.hat, s: C.skin, c: C.coat, g: C.legs, l: C.lamp } },
   rat: { map: ["        ", "        ", "        ", "        ", "   rrr  ", "  rrrrre", "t rrrrrr", " tt r r "], pal: { r: "#8b7f74", e: "#1a1a1a", t: "#c9a5a0" } },
   bat: { map: ["        ", "w      w", "ww bb ww", "wwwbbwww", " w bb w ", "   ee   "], pal: { w: "#8c74b0", b: "#5e4a7c", e: "#ff6b6b" } },
@@ -43,6 +44,7 @@ export function visible(run: Run, radius = 5.5): Set<string> {
   return out;
 }
 
+export type Ghost = { key: string; name: string; steps: { x: number; y: number }[]; end: "down" | "out" | "fell" };
 export function createScene(canvas: HTMLCanvasElement) {
   canvas.width = VW * T; canvas.height = VH * T;
   const ctx = canvas.getContext("2d")!;
@@ -55,6 +57,8 @@ export function createScene(canvas: HTMLCanvasElement) {
     s.map.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== " ") rect(ox + x, oy + y, 1, 1, s.pal[ch]); }));
   };
   let run: Run | null = null, seen = new Set<string>(), hurtAt = 0, raf = 0;
+  // ghosts: people who went through this floor before, walking it again exactly as they did
+  let ghosts: Ghost[] = [], heads: { key: string; name: string; x: number; y: number }[] = [];
   let cam: { x: number; y: number } | null = null;
   const view = () => ({ x: Math.round(Math.max(0, Math.min(FW * T - VW * T, cam!.x - (VW * T) / 2 + T / 2))), y: Math.round(Math.max(0, Math.min(FH * T - VH * T, cam!.y - (VH * T) / 2 + T / 2))) });
 
@@ -100,6 +104,25 @@ export function createScene(canvas: HTMLCanvasElement) {
       sprite(m.kind, m.x, m.y, m.awake ? Math.round(Math.sin(now / 180 + m.id) * 0.6) : 0);
       if (!m.awake && m.guard) { const k = Math.floor(now / 600) % 3; ctx.fillStyle = "rgba(220,220,235,.8)"; ctx.font = "6px monospace"; ctx.fillText("z", m.x * T + 12 + k, m.y * T + 2 - k * 2); }
     }
+    heads = [];
+    ghosts.forEach((g, i) => {
+      const step = 230, walk = g.steps.length * step, cycle = walk + 2600, t = (now + (hash(g.key) % cycle)) % cycle;
+      const k = Math.min(g.steps.length - 1, Math.floor(t / step)), u = Math.min(1, (t % step) / step * 1.6);
+      const a = g.steps[k], b = g.steps[Math.min(g.steps.length - 1, k + 1)];
+      const x = t < walk ? a.x + (b.x - a.x) * u : g.steps[g.steps.length - 1].x, y = t < walk ? a.y + (b.y - a.y) * u : g.steps[g.steps.length - 1].y;
+      if (!seen.has(`${Math.round(x)},${Math.round(y)}`)) return;
+      // at the end of the walk: going on down, climbing out, or falling where they fell
+      const fade = t < walk ? 1 : Math.max(0, 1 - (t - walk) / 1400);
+      if (!fade) return;
+      // a cold light of their own
+      const gx = x * T + 8, gy = y * T + 9, gl = ctx.createRadialGradient(gx, gy, 1, gx, gy, 13);
+      gl.addColorStop(0, `rgba(170,200,255,${0.22 * fade})`); gl.addColorStop(1, "rgba(170,200,255,0)");
+      ctx.fillStyle = gl; ctx.fillRect(gx - 13, gy - 13, 26, 26);
+      ctx.globalAlpha = 0.72 * fade * (0.85 + Math.sin(now / 300 + i) * 0.15);
+      sprite("ghost", x, y, t >= walk && g.end === "fell" ? Math.round((1 - fade) * 4) : t >= walk && g.end === "out" ? -Math.round((1 - fade) * 10) : 0);
+      ctx.globalAlpha = 1;
+      heads.push({ key: g.key, name: g.name, x: (x * T + 8 - o.x) / (VW * T), y: (y * T + 2 - o.y) / (VH * T) });
+    });
     sprite("you", run.x, run.y);
     // the lamp's warm light, flickering a little
     const cx = run.x * T + 8, cy = run.y * T + 8, rad = 74 + Math.sin(now / 130) * 2 + Math.sin(now / 47) * 1.5;
@@ -115,6 +138,8 @@ export function createScene(canvas: HTMLCanvasElement) {
   return {
     // show a run; `seen` is everything the lamp has reached on this floor
     show(r: Run | null, s: Set<string>) { run = r; seen = s; },
+    setGhosts(g: Ghost[]) { ghosts = g; },
+    heads: () => heads,
     hurt() { hurtAt = performance.now(); },
     // the square under a point on the canvas (in CSS pixels)
     at(clientX: number, clientY: number) {
