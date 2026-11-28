@@ -9,6 +9,8 @@ import { createScene, drawMap, tintRGB, type Person } from "./scene";
 import { fishImage } from "./fishart";
 import * as R from "./rules";
 import { keepSafe } from "../../games/keepsafe";
+import { makeWriter } from "../../games/writing";
+import { welcome as hello } from "../../games/welcome";
 import { sound } from "../../games/sound";
 import { loadWorld, banner, type World } from "../../games/world";
 
@@ -27,6 +29,8 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const day = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
 const say = (t: string) => { $("said").textContent = t; };
+// writing that waits for a first-timer's free start by itself
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; });
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} } };
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const waterSaid = (w: number) => w === REEDS ? "Perch and roach, pike in the shadows, eels after dark." : w === LEDGE ? "Wrasse and coalfish off the rock; conger and ling for the patient." : w === SHALLOWS ? "Flatfish over the sand, bass at dawn and dusk." : "Herring and mackerel, cod in the cold months, and something very big, once in a while.";
@@ -120,7 +124,7 @@ async function update() {
     const last = Math.min(tip, s.end);
     return openHaul(s, seenOf(s), last, await castsOf(s, seenOf(s), last));
   }
-  if (p) { const sp = R.parseSit(p.text)!; scene.focus(sp.x, sp.y); scene.pick(null); bar("pending", `<div class="text">Sitting down… <span>Your first cast is the block after this one lands.</span></div>`); drawLog(null); return; }
+  if (p) { const sp = R.parseSit(p.text)!; scene.focus(sp.x, sp.y); scene.pick(null); bar("pending", `<div class="text"><b class="working">Settling in</b> <span>Usually a minute or two. Then every couple of minutes is a cast, even with this page closed.</span></div>`); drawLog(null); return; }
   if (!active(s)) {
     lastBlockSeen = 0;
     scene.pick(picked);
@@ -199,7 +203,7 @@ function drawTalk() {
   const input = $("talkin") as HTMLInputElement, text = R.parseSay(input.value);
   if (!text) return;
   input.disabled = true;
-  try { await net.write(me.signer(net as any), R.SAY, text); input.value = ""; sound.said(); await refresh(); }
+  try { await write(R.SAY, text); input.value = ""; sound.said(); await refresh(); }
   catch (err: any) { await trouble(err); }
   finally { input.disabled = false; input.focus(); }
 });
@@ -310,13 +314,13 @@ $("closemap").onclick = () => mapDlg.close();
 // ── writing ──
 async function sitDown(spot: { x: number; y: number }, hours: number) {
   say("Sitting down…");
-  try { await net.write(me.signer(net as any), R.SIT, R.sitText(spot.x, spot.y, hours)); picked = null; say(""); await refresh(); }
+  try { await write(R.SIT, R.sitText(spot.x, spot.y, hours)); picked = null; say(""); await refresh(); }
   catch (e: any) { await trouble(e); }
 }
 async function keep(s: R.Sitting, heights: number[], refreshAfter = true): Promise<boolean> {
   say("Keeping…");
   try {
-    await net.write(me.signer(net as any), R.KEEP, R.keepText(s.id, heights.slice(0, R.MAX_KEEP)));
+    await write(R.KEEP, R.keepText(s.id, heights.slice(0, R.MAX_KEEP)));
     for (const h of heights) decide(`${s.id}:${h}`);
     sound.kept();
     say(heights.length > 1 ? "Kept. They're yours for good, in a minute or two." : "Kept. It's yours for good, in a minute or two.");
@@ -325,6 +329,7 @@ async function keep(s: R.Sitting, heights: number[], refreshAfter = true): Promi
   } catch (e: any) { await trouble(e); return false; }
 }
 async function trouble(e: any) {
+  if (e?.handled) return;
   const m = String(e?.message ?? e);
   if (/Declined/.test(m)) return say("");
   if (!/Not enough CSD/.test(m)) return say(m);
@@ -370,6 +375,27 @@ void FISH;
 
 if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
 sound.sea(); sound.button($("sound") as HTMLButtonElement);
+// the first time here: what this is, and a spot to start from
+const HELLO = {
+  key: "stillwater", kicker: "Welcome to", title: "Stillwater", button: "Find a spot",
+  lead: "A coast everyone fishes together. Nobody runs it, and what you catch is yours for good.",
+  steps: [
+    ["Pick a spot", "Tap the water near the shore. The shallows are open to everyone; deeper water opens as your fishing level grows."],
+    ["Sit down for an hour, or the night", "Every couple of minutes you cast, even with this page closed. Settling in takes a minute or two."],
+    ["Come back to your haul", "Keep the best and let the rest go. What you keep is numbered and yours for good, and your level only ever goes up."],
+  ] as [string, string][],
+  note: "Starting is free.",
+  colors: { bg: "#14262e", edge: "#2b4652", ink: "#eef1ec", muted: "#a9b6b4", accent: "#e8c26a", accentInk: "#1a1408", accentEdge: "#b88a32" },
+};
+// a spot in the shallows near the fire, ready to sit at
+const firstSpot = () => {
+  let best: { x: number; y: number } | null = null, bd = 1e9;
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 60; x++) if (castable(R.world, x, y) && waterOf(R.world, x, y) === SHALLOWS) { const d = Math.hypot(x - R.world.fire.x, y - R.world.fire.y); if (d < bd) { bd = d; best = { x, y }; } }
+  return best;
+};
+const startHere = () => { if (!active(mySitting()) && !pendingSit() && !picked) { picked = firstSpot(); update(); } };
+hello(HELLO, startHere);
+$("howto").onclick = e => { e.preventDefault(); hello(HELLO, startHere, true); };
 route(); update();
 await refresh();
 setInterval(refresh, 20_000);

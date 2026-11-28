@@ -10,6 +10,8 @@ import { sound } from "../../games/sound";
 import { loadWorld, banner, type World } from "../../games/world";
 import { draughtsFor, descend, atStairs, type Start } from "./dungeon";
 import { keepSafe } from "../../games/keepsafe";
+import { makeWriter } from "../../games/writing";
+import { welcome as hello } from "../../games/welcome";
 
 const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -31,6 +33,8 @@ function nthOf(id: string) {
 }
 const owned = (id: string) => { const c = copiesOf(relicName(id)); return c === 1 ? `${the(id)}, the only one` : `${the(id)}, the ${R.ordinal(nthOf(id))} of ${c}`; };
 const say = (t: string) => { $("said").textContent = t; };
+// writing that waits for a first-timer's free start by itself
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; });
 // lines from the game name people as "@0x…"
 const named = (line: string) => line.replace(/@(0x[0-9a-fA-F]{40})/g, (_, a) => who(a));
 
@@ -184,7 +188,7 @@ function render() {
   const bring = draughtsFor(W?.fishing(mine) ?? 1), asleep = W?.eventNow === "sleep";
   const prep = `${asleep ? " The deep is sleeping this hour." : ""} ${bring ? `You'll bring ${bring} draught${bring === 1 ? "" : "s"} from your fishing.` : "Fish at Stillwater to bring draughts down with you."}`;
   if (state === "none") bar(`<div class="text"><b>The way down.</b> <span>One dungeon, the same for everyone. Every relic in it can only be brought up once.${prep}</span></div>${downsOnly}`);
-  else if (state === "going" || state === "opening") bar(`<div class="text">Going down… <span>Your fights are drawn from the next block, in a minute or two.</span></div>`);
+  else if (state === "going" || state === "opening") bar(`<div class="text"><b class="working">Going down</b> <span>The way opens in a minute or two.</span></div>`);
   else if (state === "ending") bar(`<div class="text">${r?.over === "out" ? "Bringing it home…" : "Leaving your name…"} <span>On the record in a minute or two.</span></div>`);
   else if (state === "home") {
     const ret = hist!.returns.find(x => x.go === here!.go.toLowerCase())!;
@@ -197,7 +201,7 @@ function render() {
   } else if (r && r.over === "out") {
     bar(`<div class="text"><b>You're out${r.carried.length ? `, with ${esc(list(r.carried.map(the)))}` : ""}.</b> <span>${r.carried.length ? "Bring it home first and it's yours, for good. Nobody else can ever have it." : `Floor ${r.deepest} and back. Bring it home to put it on the record${r.deepest > (hist?.stateAt(Infinity).rope?.depth ?? 0) ? ", and leave your rope as the deepest" : ""}.`}</span></div><button id="home">Bring it home</button>`);
   } else if (r && sentDown()) {
-    bar(`<div class="text"><b>Going down to floor ${r.floor.depth + 1}…</b> <span>Its fights are drawn from the next block, in a minute or two. You rest on the stairs.</span></div>`);
+    bar(`<div class="text"><b class="working">Going down to floor ${r.floor.depth + 1}</b> <span>It opens in a minute or two. You rest on the stairs meanwhile.</span></div>`);
   } else if (r && atStairs(r)) {
     bar(`<div class="text"><b>The stairs down to floor ${r.floor.depth + 1}.</b> <span>Strength ${r.hp} of ${MAX_HP}. Lamp ${LAMP - r.turn}.${r.draughts ? ` Draughts ${r.draughts}.` : ""} The next floor waits for the next block.</span></div><button id="stairs">Go down</button>`);
   } else if (r) {
@@ -270,23 +274,24 @@ addEventListener("keydown", e => {
 // ── writing ──
 async function goDown(from: number) {
   say("Going down…");
-  try { await net.write(me.signer(net as any), R.GO, R.goText(from)); say(""); await refresh(); }
+  try { await write(R.GO, R.goText(from)); say(""); await refresh(); }
   catch (e: any) { await trouble(e); }
 }
 async function end(kind: "up" | "fell") {
   if (!here) return;
   say(kind === "up" ? "Bringing it home…" : "Leaving your name…");
-  try { await net.write(me.signer(net as any), kind === "up" ? R.UP : R.FELL, R.endText(kind, here.go, pack(here.parts[part()]))); say(""); await refresh(); }
+  try { await write(kind === "up" ? R.UP : R.FELL, R.endText(kind, here.go, pack(here.parts[part()]))); say(""); await refresh(); }
   catch (e: any) { await trouble(e); }
 }
 // going down the stairs: this floor's moves, written, and the next floor waits for the block after
 async function goDownStairs() {
   if (!here || !atStairs(here.run) || sentDown()) return;
   say("Going down…");
-  try { await net.write(me.signer(net as any), R.DOWN, R.endText("down", here.go, pack(here.parts[part()]))); say(""); sound.down(); await refresh(); }
+  try { await write(R.DOWN, R.endText("down", here.go, pack(here.parts[part()]))); say(""); sound.down(); await refresh(); }
   catch (e: any) { await trouble(e); }
 }
 async function trouble(e: any) {
+  if (e?.handled) return;
   const m = String(e?.message ?? e);
   if (/Declined/.test(m)) return say("");
   if (!/Not enough CSD/.test(m)) return say(m);
@@ -355,6 +360,20 @@ function drawTab() {
 
 if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
 sound.cave(); sound.button($("sound") as HTMLButtonElement);
+// the first time here: what this is
+const HELLO = {
+  key: "lamplight", kicker: "Welcome to", title: "Lamplight", button: "Take a look",
+  lead: "One dungeon, the same for everyone, twenty floors deep. Every relic in it comes up once, and there's one thing at the bottom.",
+  steps: [
+    ["Go down", "Find chests, fight what lives there or slip past it, and drink a draught when you're hurt."],
+    ["Take the stairs, a floor at a time", "Each new floor opens a minute or two after you choose to go down. Catch your breath on the stairs."],
+    ["Climb the rope out", "What you carry out is yours for good. If you fall, it stays down there with your name, for whoever comes next."],
+  ] as [string, string][],
+  note: "Fishing at Stillwater lets you bring draughts down with you. Starting is free.",
+  colors: { bg: "#17151c", edge: "#3b3546", ink: "#eeebe6", muted: "#aaa5b0", accent: "#f3b45c", accentInk: "#1a140c", accentEdge: "#b97f31" },
+};
+hello(HELLO);
+$("howto").onclick = e => { e.preventDefault(); hello(HELLO, undefined, true); };
 route(); render();
 await refresh();
 setInterval(refresh, 20_000);

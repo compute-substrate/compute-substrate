@@ -49,6 +49,8 @@
   #log em { font-style: normal; color: var(--accent); }
   .r-rare b, .r-legendary b { color: var(--rare) !important; } .r-legendary b { color: var(--legendary) !important; }
   #said { margin: 8px 4px 0; color: var(--muted); font-size: 13px; }
+  .working::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
   #said:empty { display: none; }
   #said button { background: none; color: inherit; padding: 0; text-decoration: underline; font-weight: 500; font-size: 13px; }
 
@@ -186,7 +188,7 @@
 <body>
 <main>
   <section id="game">
-    <header><h1>Stillwater</h1><nav class="links"><a href="../lamplight/">Lamplight</a><a href="#records">Hiscores</a></nav></header>
+    <header><h1>Stillwater</h1><nav class="links"><a href="#" id="howto">How it works</a><a href="../lamplight/">Lamplight</a><a href="#records">Hiscores</a></nav></header>
     <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
       <div class="view"><canvas id="scene" aria-label="Stillwater, where you are"></canvas><div class="labels" id="labels" aria-hidden="true"></div></div>
