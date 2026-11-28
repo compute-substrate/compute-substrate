@@ -417,7 +417,7 @@ const HELLO = {
     ["Take the stairs, a floor at a time", "Each new floor takes a little while to open after you go down. Catch your breath on the stairs meanwhile."],
     ["Climb the rope out", "What you carry out is yours for good. If you fall, it stays down there with your name, for whoever comes next."],
   ] as [string, string][],
-  note: "Fish you cook at Stillwater come down with you as food, and wood you chop there makes torches for your lamp. Starting is free.",
+  note: "Fish you cook at Stillwater come down with you as food, and wood you chop there makes torches for your lamp. Starting is free. Every move you make is saved to a public record that nobody owns. That takes a minute or so, and it's why Fathom needs no server and nobody can take your progress away.",
   colors: LOOK,
 };
 hello(HELLO);

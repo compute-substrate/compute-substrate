@@ -537,7 +537,7 @@ const HELLO = {
     ["Stay for an hour, or the night", "Every couple of minutes you cast, or every few a log comes free, even with this page closed. Getting started takes a little while."],
     ["Come back to your haul", "Keep the best, and cook the rest on the fire: food to take down into Lamplight. What you keep is numbered and yours for good, and your levels only ever go up."],
   ] as [string, string][],
-  note: "Starting is free.",
+  note: "Starting is free. Every move you make is saved to a public record that nobody owns. That takes a minute or so, and it's why Fathom needs no server and nobody can take your progress away.",
   colors: LOOK,
 };
 // a spot in the shallows near the fire, ready to sit at
