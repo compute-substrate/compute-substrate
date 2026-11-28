@@ -228,7 +228,7 @@ async function update() {
     // each new cast over your head: the experience, and whatever bit
     casts.filter(x => x.h > lastBlockSeen).reverse().slice(-4).forEach((x, i) => setTimeout(() => {
       const c = x.c;
-      floatUp(c ? [[c.species.junk ? cap(a(c.species.name)) : `${cap(c.species.name)} ${cm(c.cm)}`, `fish ${rarity(c.species)}`], [`+${R.XP_CAST} xp`, "xp"]] : [[`+${R.XP_CAST} xp`, "xp"]]);
+      floatUp(c ? [[c.species.junk ? cap(a(c.species.name)) : `${cap(c.species.name)} ${cm(c.cm)}`, `fish ${rarity(c.species)}`], [`+${R.xpPerCast(s!.spot)} xp`, "xp"]] : [[`+${R.xpPerCast(s!.spot)} xp`, "xp"]]);
     }, i * 1100));
     if (casts[0]?.c) { scene.bite(); sound.bite(); }
   }

@@ -55,10 +55,10 @@ ok(R.parseKeep(R.keepText(sit.id, [5, 3, 5]))!.heights.join() === "3,5" && !R.pa
 const longSit = sitRec(70, 2000, R.sitText(sx, sy, 8));
 ok(R.parseSit(longSit.text)?.hours === 8 && !R.parseSit(`sit ${sx} ${sy} 9`), "sit for up to eight hours");
 c = await R.coast([longSit], [], block, TIP);
-ok(c.xpOf(alice) === 8 * R.SIT_BLOCKS * R.XP_CAST, "every cast is experience: a night by the water");
-ok(c.xpOf(alice, 2010) === 10 * R.XP_CAST, "counted as the blocks come, not all at once");
+ok(c.xpOf(alice) === 8 * R.SIT_BLOCKS * R.xpPerCast(R.parseSit(sit.text)!), "every cast is experience: a night by the water");
+ok(c.xpOf(alice, 2010) === 10 * R.xpPerCast(R.parseSit(sit.text)!), "counted as the blocks come, not all at once");
 c = await R.coast([longSit, sitRec(71, 2050)], [], block, TIP);
-ok(c.sittings[0].end === 2050 && c.xpOf(alice) === (50 + R.SIT_BLOCKS) * R.XP_CAST, "sitting down somewhere else ends where you were");
+ok(c.sittings[0].end === 2050 && c.xpOf(alice) === (50 + R.SIT_BLOCKS) * R.xpPerCast(R.parseSit(sit.text)!), "sitting down somewhere else ends where you were");
 // levels
 ok(R.levelFor(0) === 1 && R.levelFor(R.xpForLevel(10)) === 10 && R.levelFor(R.xpForLevel(10) - 1) === 9 && R.xpForLevel(99) === 13034431, "levels 1 to 99, 99 at 13,034,431");
 const reeds = spots.find(([x, y]) => waterOf(a, x, y) === REEDS)!, open = spots.find(([x, y]) => waterOf(a, x, y) === OPEN)!;
@@ -66,11 +66,11 @@ ok(R.levelNeeded(sx, sy) === 1 && R.levelNeeded(reeds[0], reeds[1]) === 10 && R.
 const early = sitRec(80, 3000, R.sitText(reeds[0], reeds[1]));
 c = await R.coast([early], [], block, TIP);
 ok(!c.sittings[0].valid && c.xpOf(alice) === 0, "a sitting in the reeds at level 1 doesn't count");
-const enough = Math.ceil(R.xpForLevel(10) / R.XP_CAST);
+const enough = Math.ceil(R.xpForLevel(10) / R.xpPerCast(R.parseSit(sit.text)!));
 c = await R.coast([sitRec(81, 3000, R.sitText(sx, sy, 8)), sitRec(82, 3000 + enough, R.sitText(reeds[0], reeds[1]))], [], block, TIP);
 ok(c.sittings[1].valid && R.levelFor(c.xpOf(alice, 3000 + enough)) === 10, `after ${enough} casts in the shallows (level 10), the reeds count`);
 const k1 = (await R.coast([sit], [keep([bit[0]])], block, TIP));
-ok(k1.xpOf(alice) === R.SIT_BLOCKS * R.XP_CAST + R.XP_KEEP[rarity(k1.kept[0].catch.species)], "and every fish you keep is experience too, more for rarer ones");
+ok(k1.xpOf(alice) === R.SIT_BLOCKS * R.xpPerCast(R.parseSit(sit.text)!) + R.XP_KEEP[rarity(k1.kept[0].catch.species)], "and every fish you keep is experience too, more for rarer ones");
 // numbering and boards
 const sit2 = sitRec(90, 4000);
 const more: number[] = []; for (let h = 4001; h <= 4030; h++) { const cc = await R.castWith(view(sit2), h, block); if (cc && !cc.species.junk) more.push(h); }
@@ -96,7 +96,7 @@ const birch = a.trees.find(t => t.kind.name === "birch")!, yew = a.trees.find(t 
 ok(R.parseChop(R.chopText(birch.x, birch.y, 8))?.hours === 8 && !R.parseChop(R.chopText(a.fire.x, a.fire.y)) && !R.parseChop(`chop ${birch.x} ${birch.y} 9`), "chop at a tree, for up to eight hours; nowhere else");
 const chopRec = (x: number, y: number, h: number, who = alice, hours = 8, id = "0x" + h.toString(16).padStart(64, "c")) => ({ id, text: R.chopText(x, y, hours), height: h, time: 0, author: who });
 const w1 = await R.coast([], [], block, 5000, [chopRec(birch.x, birch.y, 4000)]);
-ok(w1.logsOf(alice) === 120 && w1.wcXpOf(alice) === 120 * 250, "a night at a birch: a log every other block, 120 logs");
+ok(w1.logsOf(alice) === 120 && w1.wcXpOf(alice) === 120 * birch.kind.xp, "a night at a birch: a log every other block, 120 logs");
 ok(w1.logsOf(alice, 4010) === 5 && R.logAt(w1.choppings[0], 4002) && !R.logAt(w1.choppings[0], 4003), "counted block by block, nothing to fetch");
 const w2 = await R.coast([], [], block, 5000, [chopRec(yew.x, yew.y, 4000)]);
 ok(w2.logsOf(alice) === 0 && !w2.choppings[0].valid, "a yew needs level 60");
@@ -113,5 +113,17 @@ ok(twice.cooked.length === 1 && twice.kept.length === 0, "a fish is kept or cook
 let burnt = 0; for (let i = 0; i < 2000; i++) if (await R.burns("0x" + i.toString(16).padStart(64, "0"), sit.id, 1001, 1)) burnt++;
 let burntLate = 0; for (let i = 0; i < 2000; i++) if (await R.burns("0x" + i.toString(16).padStart(64, "0"), sit.id, 1001, 70)) burntLate++;
 ok(burnt > 700 && burnt < 1100 && burntLate === 0, `a beginner burns some (${burnt} of 2,000); from level 70, none`);
+// balance: every skill takes about as long to 99, idling at the best you can at each level
+{
+  const { TREES } = await import("./src/world.ts"), { SHALLOWS, REEDS, LEDGE, OPEN } = await import("./src/world.ts");
+  const days = (rate: (l: number) => number) => { let xp = 0, b = 0; while (xp < R.xpForLevel(99)) { xp += rate(R.levelFor(xp)); b++; } return b / 720; };
+  const fishing = days(l => R.XP_WATER[[OPEN, LEDGE, REEDS, SHALLOWS].find(w => l >= R.WATER_LEVEL[w])!]);
+  const wood = days(l => { const t = [...TREES].reverse().find(t => l >= t.level)!; return t.xp / t.every; });
+  // cooking everything caught (what isn't kept), at the open water's rate of fish
+  let cookPerCast = 0; for (let i = 0; i < 20000; i++) { const c = roll(rnd(i), OPEN, t + (i % 720) * 120); if (c && !c.species.junk) cookPerCast += R.XP_COOK[rarity(c.species)]; }
+  const cooking = days(() => cookPerCast / 20000);
+  const all = [fishing, wood, cooking];
+  ok(all.every(d => d > 120 && d < 180) && Math.max(...all) / Math.min(...all) < 1.25, `about as long to 99 for every skill, sitting all day: fishing ${fishing.toFixed(0)} days, woodcutting ${wood.toFixed(0)}, cooking ${cooking.toFixed(0)}`);
+}
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all coast checks passed");

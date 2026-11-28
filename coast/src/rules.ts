@@ -40,7 +40,11 @@ export type Rec = { id: string; text: string; height: number; time: number; auth
 export type Block = { hash: string; time: number };
 
 // ── fishing level ──
-export const XP_CAST = 100;
+// Every skill is balanced to about the same time to 99: around five months of sitting most of the
+// day (kept fish make fishing a little quicker for whoever keeps them). Deeper water pays more per
+// cast, better trees more per log, rarer fish more on the fire.
+export const XP_WATER: Record<number, number> = { [SHALLOWS]: 60, [REEDS]: 80, [LEDGE]: 100, [OPEN]: 120 };
+export const xpPerCast = (spot: { x: number; y: number }) => XP_WATER[waterOf(world, spot.x, spot.y)] ?? 60;
 export const XP_KEEP: Record<string, number> = { common: 250, uncommon: 600, scarce: 1500, rare: 5000, legendary: 20000, junk: 0 };
 export const WATER_LEVEL: Record<number, number> = { [SHALLOWS]: 1, [REEDS]: 10, [LEDGE]: 25, [OPEN]: 40 };
 // the experience a level starts at (the old familiar curve: quick at first, then very slow; 99 is 13 million)
@@ -77,7 +81,7 @@ export const cookText = (sit: string, keep: number[], cook: number[]) => {
 };
 // cooking: experience for each fish that cooks (none for a burnt one), by how rare it is; and how
 // likely a fish is to burn, less as your cooking level grows (never, from level 70)
-export const XP_COOK: Record<string, number> = { common: 300, uncommon: 700, scarce: 1600, rare: 4000, legendary: 12000, junk: 0 };
+export const XP_COOK: Record<string, number> = { common: 220, uncommon: 500, scarce: 1150, rare: 2900, legendary: 8600, junk: 0 };
 export const burnChance = (cookingLevel: number) => Math.max(0, 0.45 - cookingLevel * 0.0065);
 export async function burns(landedHash: string, sit: string, h: number, cookingLevel: number) {
   const b = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`cook|${landedHash.toLowerCase().replace(/^0x/, "")}|${sit.toLowerCase()}|${h}`)));
@@ -136,7 +140,7 @@ export async function coast(sits: Rec[], keeps: Rec[], block: (h: number) => Pro
   const keptXp: { by: string; height: number; xp: number }[] = [];
   const xpOf = (who: string, at = tip) => {
     let xp = 0;
-    for (const s of all) if (s.valid && s.by === who) xp += Math.max(0, Math.min(s.end, at) - s.height) * XP_CAST;
+    for (const s of all) if (s.valid && s.by === who) xp += Math.max(0, Math.min(s.end, at) - s.height) * xpPerCast(s.spot);
     for (const k of keptXp) if (k.by === who && k.height <= at) xp += k.xp;
     return xp;
   };

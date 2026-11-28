@@ -28,10 +28,10 @@ const fbm = (seed: number, x: number, y: number) => 0.7 * smooth(seed, x, y, 13)
 // the odd yew. Each kind needs a woodcutting level, and gives a log every so many blocks.
 export type TreeKind = { name: string; level: number; every: number; xp: number };
 export const TREES: TreeKind[] = [
-  { name: "birch", level: 1, every: 2, xp: 250 },
-  { name: "oak", level: 15, every: 3, xp: 600 },
-  { name: "willow", level: 30, every: 3, xp: 1100 },
-  { name: "yew", level: 60, every: 5, xp: 3500 },
+  { name: "birch", level: 1, every: 2, xp: 120 },
+  { name: "oak", level: 15, every: 3, xp: 240 },
+  { name: "willow", level: 30, every: 3, xp: 300 },
+  { name: "yew", level: 60, every: 5, xp: 625 },
 ];
 export type World = { tiles: Tile[]; fire: { x: number; y: number }; tile: (x: number, y: number) => Tile; dist: (x: number, y: number) => number; tree: (x: number, y: number) => TreeKind | null; trees: { x: number; y: number; kind: TreeKind }[] };
 
