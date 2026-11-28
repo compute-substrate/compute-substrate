@@ -48,14 +48,26 @@
   .empty { padding: 22px; margin: 0; color: var(--muted); text-align: center; font-family: Georgia, serif; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--common); margin-right: 8px; vertical-align: 1px; }
   .dot.uncommon { background: var(--uncommon); } .dot.scarce { background: var(--scarce); } .dot.rare { background: var(--rare); } .dot.legendary { background: var(--legendary); } .dot.one { background: var(--one); box-shadow: 0 0 6px var(--one); }
+  a.who { color: inherit; text-decoration: none; border-bottom: 1px solid transparent; } a.who:hover { border-bottom-color: currentColor; }
+  .person { display: grid; gap: 22px; }
+  .who-top { display: flex; gap: 20px; align-items: center; padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  #portrait { width: 104px; height: 144px; image-rendering: pixelated; background: radial-gradient(circle at 50% 60%, #22404d, #0f1c23 70%); border-radius: 10px; flex: none; }
+  .who-top h2 { margin: 0 0 4px; font: 700 26px Georgia, serif; } .who-top p { margin: 0 0 6px; }
+  .person h3 { margin: 0 0 8px; font: 600 11px Georgia, serif; letter-spacing: .18em; text-transform: uppercase; color: var(--gold); }
+  .person section table { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: table; }
+  .person .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } .person .note { margin: 8px 2px 0; font-size: 13px; }
+  .groups[hidden] { display: none; }
+  #tabview.bare { background: none; border: 0; overflow: visible; }
+  .person section table { width: 100%; }
+  @media (max-width: 560px) { .person .cols { grid-template-columns: 1fr; } .who-top { flex-direction: column; align-items: flex-start; } }
   footer { margin-top: 26px; color: var(--muted); font-size: 13px; max-width: 70ch; }
   @media (max-width: 560px) { td, th { padding-left: 10px; padding-right: 10px; } }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header><h1><a href="../">Fathom</a> <span>Hiscores</span></h1><nav><a href="../stillwater/">Stillwater</a><a href="../lamplight/">Lamplight</a></nav></header>
-  <div class="groups">
+  <header><h1><a href="../">Fathom</a> <span>Hiscores</span></h1><nav><a id="me" href="#">You</a><a href="../stillwater/">Stillwater</a><a href="../lamplight/">Lamplight</a></nav></header>
+  <div class="groups" id="groups">
     <div class="group"><span>Everyone</span><div class="tabs"><a href="#overall" data-tab="overall">Overall</a></div></div>
     <div class="group"><span>Stillwater</span><div class="tabs"><a href="#fishing" data-tab="fishing">Fishing</a><a href="#woodcutting" data-tab="woodcutting">Woodcutting</a><a href="#cooking" data-tab="cooking">Cooking</a><a href="#biggest" data-tab="biggest">Biggest</a><a href="#kinds" data-tab="kinds">Every fish</a></div></div>
     <div class="group deep"><span>Lamplight</span><div class="tabs"><a href="#deep" data-tab="deep">The deep</a><a href="#relics" data-tab="relics">Relics</a><a href="#floors" data-tab="floors">Floors</a></div></div>

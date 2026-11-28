@@ -173,7 +173,7 @@ async function update() {
     const many = (W?.deep.ages.length ?? 1) > 1;
     const pieces = Object.values(l?.wear ?? {}).map(p => p!.cape ? `the ${p!.name}` : (() => { const c = copiesOf(p!.name); return `${c === 1 ? "the" : a(p!.name).split(" ")[0]} ${p!.name}${c === 1 ? ", the only one" : `, one of ${c}`}${many ? `, from the ${ordinalWord(ageOfId(p!.id))} deep` : ""}`; })());
     const wearing = pieces.length ? ` Wearing ${pieces.length > 1 ? `${pieces.slice(0, -1).join("; ")} and ${pieces[pieces.length - 1]}` : pieces[0]}.` : "";
-    bar(`look${k}`, `<div class="text"><b>${esc(Who(k))}.</b> <span>Total level ${total}.${esc(wearing)}</span></div><button class="quiet" id="lookdone">Close</button>`);
+    bar(`look${k}`, `<div class="text"><b>${esc(Who(k))}.</b> <span>Total level ${total}.${esc(wearing)}</span></div><a class="quietlink" href="../hiscores/#p-${friendlyName(k).toLowerCase().replace(/[^a-z0-9]+/g, "-")}">Their page</a><button class="quiet" id="lookdone">Close</button>`);
     $("lookdone").onclick = () => { inspecting = null; update(); };
     return;
   }
