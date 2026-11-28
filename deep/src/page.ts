@@ -6,6 +6,7 @@ import { connect, writingKey, claimInvite, openInvites, welcome, friendlyName, d
 import { start, step, pack, tileAt, onRope, plan, allRelics, relicName, rarityOf, copiesOf, RELICS, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, BOTTOM, BOTTOM_NAME, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
+import { sound } from "../../games/sound";
 import { keepSafe } from "../../games/keepsafe";
 
 const INVITES = "csd.welcome";
@@ -99,6 +100,17 @@ function move(m: string) {
   look(here);
   here.log.push(...ev); here.log = here.log.slice(-40);
   if (r.hp < hp) scene.hurt();
+  // what it sounds like
+  const said = ev.join(" ");
+  if (/kills you|lamp goes out/.test(said)) sound.death();
+  else if (/You climb out/.test(said)) sound.out();
+  else if (/^Floor \d+|Floor \d+\./.test(said) && r.floor.depth !== depth) sound.down();
+  else {
+    if (/You (hit|kill) the/.test(said)) sound.swing(true); else if (/You miss/.test(said)) sound.swing(false); else if (d[m]) sound.step();
+    if (/In the chest|You take/.test(said)) sound.chest();
+    if (/You drink/.test(said)) sound.drink();
+    if (r.hp < hp) setTimeout(() => sound.hurt(), 90);
+  }
   render();
 }
 
@@ -191,8 +203,12 @@ function ghostsFor(depth: number): Ghost[] {
 }
 const ghostLabels = new Map<string, HTMLElement>();
 function drawGhostLabels() {
-  const over = $("labels"), seen = new Set<string>();
-  for (const h of scene.heads()) {
+  const over = $("labels"), seen = new Set<string>(), placed: { x: number; y: number }[] = [];
+  for (const h0 of scene.heads()) {
+    // ghosts standing together get their names stacked, not printed over each other
+    const h = { ...h0 };
+    while (placed.some(p => Math.abs(p.x - h.x) < 0.09 && Math.abs(p.y - h.y) < 0.03)) h.y -= 0.032;
+    placed.push(h);
     seen.add(h.key);
     let el = ghostLabels.get(h.key);
     if (!el) { el = document.createElement("div"); el.className = "ghostname"; el.textContent = h.name; over.appendChild(el); ghostLabels.set(h.key, el); }
@@ -297,6 +313,7 @@ function drawTab() {
 }
 
 if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
+sound.cave(); sound.button($("sound") as HTMLButtonElement);
 route(); render();
 await refresh();
 setInterval(refresh, 20_000);

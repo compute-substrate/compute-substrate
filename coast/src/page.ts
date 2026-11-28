@@ -9,6 +9,7 @@ import { createScene, drawMap, tintRGB, type Person } from "./scene";
 import { fishImage } from "./fishart";
 import * as R from "./rules";
 import { keepSafe } from "../../games/keepsafe";
+import { sound } from "../../games/sound";
 
 const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -136,7 +137,7 @@ async function update() {
   const last = Math.min(tip, s!.end), left = s!.end - tip;
   const casts = await castsOf(s!, Math.max(s!.height, last - 30), last);
   setSeen(s!, last); // you're watching
-  if (lastBlockSeen && last > lastBlockSeen && casts[0]?.c) scene.bite();
+  if (lastBlockSeen && last > lastBlockSeen && casts[0]?.c) { scene.bite(); sound.bite(); }
   lastBlockSeen = last;
   const open = casts.filter(x => x.c && !x.c.species.junk && !isKept(s!.id, x.h) && !decided.has(`${s!.id}:${x.h}`));
   const now = open[0];
@@ -194,7 +195,7 @@ function drawTalk() {
   const input = $("talkin") as HTMLInputElement, text = R.parseSay(input.value);
   if (!text) return;
   input.disabled = true;
-  try { await net.write(me.signer(net as any), R.SAY, text); input.value = ""; await refresh(); }
+  try { await net.write(me.signer(net as any), R.SAY, text); input.value = ""; sound.said(); await refresh(); }
   catch (err: any) { await trouble(err); }
   finally { input.disabled = false; input.focus(); }
 });
@@ -244,7 +245,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
     const xp = before + (after - before) * e, l = R.levelFor(xp), lo = R.xpForLevel(l), hi = R.xpForLevel(l + 1);
     ($("hbar") as HTMLElement).style.width = l >= 99 ? "100%" : `${((xp - lo) / (hi - lo)) * 100}%`;
     $("hlevel").textContent = String(l);
-    if (l > lv) { lv = l; const el = $("levelup"); el.textContent = `Level ${l}!${unlock(l)}`; el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); $("hlevel").classList.remove("pop"); void $("hlevel").offsetWidth; $("hlevel").classList.add("pop"); }
+    if (l > lv) { lv = l; sound.level(); const el = $("levelup"); el.textContent = `Level ${l}!${unlock(l)}`; el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); $("hlevel").classList.remove("pop"); void $("hlevel").offsetWidth; $("hlevel").classList.add("pop"); }
     if (k < 1 && $("haul").classList.contains("on")) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -256,7 +257,9 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
     el.className = `catch ${r}${pick.has(x.h) ? " picked" : ""}${last ? " best" : ""}`;
     el.setAttribute("aria-pressed", String(pick.has(x.h)));
     el.innerHTML = `<img src="${fishImage(c.species.name, sizeOf(c))}" alt=""><b>${esc(cap(c.species.name))}</b><span>${cm(c.cm)}</span>${n ? `<em>${n}</em>` : `<i>${cap(r)}</i>`}<s></s>`;
-    el.style.animationDelay = still ? "0ms" : `${wait + dur * 0.6 + i * 110}ms`;
+    const delay = still ? 0 : wait + dur * 0.6 + i * 110;
+    el.style.animationDelay = `${delay}ms`;
+    setTimeout(() => { if ($("haul").classList.contains("on")) last ? sound.best() : sound.card(i); }, delay);
     el.onclick = () => { if (pick.has(x.h)) pick.delete(x.h); else if (pick.size < R.MAX_KEEP) pick.add(x.h); el.classList.toggle("picked", pick.has(x.h)); el.setAttribute("aria-pressed", String(pick.has(x.h))); label(); };
     box.appendChild(el);
   });
@@ -296,6 +299,7 @@ async function keep(s: R.Sitting, heights: number[], refreshAfter = true): Promi
   try {
     await net.write(me.signer(net as any), R.KEEP, R.keepText(s.id, heights.slice(0, R.MAX_KEEP)));
     for (const h of heights) decide(`${s.id}:${h}`);
+    sound.kept();
     say(heights.length > 1 ? "Kept. They're yours for good, in a minute or two." : "Kept. It's yours for good, in a minute or two.");
     if (refreshAfter) await refresh();
     return true;
@@ -346,6 +350,7 @@ function drawTab() {
 void FISH;
 
 if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
+sound.sea(); sound.button($("sound") as HTMLButtonElement);
 route(); update();
 await refresh();
 setInterval(refresh, 20_000);
