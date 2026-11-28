@@ -17,7 +17,7 @@
 //
 // One ending per going-down, written by whoever went down, within END_WITHIN blocks. Records count in
 // the order they landed, so when two people bring up the same relic, the first one home has it.
-import { start, step, descend, atStairs, unpack, relicName, deepestStart, draughtsFor, LAMP, DEPTH, TORCH, MAX_TORCHES, TORCH_LOGS, type State, type Grave, type Start } from "./dungeon";
+import { start, step, descend, atStairs, unpack, relicName, deepestStart, draughtsFor, LAMP, DEPTH, TORCH, MAX_TORCHES, TORCH_LOGS, MAX_FOOD, type State, type Grave, type Start } from "./dungeon";
 import { eventOf, hourStart } from "../../games/events";
 
 export const GO = "deep.go", UP = "deep.up", FELL = "deep.fell", DOWN = "deep.down";
@@ -46,9 +46,27 @@ export type Replay = { seeds: string[]; segments: string[]; from: number; state:
 // What a descent brings: draughts from the goer's fishing level when it landed (Stillwater's records,
 // worked out by anyone), and whether its hour was one where the deep sleeps
 export type Fishing = (who: string, height: number) => number;
-export async function startOf(g: Rec, block: (h: number) => Promise<Block>, fishing?: Fishing, torches = 0): Promise<Start> {
-  const hb = await block(hourStart(g.height + 1)).catch(() => null);
-  return { draughts: fishing ? draughtsFor(fishing(g.author!.toLowerCase(), g.height)) : 0, sleep: hb ? (await eventOf(hb.hash)) === "sleep" : false, torches };
+// From FOOD_FROM on, a descent brings fish cooked at Stillwater's fire instead (goings-down before it
+// keep their draughts, so they play again exactly as they did).
+export const FOOD_FROM = 152_000;
+export async function startOf(g: Rec, block: (h: number) => Promise<Block>, fishing?: Fishing, torches = 0, food: number[] = []): Promise<Start> {
+  const hb = await block(hourStart(g.height + 1)).catch(() => null), fed = g.height >= FOOD_FROM;
+  return { draughts: !fed && fishing ? draughtsFor(fishing(g.author!.toLowerCase(), g.height)) : 0, sleep: hb ? (await eventOf(hb.hash)) === "sleep" : false, torches, food: fed ? food : [] };
+}
+// Food: every going-down (from FOOD_FROM) takes up to MAX_FOOD of the fish its goer has cooked by
+// then and not taken down before, the most filling first. Taken is gone, eaten or not.
+export type Dish = { sit: string; height: number; heal: number };
+export type Food = (who: string, height: number) => Dish[];
+export function foodFor(gos: Rec[], food?: Food): Map<string, number[]> {
+  const out = new Map<string, number[]>(), taken = new Set<string>();
+  if (!food) return out;
+  for (const g of [...gos].filter(g => g.author && goFrom(g.text) && g.height >= FOOD_FROM).sort((a, b) => a.height - b.height || a.id.localeCompare(b.id))) {
+    const by = g.author!.toLowerCase();
+    const have = food(by, g.height).filter(d => !taken.has(`${d.sit}:${d.height}`)).sort((a, b) => b.heal - a.heal).slice(0, MAX_FOOD);
+    for (const d of have) taken.add(`${d.sit}:${d.height}`);
+    out.set(g.id.toLowerCase(), have.map(d => d.heal));
+  }
+  return out;
 }
 // Torches: every going-down takes up to MAX_TORCHES from the logs its goer has chopped at Stillwater
 // by then (TORCH_LOGS a torch), less what their earlier goings-down took. Taken is gone, lit or not.
@@ -72,11 +90,12 @@ export type History = {
   deepest: number;
   stateAt: (height: number) => State;                                         // the deep as it stood at a height
   torches: Map<string, number>;                                                // going-down id -> torches it brought
+  food: Map<string, number[]>;                                                 // going-down id -> the fish it brought
 };
 
 // The whole history of the deep, worked out from its records
-export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, fishing?: Fishing, logs?: Logs): Promise<History> {
-  const torches = torchesFor(gos.filter(g => !g.pending), logs);
+export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, fishing?: Fishing, logs?: Logs, cooked?: Food): Promise<History> {
+  const torches = torchesFor(gos.filter(g => !g.pending), logs), food = foodFor(gos.filter(g => !g.pending), cooked);
   const goBy = new Map<string, Rec & { from: number }>();
   for (const g of gos) { const from = goFrom(g.text); if (from && g.author && !g.pending) goBy.set(g.id.toLowerCase(), { ...g, from }); }
   // what happened, in the order it landed: relics coming home, people falling
@@ -105,7 +124,7 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     if (!b) continue;
     const st = stateAt(g.height);
     if (g.from > deepestStart(st)) continue; // nobody's rope went that deep yet
-    const w = await startOf(g, block, fishing, torches.get(g.id.toLowerCase()) ?? 0), seeds = [await seedOf(b.hash, g.id)], segments: string[] = [];
+    const w = await startOf(g, block, fishing, torches.get(g.id.toLowerCase()) ?? 0, food.get(g.id.toLowerCase()) ?? []), seeds = [await seedOf(b.hash, g.id)], segments: string[] = [];
     let run = start(seeds[0], st, g.from, w), prev = g.height;
     // the floors gone down, in order: each written after the block its floor's fights came from, each
     // ending on the stairs
@@ -139,7 +158,7 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
   }
   const home = new Map<string, { by: string; at: number; height: number; from: number }>();
   for (const x of homeAt) if (!home.has(x.id)) home.set(x.id, x);
-  return { returns, falls, home, firstTo, deepest: Math.max(0, ...firstTo.keys()), stateAt, torches };
+  return { returns, falls, home, firstTo, deepest: Math.max(0, ...firstTo.keys()), stateAt, torches, food };
 }
 
 export { relicName };

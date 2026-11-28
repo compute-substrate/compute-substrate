@@ -33,6 +33,8 @@
   .hud { position: absolute; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 4px; padding: 5px 10px 5px 5px; border-radius: 3px; background: rgba(12,22,28,.78); color: var(--foam); box-shadow: inset 0 0 0 2px rgba(43,70,82,.9); }
   .hud .skill { display: flex; align-items: center; gap: 9px; }
   .hud .wood .badge { background: #8fc45a; color: #13200c; box-shadow: inset 0 -3px 0 #5f9440; } .hud .wood .track i { background: #8fc45a; }
+  .hud .cook .badge { background: #e08a4a; color: #2a1306; box-shadow: inset 0 -3px 0 #a85a26; } .hud .cook .track i { background: #e08a4a; }
+  .hud .skill[hidden] { display: none; }
   .hud .badge { min-width: 28px; height: 28px; padding: 0 4px; border-radius: 2px; display: grid; place-items: center; background: var(--gold); color: #1a1408; font: 800 14px -apple-system, "Segoe UI", Inter, sans-serif; box-shadow: inset 0 -3px 0 #b88a32; }
   .hud .what { display: flex; flex-direction: column; gap: 4px; font: 800 9px -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: .2em; text-transform: uppercase; color: #c9d3d0; }
   .hud .track { width: 90px; height: 6px; background: #0a1317; padding: 1px; }
@@ -246,7 +248,7 @@
     <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
       <div class="view"><canvas id="scene" aria-label="Stillwater, where you are"></canvas><div class="labels" id="labels" aria-hidden="true"></div></div>
-      <div class="hud" id="hud"><div class="skill" id="hudfish"><span class="badge" id="hudlevel">1</span><span class="what">Fishing<span class="track"><i id="hudbar"></i></span></span></div><div class="skill wood" id="hudwood"><span class="badge" id="wclevel">1</span><span class="what">Woodcutting<span class="track"><i id="wcbar"></i></span></span></div></div>
+      <div class="hud" id="hud"><div class="skill" id="hudfish"><span class="badge" id="hudlevel">1</span><span class="what">Fishing<span class="track"><i id="hudbar"></i></span></span></div><div class="skill wood" id="hudwood"><span class="badge" id="wclevel">1</span><span class="what">Woodcutting<span class="track"><i id="wcbar"></i></span></span></div><div class="skill cook" id="hudcook" hidden><span class="badge" id="cklevel">1</span><span class="what">Cooking<span class="track"><i id="ckbar"></i></span></span></div></div>
       <span class="shoal" id="shoal" hidden>A shoal is in</span>
       <div class="pack" id="pack" hidden aria-live="polite"></div>
       <button id="sound" class="soundbtn"></button><button id="openmap">Map</button>
@@ -263,7 +265,7 @@
   <section id="recordsview" hidden>
     <header><h1>Hiscores</h1><a href="#">Back to the water</a></header>
     <div class="stats" id="stats"></div>
-    <div class="tabs" role="group"><button data-tab="fishing" aria-pressed="true">Fishing</button><button data-tab="woodcutting">Woodcutting</button><button data-tab="biggest">Biggest</button><button data-tab="kinds">Every fish</button></div>
+    <div class="tabs" role="group"><button data-tab="fishing" aria-pressed="true">Fishing</button><button data-tab="woodcutting">Woodcutting</button><button data-tab="cooking">Cooking</button><button data-tab="biggest">Biggest</button><button data-tab="kinds">Every fish</button></div>
     <div id="tabview"></div>
     <footer>Nobody runs Stillwater. What bites is decided by each new block, which nobody can know in advance, and everyone's level and every kept fish can be worked out again by anyone, so nobody can fake one. The shallows are open to everyone; the reed bed from level 10, the rock ledge from 25, open water from 40. Stillwater's clock is UTC: dawn is 5 to 8.</footer>
   </section>

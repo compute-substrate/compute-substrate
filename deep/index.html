@@ -36,6 +36,16 @@
   .news.big { box-shadow: inset 0 0 0 2px var(--gold); animation: newsblink 1s steps(2) 3; }
   .news.big .what { color: #fff3c9; }
   @keyframes newsblink { 50% { box-shadow: inset 0 0 0 2px #fff3c9; } }
+  .hud { position: absolute; top: 10px; left: 10px; display: flex; gap: 4px; padding: 4px; border-radius: 3px; background: rgba(10,9,14,.78); box-shadow: inset 0 0 0 2px #2d2836; }
+  .hud .meters { display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 3px 6px 3px 3px; }
+  .hud .meter { display: flex; align-items: center; gap: 6px; } .hud .meter svg { width: 16px; height: 16px; }
+  .hud .pips { display: flex; gap: 1px; } .hud .pips i { width: 6px; height: 8px; background: #2a2430; } .hud .pips i.on { background: #c8413a; box-shadow: inset 0 -2px 0 #8e2a25; }
+  .hud .oil { width: 83px; height: 8px; background: #2a2430; } .hud .oil i { display: block; height: 100%; background: #f3b45c; box-shadow: inset 0 -2px 0 #b97f31; transition: width .3s steps(6); }
+  .hud .lit .oil i { background: #ff8a3d; box-shadow: inset 0 -2px 0 #c2461f; } .hud .low .oil i { animation: low 1s steps(2) infinite; }
+  .hud .slot { position: relative; width: 38px; height: 38px; display: grid; place-items: center; background: #15131a; border-radius: 2px; box-shadow: inset 0 0 0 2px #2d2836; }
+  .hud .slot svg { width: 24px; height: 24px; } .hud .slot b { position: absolute; top: 1px; left: 3px; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #f6dc96; text-shadow: 0 1px 0 #000, 1px 0 0 #000; }
+  .hud .slot.got { animation: got .35s steps(3); }
+  @keyframes got { 50% { transform: scale(1.18); box-shadow: inset 0 0 0 2px #f3b45c; } } @keyframes low { 50% { opacity: .35; } }
   .soundbtn { position: absolute; top: 10px; right: 10px; background: rgba(10,9,14,.7); color: #d9d3c6; padding: 5px 12px; font-size: 13px; font-weight: 500; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .ghostname { position: absolute; transform: translate(-50%, -100%); font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #cfe0ff; opacity: .75; text-shadow: 0 1px 0 #000, 0 0 4px rgba(0,0,0,.9); white-space: nowrap; }
@@ -116,10 +126,10 @@
     <p id="standing" class="small standing"></p>
     <p class="news" id="news" hidden aria-live="polite"></p>
     <div class="stage">
-      <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div><button id="sound" class="soundbtn"></button></div>
+      <div class="view"><canvas id="scene" aria-label="The floor you're on"></canvas><div class="labels" id="labels" aria-hidden="true"></div><div class="hud" id="hud" hidden></div><button id="sound" class="soundbtn"></button></div>
       <div class="bar" id="bar"></div>
     </div>
-    <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out. Q drinks a draught you brought, and T lights a torch.</p>
+    <p id="help" hidden>Arrow keys or tap where you want to go. Walk into something to fight it, or walk away from it: a monster that has to follow you can't hit you. The rope you came down on is the way out. Q eats the food you brought, and T lights a torch.</p>
     <p id="said" aria-live="polite"></p>
     <ul id="log"></ul>
     <p id="keepsafe" class="keepsafe" hidden></p>

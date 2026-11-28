@@ -30,6 +30,9 @@ export type World = {
   coast: Coast.Coast; deep: Deep.History; fishing: (who: string, at?: number) => number; woodcutting: (who: string, at?: number) => number;
   // torches someone would bring if they went down now (what their logs make, less what they've taken)
   torchesNow: (who: string) => number;
+  // the cooked fish someone would bring if they went down now
+  foodNow: (who: string) => number[];
+  cooking: (who: string, at?: number) => number;
   messages: Message[]; eventNow: WorldEvent; eventOf: (h: number) => Promise<WorldEvent>;
 };
 export const MASTERY = [50, 75, 90, 99];
@@ -45,7 +48,10 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
   const woodcutting = (who: string, at = tip) => Coast.levelFor(coast.wcXpOf(who.toLowerCase(), at));
   const logs = (who: string, at: number) => coast.logsOf(who.toLowerCase(), at);
   const ends = [...ups, ...falls, ...downs];
-  const deep = await Deep.history(gos, ends, block, fishing, logs);
+  const cooking = (who: string, at = tip) => Coast.levelFor(coast.cookXpOf(who.toLowerCase(), at));
+  const food = (who: string, at: number) => coast.foodOf(who.toLowerCase(), at).map(c => ({ sit: c.sit, height: c.height, heal: c.heal }));
+  const deep = await Deep.history(gos, ends, block, fishing, logs, food);
+  const foodNow = (who: string) => Deep.foodFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: Math.max(tip + 1, Deep.FOOD_FROM), time: 0, author: who }], food).get("0x" + "f".repeat(64)) ?? [];
   const torchesNow = (who: string) => Deep.torchesFor([...gos.filter(g => !g.pending), { id: "0x" + "f".repeat(64), text: "go", height: tip + 1, time: 0, author: who }], logs).get("0x" + "f".repeat(64)) ?? 0;
   const evAt = async (h: number) => { const b = await block(hourStart(h)).catch(() => null); return b ? eventOf(b.hash) : null; };
   const messages: Message[] = [];
@@ -59,7 +65,7 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
     best.set(n, Math.max(had ?? 0, k.catch.cm));
   }
   // masteries: the block each fisher (and woodcutter) crossed 50, 75, 90 and 99
-  for (const [skill, who, level] of [["fishing", coast.fishers, fishing], ["woodcutting", coast.choppers, woodcutting]] as const) for (const f of who) {
+  for (const [skill, who, level] of [["fishing", coast.fishers, fishing], ["woodcutting", coast.choppers, woodcutting], ["cooking", coast.cooks, cooking]] as const) for (const f of who) {
     const lvl = level(f);
     for (const m of MASTERY) {
       if (lvl < m) break;
@@ -82,7 +88,7 @@ export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, 
     if (e === "sleep") messages.push({ height: h, game: "lamplight", text: "The deep is sleeping. Its monsters won't stir until you're beside them, for the hour." });
   }
   messages.sort((a, b) => b.height - a.height);
-  return { tip, sits, keeps, says, chops, gos, ends, coast, deep, fishing, woodcutting, torchesNow, messages, eventNow: await evAt(tip), eventOf: evAt };
+  return { tip, sits, keeps, says, chops, gos, ends, coast, deep, fishing, woodcutting, torchesNow, foodNow, cooking, messages, eventNow: await evAt(tip), eventOf: evAt };
 }
 
 // The banner over a game: the newest world message, standing still. A new one slides in once.

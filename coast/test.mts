@@ -102,5 +102,16 @@ const w2 = await R.coast([], [], block, 5000, [chopRec(yew.x, yew.y, 4000)]);
 ok(w2.logsOf(alice) === 0 && !w2.choppings[0].valid, "a yew needs level 60");
 const w3 = await R.coast([{ ...sit, height: 4000 }], [], block, 5000, [chopRec(birch.x, birch.y, 4010)]);
 ok(w3.sittings[0].end === 4010 && w3.xpOf(sit.author!.toLowerCase()) >= 0, "starting to chop ends your fishing, and the other way round");
+// cooking: what isn't kept can go on the fire, in the same post; food for Lamplight
+const cookRec = (keepHs: number[], cookHs: number[], landed: number, id = "0x" + (landed + 7).toString(16).padStart(64, "0")) => ({ id, text: R.cookText(sit.id, keepHs, cookHs), height: landed, time: t, author: alice });
+ok(R.parseKeep(R.cookText(sit.id, [5], [3, 5, 4]))!.cook.join() === "3,4" && R.parseKeep(R.cookText(sit.id, [], [9]))!.heights.length === 0 && R.parseKeep(R.keepText(sit.id, [5]))!.cook.length === 0, "keep some, cook some, in one post; old keeps read as they did");
+const ck = await R.coast([sit], [cookRec([bit[0]], [bit[1], bit[2], bit[3]], 1000 + R.SIT_BLOCKS + 5)], block, TIP);
+ok(ck.kept.length === 1 && ck.cooked.length === 3 && ck.cooked.every(c => c.heal >= 3 && c.heal <= 9), "one kept, three on the fire, each worth some strength below");
+ok(ck.cookXpOf(alice) === ck.cooked.filter(c => !c.burnt).reduce((n, c) => n + R.XP_COOK[rarity(c.catch.species)], 0) && ck.foodOf(alice).length === ck.cooked.filter(c => !c.burnt).length, "cooking experience and food from what didn't burn");
+const twice = await R.coast([sit], [cookRec([], [bit[1]], 1000 + R.SIT_BLOCKS + 5), keep([bit[1]], 1000 + R.SIT_BLOCKS + 6)], block, TIP);
+ok(twice.cooked.length === 1 && twice.kept.length === 0, "a fish is kept or cooked, once");
+let burnt = 0; for (let i = 0; i < 2000; i++) if (await R.burns("0x" + i.toString(16).padStart(64, "0"), sit.id, 1001, 1)) burnt++;
+let burntLate = 0; for (let i = 0; i < 2000; i++) if (await R.burns("0x" + i.toString(16).padStart(64, "0"), sit.id, 1001, 70)) burntLate++;
+ok(burnt > 700 && burnt < 1100 && burntLate === 0, `a beginner burns some (${burnt} of 2,000); from level 70, none`);
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all coast checks passed");

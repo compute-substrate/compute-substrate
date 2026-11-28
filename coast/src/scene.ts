@@ -155,7 +155,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
 
   let cam = { x: w.fire.x * T, y: w.fire.y * T }, target = { ...cam };
   let people: Person[] = [], picked: { x: number; y: number } | null = null;
-  let biteAt = 0, frame = 0;
+  let biteAt = 0, frame = 0, cookAt = -1e9;
   // where each person's head is on the canvas, as a fraction of its width and height, for names and
   // speech drawn over it
   let heads: { key: string; x: number; y: number; self: boolean }[] = [];
@@ -215,12 +215,19 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     const x = w.fire.x * T + 4, y = w.fire.y * T + 7;
     rect(x, y + 6, 8, 2, P.log); rect(x + 1, y + 5, 6, 1, P.log);
     const fl = (k: number) => hash32(Math.floor(now / 140), k) / 4294967296;
+    // cooking: the fire flares, a fish on a stick over it, and smoke going up
+    const cooking = now - cookAt < 6000, flare = cooking ? 3 : 0;
     for (let i = 0; i < 6; i++) {
-      const hh = 2 + ((fl(i) * 5) | 0);
+      const hh = 2 + flare + ((fl(i) * 5) | 0);
       for (let j = 0; j < hh; j++) px(x + 1 + i, y + 5 - j, j > hh - 2 ? P.flame1 : j > 1 ? P.flame2 : P.flame3);
     }
+    if (cooking) {
+      for (let i = 0; i < 12; i++) px(x - 3 + i, y - 1 - Math.floor(i / 4), P.log); // the stick
+      for (let i = 0; i < 5; i++) { px(x + 2 + i, y - 2, P.reedTip); px(x + 3 + i, y - 3, P.reedTip); } // the fish, browning
+      for (let k = 0; k < 6; k++) { const t = ((now - cookAt) / 900 + k / 6) % 1; px(x + 4 + Math.sin(t * 6 + k) * 3, y - 6 - t * 22, P.foam, 0.5 * (1 - t)); px(x + 5 + Math.sin(t * 6 + k) * 3, y - 6 - t * 22, P.foam, 0.35 * (1 - t)); }
+    }
     // a warm glow
-    const g = ctx.createRadialGradient(x + 4, y + 3, 1, x + 4, y + 3, 24);
+    const g = ctx.createRadialGradient(x + 4, y + 3, 1, x + 4, y + 3, cooking ? 34 : 24);
     g.addColorStop(0, "rgba(255,190,90,.28)"); g.addColorStop(1, "rgba(255,170,80,0)");
     ctx.fillStyle = g; ctx.fillRect(x - 24, y - 24, 56, 56);
   }
@@ -269,6 +276,8 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     setPeople(p: Person[]) { people = p; },
     pick(p: { x: number; y: number } | null) { picked = p; },
     bite() { biteAt = performance.now(); },
+    // something going on the fire: it flares and smokes a while
+    cook() { cookAt = performance.now(); },
     heads: () => heads,
     // the square under a point on the canvas (in CSS pixels)
     at(clientX: number, clientY: number) {

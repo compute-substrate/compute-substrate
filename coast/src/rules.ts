@@ -15,7 +15,11 @@
 //                                         where you are: starting one ends the other.
 //   coast.keep   "keep <sit id> <h>,<h>…" you keep what bit at those blocks (up to MAX_KEEP at once),
 //                                         written by whoever sat, within KEEP_WITHIN blocks of the
-//                                         sitting ending.
+//                                         sitting ending. "… cook <h>,<h>…" after it (or "cook <sit
+//                                         id> <h>,<h>…" on its own) cooks those on the fire instead,
+//                                         in the same post: food for Lamplight. A fish is kept or
+//                                         cooked, once. Whether one burns is decided by the block the
+//                                         post lands in, and your cooking level.
 //
 // Fishing level: every cast is experience, and every fish kept is more, by how rare it is. Some
 // waters need a level to fish (a sitting there before you have it doesn't count). A catch is worked
@@ -60,10 +64,27 @@ export function parseChop(text: string): { x: number; y: number; hours: number; 
   const tree = m && world.tree(+m[1], +m[2]);
   return m && tree ? { x: +m[1], y: +m[2], hours: m[3] ? +m[3] : 1, tree } : null;
 }
-export function parseKeep(text: string): { sit: string; heights: number[] } | null {
-  const m = /^keep (0x[0-9a-f]{64}) (\d{1,10}(?:,\d{1,10}){0,39})$/.exec(text);
-  return m ? { sit: m[1], heights: [...new Set(m[2].split(",").map(Number))] } : null;
+const hs = (t?: string) => t ? [...new Set(t.split(",").map(Number))] : [];
+export function parseKeep(text: string): { sit: string; heights: number[]; cook: number[] } | null {
+  const m = /^(?:keep (0x[0-9a-f]{64}) (\d{1,10}(?:,\d{1,10}){0,39})(?: cook (\d{1,10}(?:,\d{1,10}){0,39}))?|cook (0x[0-9a-f]{64}) (\d{1,10}(?:,\d{1,10}){0,39}))$/.exec(text);
+  if (!m) return null;
+  const heights = hs(m[2]), cook = hs(m[3] ?? m[5]).filter(h => !heights.includes(h));
+  return heights.length + cook.length <= MAX_KEEP ? { sit: m[1] ?? m[4], heights, cook } : null;
 }
+export const cookText = (sit: string, keep: number[], cook: number[]) => {
+  const k = [...new Set(keep)].sort((a, b) => a - b), c = [...new Set(cook)].filter(h => !k.includes(h)).sort((a, b) => a - b);
+  return k.length ? `keep ${sit.toLowerCase()} ${k.join(",")}${c.length ? ` cook ${c.join(",")}` : ""}` : `cook ${sit.toLowerCase()} ${c.join(",")}`;
+};
+// cooking: experience for each fish that cooks (none for a burnt one), by how rare it is; and how
+// likely a fish is to burn, less as your cooking level grows (never, from level 70)
+export const XP_COOK: Record<string, number> = { common: 300, uncommon: 700, scarce: 1600, rare: 4000, legendary: 12000, junk: 0 };
+export const burnChance = (cookingLevel: number) => Math.max(0, 0.45 - cookingLevel * 0.0065);
+export async function burns(landedHash: string, sit: string, h: number, cookingLevel: number) {
+  const b = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`cook|${landedHash.toLowerCase().replace(/^0x/, "")}|${sit.toLowerCase()}|${h}`)));
+  return ((b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]) >>> 0) / 4294967296 < burnChance(cookingLevel);
+}
+// what a cooked fish is worth below: strength it gives back when eaten, by its size
+export const healOf = (cm: number) => Math.max(3, Math.min(9, 2 + Math.floor(cm / 12)));
 
 // The 32 bytes a cast is decided by
 export async function castBytes(blockHash: string, sit: string, x: number, y: number): Promise<Uint8Array> {
@@ -85,10 +106,14 @@ export type Chopping = { id: string; by: string; height: number; spot: { x: numb
 export const logsBy = (c: { height: number; end: number; tree: TreeKind }, at: number) => Math.floor(Math.max(0, Math.min(c.end, at) - c.height) / c.tree.every);
 // did a log come at this block?
 export const logAt = (c: { height: number; end: number; tree: TreeKind }, h: number) => h > c.height && h <= c.end && (h - c.height) % c.tree.every === 0;
+export type Cooked = { id: string; by: string; sit: string; height: number; landed: number; catch: Catch; burnt: boolean; heal: number };
 export type Kept = { id: string; by: string; sit: string; height: number; at: number; spot: { x: number; y: number }; catch: Catch; nth: number; landed: number };
 export type Coast = {
   sittings: Sitting[]; kept: Kept[]; xpOf: (who: string, at?: number) => number; fishers: string[];
   choppings: Chopping[]; wcXpOf: (who: string, at?: number) => number; logsOf: (who: string, at?: number) => number; choppers: string[];
+  cooked: Cooked[]; cookXpOf: (who: string, at?: number) => number; cooks: string[];
+  // fish cooked by someone by a height (not burnt), in the order they were cooked
+  foodOf: (who: string, at?: number) => Cooked[];
 };
 
 // Every sitting and every kept fish that checks out, and everyone's experience, worked out in the
@@ -118,11 +143,23 @@ export async function coast(sits: Rec[], keeps: Rec[], block: (h: number) => Pro
   type Ev = { h: number; kind: 0 | 1; s?: Sitting; k?: Rec };
   const events: Ev[] = [...all.map((s): Ev => ({ h: s.height, kind: 0, s })), ...keeps.filter(k => !k.pending && k.author).map((k): Ev => ({ h: k.height, kind: 1, k }))]
     .sort((a, b) => a.h - b.h || a.kind - b.kind || (a.s?.id ?? a.k!.id).localeCompare(b.s?.id ?? b.k!.id));
-  const kept: Kept[] = [], seen = new Set<string>();
+  const kept: Kept[] = [], cooked: Cooked[] = [], seen = new Set<string>();
+  const cookXpOf = (who: string, at = tip) => { let xp = 0; for (const c of cooked) if (c.by === who && c.landed <= at && !c.burnt) xp += XP_COOK[rarity(c.catch.species)]; return xp; };
   for (const e of events) {
     if (e.s) { e.s.valid = levelFor(xpOf(e.s.by, e.h)) >= levelNeeded(e.s.spot.x, e.s.spot.y); continue; }
     const k = e.k!, p = parseKeep(k.text), s = p && byId.get(p.sit);
     if (!p || !s || !s.valid || s.by !== k.author!.toLowerCase() || k.height > s.end + KEEP_WITHIN) continue;
+    // cooking first, at the level you had before this post
+    const lvl = levelFor(cookXpOf(s.by, k.height - 1)), landedAt = p.cook.length ? await block(k.height).catch(() => null) : null;
+    for (const h of p.cook) {
+      if (!landedAt || h <= s.height || h > s.end || k.height <= h || seen.has(`${s.id}:${h}`)) continue;
+      const b = await block(h).catch(() => null), hb = await block(hourStart(h)).catch(() => null);
+      if (!b || !hb) continue;
+      const c = await castAt(s, h, b, hb);
+      if (!c || c.species.junk) continue;
+      seen.add(`${s.id}:${h}`);
+      cooked.push({ id: k.id, by: s.by, sit: s.id, height: h, landed: k.height, catch: c, burnt: await burns(landedAt.hash, s.id, h, lvl), heal: healOf(c.cm) });
+    }
     for (const h of p.heights) {
       if (h <= s.height || h > s.end || k.height <= h || seen.has(`${s.id}:${h}`)) continue;
       const b = await block(h).catch(() => null), hb = await block(hourStart(h)).catch(() => null);
@@ -136,7 +173,8 @@ export async function coast(sits: Rec[], keeps: Rec[], block: (h: number) => Pro
   }
   const counts = new Map<string, number>();
   for (const k of kept) { const n = (counts.get(k.catch.species.name) ?? 0) + 1; counts.set(k.catch.species.name, n); k.nth = n; }
-  return { sittings: all, kept, xpOf, fishers: [...new Set(all.filter(s => s.valid).map(s => s.by))], choppings: wood, wcXpOf, logsOf, choppers: [...new Set(wood.filter(c => c.valid).map(c => c.by))] };
+  const foodOf = (who: string, at = tip) => cooked.filter(c => c.by === who && !c.burnt && c.landed <= at);
+  return { sittings: all, kept, xpOf, fishers: [...new Set(all.filter(s => s.valid).map(s => s.by))], choppings: wood, wcXpOf, logsOf, choppers: [...new Set(wood.filter(c => c.valid).map(c => c.by))], cooked, cookXpOf, cooks: [...new Set(cooked.map(c => c.by))], foodOf };
 }
 
 // The boards: the first of each species and the biggest of each, and the biggest of all

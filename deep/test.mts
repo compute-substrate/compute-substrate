@@ -170,6 +170,16 @@ const logs: R.Logs = (_w, h) => (h >= 9000 ? 75 : 25);
 const tg = [goRec(100, 8000, alice), goRec(101, 8100, alice), goRec(102, 9100, alice), goRec(103, 9200, alice), goRec(104, 9300, alice)];
 const tf = R.torchesFor(tg, logs);
 ok(tg.map(g => tf.get(g.id.toLowerCase())).join() === "2,0,3,2,0", `${TORCH_LOGS} logs a torch; each going-down takes what it can, and what's taken is gone`);
+// food: fish cooked at Stillwater, eaten with Q, best first; goings-down before FOOD_FROM keep their draughts
+const fedRun = start("fed", EMPTY, 1, { food: [3, 8, 5] }); fedRun.hp = 2; step(fedRun, "q");
+ok(fedRun.hp === 10 && fedRun.food.join() === "5,3", "eating takes the most filling fish first");
+const { MAX_FOOD } = await import("./src/dungeon.ts");
+const dishes: R.Food = (_w, h) => Array.from({ length: h >= R.FOOD_FROM + 200 ? 10 : 4 }, (_, i) => ({ sit: "0xs", height: i, heal: 3 + (i % 5) }));
+const fg = [goRec(200, R.FOOD_FROM - 1, alice), goRec(201, R.FOOD_FROM + 10, alice), goRec(202, R.FOOD_FROM + 300, alice), goRec(203, R.FOOD_FROM + 301, alice)];
+const ff = R.foodFor(fg, dishes);
+ok(!ff.has(fg[0].id.toLowerCase()) && ff.get(fg[1].id.toLowerCase())!.length === 4 && ff.get(fg[2].id.toLowerCase())!.length === MAX_FOOD && ff.get(fg[3].id.toLowerCase())!.length === 0, "each going-down takes what's cooked and not yet taken, up to six");
+const oldGo = await R.startOf(goRec(204, R.FOOD_FROM - 1, alice), block, fish(35), 0, [9]), newGo = await R.startOf(goRec(205, R.FOOD_FROM, alice), block, fish(35), 0, [9]);
+ok(oldGo.draughts === 3 && !oldGo.food?.length && newGo.draughts === 0 && newGo.food?.join() === "9", "before the change, draughts as they were; after it, food");
 ok(MOVES.length === 7 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "and the small things");
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all deep checks passed");

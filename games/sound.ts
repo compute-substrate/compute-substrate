@@ -70,6 +70,8 @@ export const sound = {
   said() { tone("sine", 880, 1100, 0.08, 0.05); },
   // an axe biting into wood: a dull knock, and the crack of a log coming free
   chop() { tone("triangle", 190, 90, 0.09, 0.2); burst(900, 1.2, 0.09, 0.18); burst(2400, 2, 0.06, 0.1, 0.12); tone("square", 140, 70, 0.12, 0.05, 0.12); },
+  // fish on the fire
+  sizzle() { burst(5200, 0.7, 1.1, 0.05); burst(3400, 0.9, 0.8, 0.04, 0.25); tone("sine", 220, 180, 0.3, 0.02); },
   // a torch catching
   torch() { burst(600, 0.6, 0.5, 0.14, 0, "lowpass"); burst(3000, 0.8, 0.25, 0.05, 0.05); },
 

@@ -77,6 +77,10 @@ const myXp = () => C?.xpOf(mine, tip) ?? 0;
 const myLevel = () => R.levelFor(myXp());
 const myWcXp = () => C?.wcXpOf(mine, tip) ?? 0;
 const myWcLevel = () => R.levelFor(myWcXp());
+const myCookXp = () => C?.cookXpOf(mine, tip) ?? 0;
+const myCookLevel = () => R.levelFor(myCookXp());
+// cooked fish ready for Lamplight: what you've cooked, less what your descents took
+const foodHave = () => Math.max(0, (C?.foodOf(mine, tip).length ?? 0) - (W?.gos ?? []).filter(g => g.author?.toLowerCase() === mine).reduce((n, g) => n + (W!.deep.food.get(g.id.toLowerCase())?.length ?? 0), 0));
 const pendingSit = () => sitRecs.find(s => s.pending && s.author?.toLowerCase() === mine && R.parseSit(s.text));
 const pendingChop = () => chopRecs.find(s => s.pending && s.author?.toLowerCase() === mine && R.parseChop(s.text));
 const pending = () => pendingSit() ?? pendingChop();
@@ -102,7 +106,8 @@ function people(): Person[] {
 
 // the levels in the corner of the scene
 function hud() {
-  for (const [xp, badge, track, row] of [[myXp(), "hudlevel", "hudbar", "hudfish"], [myWcXp(), "wclevel", "wcbar", "hudwood"]] as const) {
+  $("hudcook").hidden = !myCookXp();
+  for (const [xp, badge, track, row] of [[myXp(), "hudlevel", "hudbar", "hudfish"], [myWcXp(), "wclevel", "wcbar", "hudwood"], [myCookXp(), "cklevel", "ckbar", "hudcook"]] as const) {
     const l = R.levelFor(xp), lo = R.xpForLevel(l), hi = R.xpForLevel(l + 1);
     $(badge).textContent = String(l);
     ($(track) as HTMLElement).style.width = l >= 99 ? "100%" : `${((xp - lo) / (hi - lo)) * 100}%`;
@@ -131,13 +136,26 @@ async function castsOf(s: R.Sitting, from: number, to: number) {
 const treeSaid = (k: TreeKind) => k.name === "birch" ? "Quick to fell, and good for a start." : k.name === "oak" ? "Slow and steady, and worth the work." : k.name === "willow" ? "By the water. Soft wood, and plenty of it." : "Old and dark and very slow. The best wood there is.";
 const torchSaid = (n: number) => n ? `That's ${n} torch${n === 1 ? "" : "es"} for Lamplight.` : `Every ${TORCH_LOGS} logs make a torch for Lamplight.`;
 
-let shownLevel = 0, shownWc = 0;
+let shownLevel = 0, shownWc = 0, shownCook = 0;
 async function update() {
   scene.setPeople(people()); hud();
   const lvl = myLevel(), wl = myWcLevel();
   if (shownLevel && lvl > shownLevel && !haulOpen) { floatUp([[`Fishing level ${lvl}`, "lvl"]]); sound.level(); }
   if (shownWc && wl > shownWc && !haulOpen) { floatUp([[`Woodcutting level ${wl}`, "lvl"]]); sound.level(); }
-  shownLevel = lvl; shownWc = wl;
+  const kl = myCookLevel();
+  if (shownCook && kl > shownCook && !haulOpen) { floatUp([[`Cooking level ${kl}`, "lvl"]]); sound.level(); }
+  shownLevel = lvl; shownWc = wl; shownCook = kl;
+  // fish you put on the fire, once the post is in: cooked or burnt, over your head
+  const mineCooked = (C?.cooked ?? []).filter(c => c.by === mine), upto = +(store.get("coast.cookedupto") ?? -1);
+  const fresh = upto < 0 ? [] : mineCooked.filter(c => c.landed > upto);
+  if (mineCooked.length) store.set("coast.cookedupto", String(Math.max(upto, ...mineCooked.map(c => c.landed))));
+  else if (upto < 0) store.set("coast.cookedupto", "0");
+  if (fresh.length && !haulOpen) {
+    scene.cook(); sound.sizzle();
+    const ok = fresh.filter(c => !c.burnt), burnt = fresh.length - ok.length;
+    const xp = ok.reduce((n, c) => n + R.XP_COOK[rarity(c.catch.species)], 0);
+    floatUp([[ok.length ? `${ok.length} fish cooked` : "Burnt", ok.length ? "fish uncommon" : "fish junk"], ...(burnt && ok.length ? [[`${burnt} burnt`, "fish junk"] as [string, string]] : []), ...(xp ? [[`+${num(xp)} xp`, "xp"] as [string, string]] : [])]);
+  }
   const s = mySitting(), c = myChopping(), p = pending();
   // a haul waiting: casts you haven't seen, from a sitting you can still keep from
   if (s && !haulOpen && tip > seenOf(s) + 3 && tip <= s.end + R.KEEP_WITHIN && seenOf(s) < s.end) {
@@ -212,8 +230,9 @@ async function update() {
     const c = now.c!, same = C!.kept.filter(x => x.catch.species.name === c.species.name);
     const best = same.reduce((m, x) => Math.max(m, x.catch.cm), 0);
     const note = c.specimen ? "A specimen." : !same.length ? "Nobody has kept one yet." : best && c.cm > best ? "Bigger than any kept so far." : `${cap(rarity(c.species))}.`;
-    bar(`catch${now.h}`, `<img class="fishpic" src="${fishImage(c.species.name, sizeOf(c))}" alt=""><div class="text"><b>${esc(cap(a(c.species.name)))}, ${cm(c.cm)}.</b> <span>${note}</span></div><button class="quiet" id="letgo">Let it go</button><button id="keep">Keep it, the ${R.ordinal(same.length + 1)} ever</button>`);
+    bar(`catch${now.h}`, `<img class="fishpic" src="${fishImage(c.species.name, sizeOf(c))}" alt=""><div class="text"><b>${esc(cap(a(c.species.name)))}, ${cm(c.cm)}.</b> <span>${note}</span></div><button class="quiet" id="letgo">Let it go</button><button class="quiet" id="cookit">Cook it</button><button id="keep">Keep it, the ${R.ordinal(same.length + 1)} ever</button>`);
     $("letgo").onclick = () => { decide(`${s!.id}:${now.h}`); update(); };
+    $("cookit").onclick = () => keep(s!, [], true, [now.h]);
     $("keep").onclick = () => keep(s!, [now.h]);
   } else {
     bar(`wait`, `<div class="text"><b>Fishing ${esc(WATER_NAME[waterOf(R.world, s!.spot.x, s!.spot.y)])}.</b></div>`);
@@ -221,13 +240,14 @@ async function update() {
   // the pack: what bit this time, and the time left
   const bites = casts.filter(x => x.c && !x.c.species.junk).length;
   const best = casts.find(x => x.c && !x.c.species.junk)?.c;
-  showPack([slot(best ? `<img src="${fishImage(best.species.name, 0.6)}" alt="">` : FISH_ICON, bites, "Fish in the last hour")], s!.end, s!.height);
+  showPack([slot(best ? `<img src="${fishImage(best.species.name, 0.6)}" alt="">` : FISH_ICON, bites, "Fish in the last hour"), slot(FOOD_ICON, foodHave(), "Cooked fish for Lamplight")], s!.end, s!.height);
   drawLog({ sit: s!.id, casts: casts.filter(x => x !== now) });
 }
 // ── the pack, in the corner: what you've got this time, and a clock for the time left ──
 const px = (rows: string[], pal: Record<string, string>) => `<svg viewBox="0 0 ${rows[0].length} ${rows.length}" shape-rendering="crispEdges" aria-hidden="true">${rows.flatMap((r, y) => [...r].map((c, x) => c === "." ? "" : `<rect x="${x}" y="${y}" width="1" height="1" fill="${pal[c]}"/>`)).join("")}</svg>`;
 const LOG_ICON = px(["..........", "..........", ".bbbbbbbo.", "bBBBBBBBoy", "bBbBBbBBoy", "bBBBBBBBoy", ".bbbbbbbo.", ".........."], { b: "#5b3e2b", B: "#7a5232", o: "#c9a36a", y: "#e6c98f" });
 const TORCH_ICON = px(["...r...", "..ryr..", "..ryyr.", "..ryr..", "...b...", "...b...", "...b...", "...b...", "...b..."], { r: "#f08436", y: "#f8d35e", b: "#6b4a30" });
+const FOOD_ICON = px(["..........", "...ddd....", "..dbbbd.d.", ".dbbwbbdd.", ".dbbbbbdd.", "..dbbbd.d.", "...ddd....", "pppppppppp", ".pppppppp."], { d: "#6b3a1c", b: "#b0652e", w: "#f3e2b8", p: "#c9d0d4" });
 const FISH_ICON = px([".........", "..sss..s.", ".sssss.ss", "sesssssss", ".sssss.ss", "..sss..s.", "........."], { s: "#9fb0b0", e: "#14232a" });
 const slot = (icon: string, n: number, title: string) => ({ icon, n, title });
 let packEnd = 0, packEndAt = 0, packWas = "", packTotal = 1;
@@ -367,12 +387,15 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
     <div class="lvl"><div class="lvlrow"><span>Fishing</span><b id="hlevel">${R.levelFor(before)}</b></div><div class="lvlbar"><i id="hbar"></i></div><p id="levelup" class="levelup" aria-live="polite"></p></div>
     <div class="catches" id="catches"></div>
     ${rest.length || junk ? `<p class="more">${rest.length ? `And ${rest.length} more: ${esc(restSaid)}.` : ""}${junk ? ` And ${junk} bit${junk === 1 ? "" : "s"} of junk.` : ""}</p>` : ""}
+    ${fish.length ? `<p class="more">Pick the ones to keep. The rest go on the fire, food for Lamplight.</p>` : ""}
     <div class="haulfoot" id="haulfoot"><button class="quiet" id="letrest">${fish.length ? "Let them all go" : "Back to the water"}</button>${fish.length ? `<button id="keepsel"></button>` : ""}</div>
   </div>`;
   $("haul").hidden = false;
   requestAnimationFrame(() => $("haul").classList.add("on"));
   const keepBtn = $("keepsel") as HTMLButtonElement | null;
-  const label = () => { if (keepBtn) { keepBtn.textContent = pick.size ? `Keep ${pick.size} (one post)` : "Pick what to keep"; keepBtn.disabled = !pick.size; } };
+  // what goes on the fire: everything not picked, the biggest first (as many as one post holds)
+  const toCook = () => fish.filter(x => !pick.has(x.h)).sort((p, q) => q.c!.cm - p.c!.cm).slice(0, R.MAX_KEEP - pick.size).map(x => x.h);
+  const label = () => { if (keepBtn) { const k = pick.size, c = toCook().length; keepBtn.textContent = k && c ? `Keep ${k}, cook ${c}` : k ? `Keep ${k}` : `Cook all ${c}`; keepBtn.disabled = !k && !c; } };
   label();
   // the numbers count up, the bar fills, a level at a time
   const fishN = fish.length, castsN = to - from, wait = still ? 0 : 450, dur = still ? 1 : 1700;
@@ -405,7 +428,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
   $("haulfoot").style.animationDelay = still ? "0ms" : `${wait + dur * 0.6 + shown.length * 110 + 200}ms`;
   const done = () => { setSeen(s, to); for (const x of fish) decide(`${s.id}:${x.h}`); closeHaul(); };
   $("letrest").onclick = done;
-  if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "Keeping…"; if (await keep(s, [...pick], false)) done(); else label(); };
+  if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "One moment…"; if (await keep(s, [...pick], false, toCook())) done(); else label(); };
 }
 const unlock = (l: number) => l === 99 ? " You've mastered fishing." : l === R.WATER_LEVEL[REEDS] ? " The reed bed is open to you." : l === R.WATER_LEVEL[LEDGE] ? " The rock ledge is open to you." : l === R.WATER_LEVEL[OPEN] ? " Open water is yours to fish." : l === 99 ? " The most anyone can be." : "";
 // logs that came in while you were away: counted up, a level at a time, and what they make below
@@ -467,14 +490,14 @@ async function goTo(topic: string, text: string) {
   finally { sitting = false; }
   await refresh();
 }
-async function keep(s: R.Sitting, heights: number[], refreshAfter = true): Promise<boolean> {
-  say("Keeping…");
+async function keep(s: R.Sitting, heights: number[], refreshAfter = true, cook: number[] = []): Promise<boolean> {
   try {
-    await write(R.KEEP, R.keepText(s.id, heights.slice(0, R.MAX_KEEP)));
-    for (const h of heights) decide(`${s.id}:${h}`);
+    await write(R.KEEP, R.cookText(s.id, heights.slice(0, R.MAX_KEEP), cook.slice(0, R.MAX_KEEP - heights.length)));
+    for (const h of [...heights, ...cook]) decide(`${s.id}:${h}`);
     sound.kept();
-    if (refreshAfter) { const c = await R.castWith(s, heights[0], block).catch(() => null); if (c) floatUp([[`+${num(R.XP_KEEP[rarity(c.species)])} xp`, "xp big"]]); }
-    say(heights.length > 1 ? "Kept. They're yours for good, in a minute or two." : "Kept. It's yours for good, in a minute or two.");
+    if (refreshAfter && heights.length) { const c = await R.castWith(s, heights[0], block).catch(() => null); if (c) floatUp([[`+${num(R.XP_KEEP[rarity(c.species)])} xp`, "xp big"]]); }
+    if (cook.length) scene.cook();
+    say("");
     if (refreshAfter) await refresh();
     return true;
   } catch (e: any) { await trouble(e); return false; }
@@ -511,6 +534,10 @@ function drawTab() {
     const cutters = (C?.choppers ?? []).map(f => ({ f, xp: C!.wcXpOf(f, tip), logs: C!.logsOf(f, tip) })).sort((x, y) => y.xp - x.xp);
     $("tabview").innerHTML = cutters.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Logs</th></tr></thead><tbody>${cutters.map((x, i) =>
       `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${num(x.logs)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has chopped a tree yet. The birches by the fire are a good place to start.</p>`;
+  } else if (tab === "cooking") {
+    const cooks = (C?.cooks ?? []).map(f => ({ f, xp: C!.cookXpOf(f, tip), n: C!.cooked.filter(c => c.by === f && !c.burnt).length, burnt: C!.cooked.filter(c => c.by === f && c.burnt).length })).sort((x, y) => y.xp - x.xp);
+    $("tabview").innerHTML = cooks.length ? `<table><thead><tr><th>#</th><th class="l">Name</th><th>Level</th><th>Experience</th><th>Cooked</th><th>Burnt</th></tr></thead><tbody>${cooks.map((x, i) =>
+      `<tr${x.f === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${esc(Who(x.f))}</td><td class="lvlcell">${R.levelFor(x.xp)}</td><td>${num(x.xp)}</td><td>${num(x.n)}</td><td>${num(x.burnt)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nobody has cooked a fish yet. Whatever you don't keep can go on the fire.</p>`;
   } else if (tab === "biggest") {
     $("tabview").innerHTML = b.overall.length ? `<table><thead><tr><th>#</th><th class="l">Fish</th><th>Size</th><th class="l">Caught by</th><th>When</th></tr></thead><tbody>${b.overall.map((k, i) =>
       `<tr${k.by === mine ? ` class="me"` : ""}>${rank(i)}<td class="l name">${pic(k.catch.species.name, sizeOf(k.catch))}${esc(cap(k.catch.species.name))}${k.catch.specimen ? ` <span class="tag">specimen</span>` : ""}</td><td>${cm(k.catch.cm)}</td><td class="l name">${esc(Who(k.by))}</td><td>${day(k.at)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Nothing kept yet. The biggest of everything is still out there.</p>`;
@@ -530,7 +557,7 @@ const HELLO = {
   steps: [
     ["Pick a spot", "Tap the water near the shore to fish, or a tree to chop. The shallows and the birches are open to everyone; the rest opens as your levels grow."],
     ["Stay for an hour, or the night", "Every couple of minutes you cast, or every few a log comes free, even with this page closed. Getting started takes a minute or two."],
-    ["Come back to your haul", "Keep the best and let the rest go. What you keep is numbered and yours for good, and your level only ever goes up."],
+    ["Come back to your haul", "Keep the best, and cook the rest on the fire: food to take down into Lamplight. What you keep is numbered and yours for good, and your levels only ever go up."],
   ] as [string, string][],
   note: "Starting is free.",
   colors: LOOK,
