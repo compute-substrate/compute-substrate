@@ -8,7 +8,7 @@ import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, FW, F
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
 import { sound } from "../../games/sound";
-import { waitBar } from "../../games/wait";
+import { waitBar, clearWait } from "../../games/wait";
 import { loadWorld, banner, type World } from "../../games/world";
 import { descend, atStairs, TORCH, type Start } from "./dungeon";
 import { keepSafe } from "../../games/keepsafe";
@@ -35,7 +35,7 @@ const owned = (id: string) => { const c = copiesOf(relicName(id)); return c === 
 const say = (t: string) => { $("said").textContent = t; };
 // writing that waits for a first-timer's free start by itself
 const LOOK = { bg: "#17151c", edge: "#3b3546", ink: "#eeebe6", muted: "#aaa5b0", accent: "#f3b45c", accentInk: "#1a140c", accentEdge: "#b97f31" };
-const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES);
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES, () => {});
 // lines from the game name people as "@0x…"
 const named = (line: string) => line.replace(/@(0x[0-9a-fA-F]{40})/g, (_, a) => who(a));
 
@@ -235,6 +235,8 @@ async function sync() {
     state = e ? (e.pending ? "ending" : hist?.returns.some(r => r.go === id) ? "home" : hist?.falls.some(f => f.go === id) ? "grave" : "down")
       : tip > g.height + R.END_WITHIN ? "late" : "down";
   }
+  // the way down is open (or nothing's opening): the next wait starts from empty
+  if (!writing && state !== "going" && state !== "opening") clearWait("go.next");
   render();
 }
 
@@ -259,8 +261,10 @@ function render() {
   const food = W?.foodNow(mine).length ?? 0, torches = W?.torchesNow(mine) ?? 0;
   const brings = [food ? `${food} cooked fish` : "", torches ? `${torches} torch${torches === 1 ? "" : "es"}` : ""].filter(Boolean);
   const prep = ` ${brings.length ? `You'll bring ${brings.join(" and ")} from Stillwater.` : "Cook fish and chop wood at Stillwater to bring food and torches down with you."}`;
-  if (state === "none") bar(`<div class="text"><b>The way down.</b> <span>One dungeon, the same for everyone. Every relic in it can only be brought up once.${prep}</span></div>${downsOnly}`);
-  else if (state === "going" || state === "opening") bar(`<div class="text"><b>The way down is opening</b>${waitBar(`go.${myGo()?.id}`)}</div>`);
+  // one loading bar from the moment you choose until it's open, whatever it takes in between
+  if (loading && writing) bar(`<div class="text"><b>${loading.label}</b>${waitBar(loading.key)}</div>`);
+  else if (state === "none") bar(`<div class="text"><b>The way down.</b> <span>One dungeon, the same for everyone. Every relic in it can only be brought up once.${prep}</span></div>${downsOnly}`);
+  else if (state === "going" || state === "opening") bar(`<div class="text"><b>The way down is opening</b>${waitBar("go.next")}</div>`);
   else if (state === "ending") bar(`<div class="text"><b>${r?.over === "out" ? "Bringing it home" : "Leaving your name"}</b>${waitBar(`end.${here?.go}`)}</div>`);
   else if (state === "home") {
     const ret = hist!.returns.find(x => x.go === here!.go.toLowerCase())!;
@@ -358,25 +362,29 @@ addEventListener("keydown", e => {
 });
 
 // ── writing: one thing at a time, so a second tap never writes twice ──
-let writing = false;
+let writing = false, loading: { label: string; key: string } | null = null;
+const loadingFor = (label: string, key: string) => { loading = { label, key }; say(""); render(); };
+const failed = (key: string) => { loading = null; clearWait(key); render(); };
 const once = <A extends any[]>(f: (...a: A) => Promise<void>) => async (...a: A) => { if (writing) return; writing = true; try { await f(...a); } finally { writing = false; } };
 const goDown = once(async (from: number) => {
-  say("Going down…");
+  loadingFor("The way down is opening", "go.next");
   try { await write(R.GO, R.goText(from)); say(""); await refresh(); }
-  catch (e: any) { await trouble(e); }
+  catch (e: any) { failed("go.next"); await trouble(e); }
 });
 const end = once(async (kind: "up" | "fell") => {
   if (!here) return;
-  say(kind === "up" ? "Bringing it home…" : "Leaving your name…");
+  const key = `end.${here.go}`;
+  loadingFor(kind === "up" ? "Bringing it home" : "Leaving your name", key);
   try { await write(kind === "up" ? R.UP : R.FELL, R.endText(kind, here.go, pack(here.parts[part()]))); say(""); await refresh(); }
-  catch (e: any) { await trouble(e); }
+  catch (e: any) { failed(key); await trouble(e); }
 });
 // going down the stairs: this floor's moves, written, and the next floor waits for the block after
 const goDownStairs = once(async () => {
   if (!here || !atStairs(here.run) || sentDown()) return;
-  say("Going down…");
+  const key = `down.${here.go}.${part()}`;
+  loadingFor(`Down to floor ${here.run.floor.depth + 1}`, key);
   try { await write(R.DOWN, R.endText("down", here.go, pack(here.parts[part()]))); say(""); sound.down(); await refresh(); }
-  catch (e: any) { await trouble(e); }
+  catch (e: any) { failed(key); await trouble(e); }
 });
 // anything the writer didn't already say: in plain words, never the raw error
 async function trouble(e: any) {

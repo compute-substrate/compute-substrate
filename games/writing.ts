@@ -24,7 +24,10 @@ export const outOf = (m: string) => /not.enough|NOT_ENOUGH/i.test(m);
 const offline = (m: string) => /fetch|network|load failed|timed? ?out|NODE_5\d\d|Doorway answered 5/i.test(m);
 const busy = (m: string) => /already spent|in mempool|conflict|missing utxo|prevout/i.test(m);
 
-export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites = "csd.welcome") {
+// While a move is on its way, the page shows one loading bar for the whole of it (a free start,
+// waiting for coins to arrive or settle, and the move itself landing), not a line per step: `quiet`
+// is told when the writer is working on something behind it, so the page can keep that bar up.
+export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites = "csd.welcome", quiet?: (on: boolean) => void) {
   let starting: Promise<void> | null = null;
   const sum = (us: { value: bigint | number | string }[]) => us.reduce((s, u) => s + BigInt(u.value), 0n);
   // what can be spent now, and what's tied up in moves still on their way
@@ -41,7 +44,7 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
   };
   // wait until there's enough for a record (or give up after `ms`), saying `line` meanwhile
   const waitFor = async (line: string, ms: number) => {
-    show(working(line));
+    if (quiet) quiet(true); else show(working(line));
     for (const end = Date.now() + ms; Date.now() < end; await sleep(6000)) { const w = await wallet(); if (w && w.now >= NEED) return true; }
     return false;
   };
@@ -84,7 +87,7 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
         }
         // a first-timer here on the web: a free start, then by itself
         if (!me.doorway && freeTries < 2) {
-          show(working("Getting your free start ready. The first time takes a minute or two"));
+          if (quiet) quiet(true); else show(working("Getting your free start ready. The first time takes a minute or two"));
           starting ??= freeStart(freeTries === 1).finally(() => { starting = null; });
           await starting; freeTries++; try { localStorage.setItem(tried, String(freeTries)); } catch {}
           if (await waitFor("Getting your free start ready. The first time takes a minute or two", 3 * 60_000)) continue;

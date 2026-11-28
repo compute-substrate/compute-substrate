@@ -16,3 +16,5 @@ export const waitBar = (key: string, expect = 120_000) => {
   return `<span class="waitbar" data-start="${s}" data-expect="${expect}" role="progressbar" aria-label="On its way"><i style="width:${(fill(s, expect) * 100).toFixed(1)}%"></i></span>`;
 };
 setInterval(() => document.querySelectorAll<HTMLElement>(".waitbar").forEach(el => { (el.firstElementChild as HTMLElement).style.width = `${(fill(+el.dataset.start!, +el.dataset.expect!) * 100).toFixed(1)}%`; }), 500);
+// forget when a wait started, once it's over (so the next one starts empty)
+export const clearWait = (key: string) => { try { localStorage.removeItem(`games.wait.${key}`); } catch {} };

@@ -15,7 +15,7 @@ import { keepSafe } from "../../games/keepsafe";
 import { makeWriter } from "../../games/writing";
 import { welcome as hello } from "../../games/welcome";
 import { sound } from "../../games/sound";
-import { waitBar } from "../../games/wait";
+import { waitBar, clearWait } from "../../games/wait";
 import { loadWorld, banner, type World } from "../../games/world";
 
 const INVITES = "csd.welcome";
@@ -34,7 +34,7 @@ const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const say = (t: string) => { $("said").textContent = t; };
 // writing that waits for a first-timer's free start by itself
 const LOOK = { bg: "#14262e", edge: "#2b4652", ink: "#eef1ec", muted: "#a9b6b4", accent: "#e8c26a", accentInk: "#1a1408", accentEdge: "#b88a32" };
-const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES);
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES, () => {});
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} } };
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const waterSaid = (w: number) => w === REEDS ? "Perch and roach, pike in the shadows, eels after dark." : w === LEDGE ? "Wrasse and coalfish off the rock; conger and ling for the patient." : w === SHALLOWS ? "Flatfish over the sand, bass at dawn and dusk." : "Herring and mackerel, cod in the cold months, and something very big, once in a while.";
@@ -177,15 +177,17 @@ async function update() {
     $("lookdone").onclick = () => { inspecting = null; update(); };
     return;
   }
-  if (sitting) { bar("sitting", `<div class="text"><b class="working">On your way</b> <span>Getting ready.</span></div>`); return; }
+  // one loading bar from the moment you choose until you're there, whatever it takes in between
+  if (sitting) { bar("sitting", `<div class="text"><b>${sittingChop ? "Getting to work" : "Settling in"}</b>${waitBar("sit.next")}</div>`); return; }
   if (p) {
     const chop = R.parseChop(p.text), sp = (R.parseSit(p.text) ?? chop)!;
     scene.focus(sp.x, sp.y); scene.pick(null);
     bar("pending", chop
-      ? `<div class="text"><b>Getting to work</b>${waitBar(`sit.${p.id}`)}</div>`
-      : `<div class="text"><b>Settling in</b>${waitBar(`sit.${p.id}`)}</div>`);
+      ? `<div class="text"><b>Getting to work</b>${waitBar("sit.next")}</div>`
+      : `<div class="text"><b>Settling in</b>${waitBar("sit.next")}</div>`);
     drawLog(null); return;
   }
+  clearWait("sit.next"); // whatever was on its way is here
   const busy = active(s) ? "fishing" : active(c) ? "chopping" : "";
   // somewhere picked: water to fish, or a tree to chop (moving on from where you are, if you're busy)
   if (picked || !busy) {
@@ -495,11 +497,12 @@ $("closemap").onclick = () => mapDlg.close();
 // ── writing ──
 const sitDown = (spot: { x: number; y: number }, hours: number) => goTo(R.SIT, R.sitText(spot.x, spot.y, hours));
 const chopDown = (spot: { x: number; y: number }, hours: number) => goTo(R.CHOP, R.chopText(spot.x, spot.y, hours));
+let sittingChop = false;
 async function goTo(topic: string, text: string) {
   if (sitting) return;
-  sitting = true; update();
+  sitting = true; sittingChop = topic === R.CHOP; say(""); update();
   try { await write(topic, text); picked = null; }
-  catch (e: any) { await trouble(e); }
+  catch (e: any) { clearWait("sit.next"); await trouble(e); }
   finally { sitting = false; }
   await refresh();
 }
