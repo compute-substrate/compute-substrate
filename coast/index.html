@@ -78,6 +78,14 @@
   .view { position: relative; }
   .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .label { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .pack { position: absolute; bottom: 62px; right: 10px; display: flex; gap: 4px; padding: 4px; border-radius: 3px; background: rgba(12,22,28,.82); box-shadow: inset 0 0 0 2px rgba(43,70,82,.9); }
+  .pack .slot { position: relative; width: 40px; height: 40px; display: grid; place-items: center; background: #0e1a1f; border-radius: 2px; box-shadow: inset 0 0 0 2px #1d313a; }
+  .pack .slot svg, .pack .slot img { width: 26px; height: 26px; image-rendering: pixelated; }
+  .pack .slot b { position: absolute; top: 1px; left: 3px; font: 800 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #f6dc96; text-shadow: 0 1px 0 #000, 1px 0 0 #000; }
+  .pack .slot.got { animation: got .35s steps(3); }
+  .pack .clock { width: auto; padding: 0 8px 0 5px; display: flex; gap: 6px; color: var(--foam); font: 800 13px -apple-system, "Segoe UI", Inter, sans-serif; font-variant-numeric: tabular-nums; }
+  .pack .clock i { width: 22px; height: 22px; border-radius: 50%; background: conic-gradient(var(--gold) var(--left), #24363e 0); box-shadow: inset 0 0 0 2px #0e1a1f; }
+  @keyframes got { 50% { transform: scale(1.18); box-shadow: inset 0 0 0 2px var(--gold); } }
   .float { position: absolute; z-index: 2; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; white-space: nowrap; font: 800 12px/1.25 -apple-system, "Segoe UI", Inter, sans-serif; color: #fff; text-shadow: 0 1px 0 #000, 1px 0 0 #000, -1px 0 0 #000, 0 -1px 0 #000; animation: rise 2.6s steps(26) forwards; }
   .float .xp { color: #f6dc96; } .float .xp.big { font-size: 15px; }
   .float .fish { color: #fff; } .float .fish.uncommon { color: #9be0a8; } .float .fish.scarce { color: #9cc6f5; } .float .fish.rare { color: #d3b5f7; } .float .fish.legendary { color: var(--gold); font-size: 15px; } .float .fish.junk { color: #c2baa8; }
@@ -240,6 +248,7 @@
       <div class="view"><canvas id="scene" aria-label="Stillwater, where you are"></canvas><div class="labels" id="labels" aria-hidden="true"></div></div>
       <div class="hud" id="hud"><div class="skill" id="hudfish"><span class="badge" id="hudlevel">1</span><span class="what">Fishing<span class="track"><i id="hudbar"></i></span></span></div><div class="skill wood" id="hudwood"><span class="badge" id="wclevel">1</span><span class="what">Woodcutting<span class="track"><i id="wcbar"></i></span></span></div></div>
       <span class="shoal" id="shoal" hidden>A shoal is in</span>
+      <div class="pack" id="pack" hidden aria-live="polite"></div>
       <button id="sound" class="soundbtn"></button><button id="openmap">Map</button>
       <div class="bar" id="bar"></div>
     </div>

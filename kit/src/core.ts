@@ -152,16 +152,18 @@ const SPLIT_MIN = 30_000_000n; // 0.3 CSD: enough for an entry with room to spar
 export function buildAppTx(utxos: Utxo[], key: CsdKey, app: AppPayload, fee: bigint): Tx {
   const sorted = [...utxos].sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0));
   const picked: Utxo[] = []; let total = 0n;
-  // a transaction needs at least one output, so take coins until there is change to send back
-  // (a coin worth exactly the fee alone would leave none, and the node refuses that)
+  // take coins until there's change worth sending back, or all of them
   for (const u of sorted) { if (total >= fee + MIN_SEND) break; picked.push(u); total += u.value; }
-  if (total <= fee) throw new Error("NOT_ENOUGH_CSD");
+  if (total < fee) throw new Error("NOT_ENOUGH_CSD");
   // Change comes back as up to four coins rather than one. The node only spends coins that are
   // already in a block, so with a single coin, writing twice before the next block would fail;
   // with a few, the next entries and resonances have a coin ready.
   const change = total - fee, parts = change >= SPLIT_MIN * 2n ? BigInt(Math.min(4, Number(change / SPLIT_MIN))) : change > 0n ? 1n : 0n;
   const outputs: TxOut[] = [];
   for (let k = 0n; k < parts; k++) outputs.push({ value: k === 0n ? change - (change / parts) * (parts - 1n) : change / parts, addr20: key.addr20 });
+  // exactly enough: a transaction needs an output, so an empty one comes back (the network takes it),
+  // rather than the last of someone's coins being stuck
+  if (!outputs.length) outputs.push({ value: 0n, addr20: key.addr20 });
   const unsigned: Tx = { version: 1, inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, scriptSig: new Uint8Array(0) })), outputs, locktime: 0, app };
   return signTx(unsigned, key);
 }

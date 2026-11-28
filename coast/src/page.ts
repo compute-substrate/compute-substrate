@@ -47,16 +47,6 @@ const block = (h: number) => {
   if (!b) { b = fetch(`${net.node}/block/height/${h}`).then(r => r.json()).then(j => { if (!j.hash) throw new Error("no block"); return { hash: String(j.hash), time: Number(j.header.time) }; }); b.catch(() => blocks.delete(h)); blocks.set(h, b); }
   return b;
 };
-const proven = new Map<string, string>();
-async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
-  const rows = await net.read(topic, { limit, check: false });
-  const todo = rows.filter(r => !r.pending && !proven.has(r.id));
-  for (let i = 0; i < todo.length; i += 6) {
-    const got = await Promise.all(todo.slice(i, i + 6).map(async r => ({ r, c: await net.check(r.id as any) })));
-    for (const { r, c } of got) if (c.ok) proven.set(r.id, c.author);
-  }
-  return rows.filter(r => r.pending || proven.has(r.id)).map(r => ({ ...r, author: (r as any).author ?? proven.get(r.id) }));
-}
 
 let W: World | null = null;
 let tip = 0, sitRecs: R.Rec[] = [], chopRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;
@@ -198,12 +188,13 @@ async function update() {
       }
     } else bar("find", `<div class="text">Tap the water near the shore to fish, or a tree to chop. <span>Either way it carries on while you're away.</span></div>`);
     if ($("stay")) $("stay").onclick = () => { picked = null; update(); };
+    if (!busy) showPack([], 0);
     drawLog(null);
     return;
   }
   if (busy === "chopping") return chopping(c!);
   scene.focus(s!.spot.x, s!.spot.y); scene.pick(null);
-  const last = Math.min(tip, s!.end), left = s!.end - tip;
+  const last = Math.min(tip, s!.end);
   const casts = await castsOf(s!, Math.max(s!.height, last - 30), last);
   setSeen(s!, last); // you're watching
   if (lastBlockSeen && last > lastBlockSeen) {
@@ -217,7 +208,6 @@ async function update() {
   lastBlockSeen = last;
   const open = casts.filter(x => x.c && !x.c.species.junk && !isKept(s!.id, x.h) && !decided.has(`${s!.id}:${x.h}`));
   const now = open[0];
-  const leftSaid = left > 0 ? `${left} cast${left === 1 ? "" : "s"} left, about ${hoursSaid(left)}` : "that was the last cast";
   if (now) {
     const c = now.c!, same = C!.kept.filter(x => x.catch.species.name === c.species.name);
     const best = same.reduce((m, x) => Math.max(m, x.catch.cm), 0);
@@ -226,16 +216,45 @@ async function update() {
     $("letgo").onclick = () => { decide(`${s!.id}:${now.h}`); update(); };
     $("keep").onclick = () => keep(s!, [now.h]);
   } else {
-    const latest = casts[0];
-    const said = !latest ? "Your line is in." : latest.c ? `${cap(a(latest.c.species.name))} on the last cast.` : "Nothing on the last cast.";
-    bar(`wait${last}`, `<div class="text">${esc(said)} <span>${cap(leftSaid)}.</span></div>`);
+    bar(`wait`, `<div class="text"><b>Fishing ${esc(WATER_NAME[waterOf(R.world, s!.spot.x, s!.spot.y)])}.</b></div>`);
   }
+  // the pack: what bit this time, and the time left
+  const bites = casts.filter(x => x.c && !x.c.species.junk).length;
+  const best = casts.find(x => x.c && !x.c.species.junk)?.c;
+  showPack([slot(best ? `<img src="${fishImage(best.species.name, 0.6)}" alt="">` : FISH_ICON, bites, "Fish in the last hour")], s!.end, s!.height);
   drawLog({ sit: s!.id, casts: casts.filter(x => x !== now) });
 }
+// ── the pack, in the corner: what you've got this time, and a clock for the time left ──
+const px = (rows: string[], pal: Record<string, string>) => `<svg viewBox="0 0 ${rows[0].length} ${rows.length}" shape-rendering="crispEdges" aria-hidden="true">${rows.flatMap((r, y) => [...r].map((c, x) => c === "." ? "" : `<rect x="${x}" y="${y}" width="1" height="1" fill="${pal[c]}"/>`)).join("")}</svg>`;
+const LOG_ICON = px(["..........", "..........", ".bbbbbbbo.", "bBBBBBBBoy", "bBbBBbBBoy", "bBBBBBBBoy", ".bbbbbbbo.", ".........."], { b: "#5b3e2b", B: "#7a5232", o: "#c9a36a", y: "#e6c98f" });
+const TORCH_ICON = px(["...r...", "..ryr..", "..ryyr.", "..ryr..", "...b...", "...b...", "...b...", "...b...", "...b..."], { r: "#f08436", y: "#f8d35e", b: "#6b4a30" });
+const FISH_ICON = px([".........", "..sss..s.", ".sssss.ss", "sesssssss", ".sssss.ss", "..sss..s.", "........."], { s: "#9fb0b0", e: "#14232a" });
+const slot = (icon: string, n: number, title: string) => ({ icon, n, title });
+let packEnd = 0, packEndAt = 0, packWas = "", packTotal = 1;
+function showPack(items: { icon: string; n: number; title: string }[], end: number, from = end - R.MAX_HOURS * R.SIT_BLOCKS) {
+  packTotal = Math.max(1, (end - from) * 2);
+  const el = $("pack");
+  if (!items.length) { el.hidden = true; packEnd = 0; return; }
+  el.hidden = false;
+  if (end !== packEnd || Math.abs(Date.now() + (end - tip) * 120_000 - packEndAt) > 5 * 60_000) packEndAt = Date.now() + Math.max(0, end - tip) * 120_000;
+  packEnd = end;
+  const key = items.map(i => i.n).join(",");
+  el.innerHTML = `<div class="slot clock" title="Time left"><i></i><span id="packclock"></span></div>${items.map((i, k) => `<div class="slot${packWas && packWas.split(",")[k] !== String(i.n) ? " got" : ""}" title="${esc(i.title)}">${i.icon}<b>${num(i.n)}</b></div>`).join("")}`;
+  packWas = key;
+  tickClock();
+}
+// the time left, ticking down between blocks (a block is about two minutes)
+function tickClock() {
+  const el = document.getElementById("packclock"); if (!el) return;
+  const ms = Math.max(0, packEndAt - Date.now()), m = Math.ceil(ms / 60_000), total = packTotal;
+  el.textContent = m ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}` : "Done";
+  (el.previousElementSibling as HTMLElement).style.setProperty("--left", `${Math.min(100, (m / total) * 100)}%`);
+}
+setInterval(tickClock, 15_000);
 // chopping, while you watch: a log every few blocks, rising over your head
 function chopping(c: R.Chopping) {
   scene.focus(c.spot.x, c.spot.y); scene.pick(null);
-  const last = Math.min(tip, c.end), left = c.end - tip;
+  const last = Math.min(tip, c.end);
   setSeen(c, last);
   if (lastWoodSeen && last > lastWoodSeen) {
     const got: number[] = []; for (let h = lastWoodSeen + 1; h <= last; h++) if (R.logAt(c, h)) got.push(h);
@@ -243,8 +262,8 @@ function chopping(c: R.Chopping) {
     if (got.length) { scene.bite(); sound.chop(); }
   }
   lastWoodSeen = last;
-  const now = R.logsBy(c, last), next = c.tree.every - ((last - c.height) % c.tree.every);
-  bar(`chop${last}`, `<div class="text"><b>Chopping ${esc(a(c.tree.name))}.</b> <span>${now ? `${now} log${now === 1 ? "" : "s"} so far. ` : ""}${left > 0 ? `The next in about ${hoursSaid(next)}. ${cap(hoursSaid(left))} left.` : "That was the last of it."} ${torchSaid(torchesHave())}</span></div>`);
+  bar("chop", `<div class="text"><b>Chopping ${esc(a(c.tree.name))}.</b></div>`);
+  showPack([slot(LOG_ICON, R.logsBy(c, last), "Logs this time"), slot(TORCH_ICON, torchesHave(), "Torches for Lamplight")], c.end, c.height);
   $("log").innerHTML = "";
 }
 function drawLog(h: { sit: string; casts: { h: number; c: Catch | null }[] } | null) {
@@ -398,7 +417,7 @@ function openWoodHaul(c: R.Chopping, from: number, to: number) {
     <h2>${esc(cap(a(c.tree.name)))}, ${hoursSaid(to - from)}</h2>
     <div class="tally"><div><b id="tcasts">0</b><span>logs</span></div><div><b id="tbites">${torchesHave()}</b><span>torches' worth</span></div><div><b id="txp">0</b><span>experience</span></div></div>
     <div class="lvl"><div class="lvlrow"><span>Woodcutting</span><b id="hlevel">${R.levelFor(before)}</b></div><div class="lvlbar"><i id="hbar"></i></div><p id="levelup" class="levelup" aria-live="polite"></p></div>
-    <p class="more">${esc(torchSaid(torchesHave()))} Bring up to three down with you, and light one when your lamp runs low.</p>
+    <p class="more">${esc(torchSaid(torchesHave()))}</p>
     <div class="haulfoot" id="haulfoot" style="animation-delay:${still ? 0 : 1900}ms"><button id="letrest">Back to the woods</button></div>
   </div>`;
   $("haul").hidden = false;

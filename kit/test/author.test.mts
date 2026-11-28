@@ -27,4 +27,12 @@ const swapped: Tx = { ...funding, outputs: [funding.outputs[0], { value: 100_000
 let why = "";
 try { await lightClient("http://n", { fetch: serve(swapped) }).authorOf(forged); } catch (e: any) { why = String(e.message); }
 ok(why.startsWith("BAD_PROOF"), "a swapped coin is refused");
+// the last coins, exactly a record's worth: spendable, with an empty output back (a transaction needs one)
+{
+  const exact = buildAppTx([{ txid: fundingId, vout: 2, value: 12_500_000n }, { txid: fundingId, vout: 3, value: 12_500_000n }], alice, { kind: "propose", domain: "t", payloadHash: new Uint8Array(32), uri: "last", expiresEpoch: 1n }, 25_000_000n);
+  if (exact.inputs.length !== 2 || exact.outputs.length !== 1 || exact.outputs[0].value !== 0n) throw new Error("exactly enough should spend both coins, with one empty output");
+  let threw = false; try { buildAppTx([{ txid: fundingId, vout: 2, value: 24_999_999n }], alice, { kind: "propose", domain: "t", payloadHash: new Uint8Array(32), uri: "x", expiresEpoch: 1n }, 25_000_000n); } catch { threw = true; }
+  if (!threw) throw new Error("less than a record's worth should still refuse");
+  console.log("ok   exactly a record's worth can be spent");
+}
 console.log(failures ? `\n${failures} failed` : "\nall passed"); process.exit(failures ? 1 : 0);
