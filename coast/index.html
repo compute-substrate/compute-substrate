@@ -50,6 +50,26 @@
   #said:empty { display: none; }
   #said button { background: none; color: inherit; padding: 0; text-decoration: underline; font-weight: 500; font-size: 13px; }
 
+  /* names and speech over the water */
+  .view { position: relative; }
+  .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .label { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .label .who { font: 700 11px -apple-system, "Segoe UI", Inter, sans-serif; color: #fff; text-shadow: 0 1px 0 #000, 0 0 3px rgba(0,0,0,.8); white-space: nowrap; }
+  .label .bubble { max-width: 210px; padding: 5px 9px; border-radius: 3px; background: #f4efe2; color: #1b2427; font: 600 12px/1.35 -apple-system, "Segoe UI", Inter, sans-serif; box-shadow: 0 0 0 2px #1b2427; position: relative; text-align: center; animation: say .25s steps(3); }
+  .label .bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -4px; border: 4px solid transparent; border-top-color: #1b2427; }
+  @keyframes say { from { transform: scale(.6); opacity: 0; } }
+  /* the talk under the water */
+  .talk { margin-top: 18px; background: var(--sea); color: var(--foam); border-radius: 3px; box-shadow: 0 0 0 2px #0a1317, inset 0 0 0 2px #2b4652; padding: 6px; }
+  #talklog { list-style: none; margin: 0; padding: 8px 10px; max-height: 190px; overflow-y: auto; font-size: 14px; line-height: 1.45; }
+  #talklog li { padding: 2px 0; overflow-wrap: anywhere; }
+  #talklog li b { margin-right: 6px; }
+  #talklog li.pending { opacity: .6; }
+  #talklog li.quiet { color: #9fb0b0; }
+  #talkform { display: flex; gap: 6px; padding: 6px; border-top: 2px solid #1d313a; }
+  #talkin { flex: 1; min-width: 0; background: #0e1a1f; color: var(--foam); border: 0; border-radius: 2px; padding: 9px 10px; font: 14px -apple-system, "Segoe UI", Inter, sans-serif; box-shadow: inset 0 0 0 2px #1d313a; }
+  #talkin:focus { outline: none; box-shadow: inset 0 0 0 2px var(--gold); }
+  #talkform button { border-radius: 2px; background: var(--gold); color: #1a1408; font-weight: 800; box-shadow: inset 0 -3px 0 #b88a32; }
+
   /* the haul: coming back to the water. Drawn like the game: flat colours, square edges, a
      pixel border, steps instead of smooth glows */
   .px { box-shadow: 0 0 0 2px #0a1317, inset 0 0 0 2px #2b4652; border-radius: 3px; }
@@ -148,13 +168,17 @@
   <section id="game">
     <header><h1>Stillwater</h1><a href="#records">Hiscores</a></header>
     <div class="stage">
-      <canvas id="scene" aria-label="Stillwater, where you are"></canvas>
+      <div class="view"><canvas id="scene" aria-label="Stillwater, where you are"></canvas><div class="labels" id="labels" aria-hidden="true"></div></div>
       <div class="hud" id="hud"><span class="badge" id="hudlevel">1</span><span class="what">Fishing<span class="track"><i id="hudbar"></i></span></span></div>
       <button id="openmap">Map</button>
       <div class="bar" id="bar"></div>
     </div>
     <p id="said" aria-live="polite"></p>
     <ul id="log"></ul>
+    <section class="talk" aria-label="Talk at the water">
+      <ul id="talklog"></ul>
+      <form id="talkform"><input id="talkin" maxlength="140" autocomplete="off" placeholder="Say something to everyone at the water"><button>Say</button></form>
+    </section>
     <p id="keepsafe" class="keepsafe" hidden></p>
   </section>
   <section id="recordsview" hidden>

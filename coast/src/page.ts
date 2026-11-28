@@ -49,17 +49,17 @@ async function readChecked(topic: string, limit: number): Promise<R.Rec[]> {
   return rows.filter(r => r.pending || proven.has(r.id)).map(r => ({ ...r, author: (r as any).author ?? proven.get(r.id) }));
 }
 
-let tip = 0, sitRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], C: R.Coast | null = null;
+let tip = 0, sitRecs: R.Rec[] = [], keepRecs: R.Rec[] = [], sayRecs: R.Rec[] = [], C: R.Coast | null = null;
 let picked: { x: number; y: number } | null = null;
 const scene = createScene($("scene") as HTMLCanvasElement, R.world);
 
 async function refresh() {
   try {
     tip = (await net.api.tip()).height;
-    const [s, k] = await Promise.all([readChecked(R.SIT, 800), readChecked(R.KEEP, 1500)]);
-    sitRecs = s; keepRecs = k;
+    const [s, k, t] = await Promise.all([readChecked(R.SIT, 800), readChecked(R.KEEP, 1500), readChecked(R.SAY, 60)]);
+    sitRecs = s; keepRecs = k; sayRecs = t.filter(r => r.author && R.parseSay(r.text));
     C = await R.coast(s, k, block, tip);
-    await update(); drawTab();
+    await update(); drawTab(); drawTalk();
     keepSafe($("keepsafe"), me, { who: "Your fisher", game: "Stillwater", file: "stillwater-fisher.txt", show: myXp() > 0 });
   } catch { say("Couldn't reach the network just now. It tries again by itself."); }
 }
@@ -74,9 +74,9 @@ function people(): Person[] {
   const out: Person[] = [];
   for (const s of C?.sittings ?? []) if (s.valid && s.end >= tip && s.height < tip) {
     const latest = C!.sittings.filter(x => x.by === s.by && x.valid).sort((x, y) => y.height - x.height)[0];
-    if (latest === s) out.push({ spot: s.spot, self: s.by === mine, color: s.by === mine ? [216, 72, 58] as any : tintRGB(s.by) });
+    if (latest === s) out.push({ key: s.by, spot: s.spot, self: s.by === mine, color: s.by === mine ? [216, 72, 58] as any : tintRGB(s.by) });
   }
-  const p = pendingSit(); if (p) { const sp = R.parseSit(p.text)!; out.push({ spot: { x: sp.x, y: sp.y }, self: true, color: [216, 72, 58] as any }); }
+  const p = pendingSit(); if (p) { const sp = R.parseSit(p.text)!; out.splice(0, out.length, ...out.filter(x => !x.self)); out.push({ key: mine, spot: { x: sp.x, y: sp.y }, self: true, color: [216, 72, 58] as any }); }
   return out;
 }
 
@@ -163,6 +163,41 @@ function drawLog(h: { sit: string; casts: { h: number; c: Catch | null }[] } | n
     return `<li class="r-${rarity(c.species)}"><b>${esc(cap(a(c.species.name)))}</b>, ${cm(c.cm)}${fate}</li>`;
   }).join("");
 }
+
+// ── names and words: over each fisher, and the talk under the water ──
+const SAY_SHOWN = 15; // blocks a thing said stays over whoever said it (about half an hour)
+const lastSaid = (who: string) => sayRecs.filter(r => r.author!.toLowerCase() === who && (r.pending || r.height > tip - SAY_SHOWN)).sort((a, b) => (b.pending ? 1e12 : b.height) - (a.pending ? 1e12 : a.height))[0];
+const labels = new Map<string, HTMLElement>();
+function drawLabels() {
+  const over = $("labels"), seen = new Set<string>();
+  for (const h of scene.heads()) {
+    if (h.x < -0.05 || h.x > 1.05 || h.y < -0.1 || h.y > 1.1) continue;
+    seen.add(h.key);
+    let el = labels.get(h.key);
+    if (!el) { el = document.createElement("div"); el.className = "label"; over.appendChild(el); labels.set(h.key, el); }
+    const said = lastSaid(h.key), html = `${said ? `<span class="bubble">${esc(R.parseSay(said.text)!)}</span>` : ""}${h.self ? "" : `<span class="who">${esc(who(h.key))}</span>`}`;
+    if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+    el.style.left = `${h.x * 100}%`; el.style.top = `${h.y * 100}%`;
+  }
+  for (const [k, el] of labels) if (!seen.has(k)) { el.remove(); labels.delete(k); }
+  requestAnimationFrame(drawLabels);
+}
+requestAnimationFrame(drawLabels);
+function drawTalk() {
+  const lines = [...sayRecs].sort((a, b) => (a.pending ? 1e12 : a.height) - (b.pending ? 1e12 : b.height)).slice(-30);
+  const box = $("talklog"), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.innerHTML = lines.length ? lines.map(r => `<li${r.pending ? ` class="pending"` : ""}><b style="color:rgb(${(r.author!.toLowerCase() === mine ? [216, 72, 58] : tintRGB(r.author!)).join(",")})">${esc(who(r.author))}</b> ${esc(R.parseSay(r.text)!)}</li>`).join("") : `<li class="quiet">Nobody has said anything yet. Anything you say here stays, and shows over you while you sit.</li>`;
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+($("talkform") as HTMLFormElement).addEventListener("submit", async e => {
+  e.preventDefault();
+  const input = $("talkin") as HTMLInputElement, text = R.parseSay(input.value);
+  if (!text) return;
+  input.disabled = true;
+  try { await net.write(me.signer(net as any), R.SAY, text); input.value = ""; await refresh(); }
+  catch (err: any) { await trouble(err); }
+  finally { input.disabled = false; input.focus(); }
+});
 
 // ── the haul: what came in while you were away, as an event ──
 async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: number; c: Catch | null }[]) {

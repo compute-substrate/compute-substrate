@@ -18,7 +18,7 @@ const P = {
   floatR: hex("#d8483a"), floatW: hex("#f3efe6"),
 };
 
-export type Person = { spot: { x: number; y: number }; self: boolean; color: RGB };
+export type Person = { spot: { x: number; y: number }; self: boolean; color: RGB; key?: string };
 export const tintRGB = (s: string): RGB => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; const hue = h % 360; return hsl(hue, 0.5, 0.55); };
 function hsl(h: number, s: number, l: number): RGB {
   const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
@@ -108,6 +108,9 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
   let cam = { x: w.fire.x * T, y: w.fire.y * T }, target = { ...cam };
   let people: Person[] = [], picked: { x: number; y: number } | null = null;
   let biteAt = 0, frame = 0;
+  // where each person's head is on the canvas, as a fraction of its width and height, for names and
+  // speech drawn over it
+  let heads: { key: string; x: number; y: number; self: boolean }[] = [];
 
   // a person sitting on the shore, facing the water, rod out over it
   function person(p: Person, now: number) {
@@ -167,6 +170,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     fire(now);
     for (const p of people) if (!p.self) person(p, now);
     for (const p of people) if (p.self) person(p, now);
+    heads = people.filter(p => p.key).map(p => { const st = standFor(w, p.spot); return { key: p.key!, self: p.self, x: (st.x * T + 8 - ox) / (VW * T), y: (st.y * T + 3 - oy) / (VH * T) }; });
     if (picked && !people.some(p => p.self)) {
       const blink = Math.floor(now / 500) % 2;
       ctx.strokeStyle = `rgba(255,255,255,${blink ? 0.9 : 0.5})`; ctx.lineWidth = 1;
@@ -188,6 +192,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     setPeople(p: Person[]) { people = p; },
     pick(p: { x: number; y: number } | null) { picked = p; },
     bite() { biteAt = performance.now(); },
+    heads: () => heads,
     // the square under a point on the canvas (in CSS pixels)
     at(clientX: number, clientY: number) {
       const b = canvas.getBoundingClientRect();

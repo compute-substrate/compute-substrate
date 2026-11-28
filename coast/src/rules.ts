@@ -5,6 +5,9 @@
 //                                         the time is up or you sit down somewhere else. Your spot is
 //                                         fixed before any of those blocks exist, so you can't pick
 //                                         the lucky spot after seeing a block.
+//   coast.say    "<words>"                something said to everyone at the water (a line, at most
+//                                         SAY_MAX characters). Shown over whoever said it while they're
+//                                         sitting, and in the talk under the water.
 //   coast.keep   "keep <sit id> <h>,<h>…" you keep what bit at those blocks (up to MAX_KEEP at once),
 //                                         written by whoever sat, within KEEP_WITHIN blocks of the
 //                                         sitting ending.
@@ -16,7 +19,10 @@
 import { build, castable, waterOf, SHALLOWS, REEDS, LEDGE, OPEN, type World } from "./world";
 import { roll, rarity, type Catch, FISH } from "./fish";
 
-export const SIT = "coast.sit", KEEP = "coast.keep";
+export const SIT = "coast.sit", KEEP = "coast.keep", SAY = "coast.say";
+// something said to everyone at the water: plain words, a line at most
+export const SAY_MAX = 140;
+export const parseSay = (text: string) => { const t = text.replace(/\s+/g, " ").trim(); return t && [...t].length <= SAY_MAX ? t : null; };
 export const SIT_BLOCKS = 30, MAX_HOURS = 8, KEEP_WITHIN = 360, MAX_KEEP = 40;
 export const world: World = build();
 
