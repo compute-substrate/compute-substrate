@@ -2,6 +2,7 @@
 // before by its light. Flat colours, low resolution, scaled up crisp. Drawn from the run alone.
 import { FW, FH, FLOOR, tileAt, lightOf, hash32 as hash, type Run } from "./dungeon";
 import type { Look } from "../../games/look";
+import { drawCharacter } from "../../games/sprite";
 
 export const T = 16, VW = 13, VH = 9; // the view: part of the floor, following you
 type RGB = string;
@@ -48,7 +49,7 @@ export function visible(run: Run, radius = reachOf(run)): Set<string> {
   return out;
 }
 
-export type Ghost = { key: string; name: string; steps: { x: number; y: number }[]; end: "down" | "out" | "fell" };
+export type Ghost = { key: string; by?: string; name: string; steps: { x: number; y: number }[]; end: "down" | "out" | "fell" };
 export function createScene(canvas: HTMLCanvasElement) {
   canvas.width = VW * T; canvas.height = VH * T;
   const ctx = canvas.getContext("2d")!;
@@ -62,24 +63,20 @@ export function createScene(canvas: HTMLCanvasElement) {
   };
   // you, in your own colours, wearing what you've brought up (the same look as at Stillwater)
   let look: Look | null = null;
-  const rgb = (c: [number, number, number]) => `rgb(${c.join(",")})`;
-  const dim = (h: string, k: number) => { const n = parseInt(h.slice(1), 16); return `rgb(${Math.round((n >> 16) * k)},${Math.round(((n >> 8) & 255) * k)},${Math.round((n & 255) * k)})`; };
+  // the shared character (games/sprite.ts), facing the way you last moved, the lamp in your hand
+  let facingLeft = false, lastX = -1, myKey = "";
+  const dotA = (base: number) => (x: number, y: number, c: string, a = 1) => { ctx.globalAlpha = base * a; ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); ctx.globalAlpha = 1; };
   function you(tx: number, ty: number, now: number) {
-    const ox = tx * T + 4, oy = ty * T + 4, P = (x: number, y: number, c: string) => rect(ox + x, oy + y, 1, 1, c);
-    const w = look?.wear ?? {};
-    if (w.back) { const c = w.back.cape ?? w.back.color; for (let y = 4; y < 10; y++) { P(0, y, y === 9 ? dim(c, 0.6) : c); P(1, y, c); } }
-    if (look) { SPRITES.you.pal.h = rgb(look.hat); SPRITES.you.pal.c = rgb(look.coat); }
-    sprite("you", tx, ty);
-    if (w.back) for (let x = 1; x < 6; x++) P(x, 4, w.back.cape ?? w.back.color);
-    if (w.head) {
-      const c = w.head.color, n = w.head.name;
-      if (/mask/.test(n)) { for (let x = 2; x < 6; x++) P(x, 2, c); P(3, 3, c); P(5, 3, c); }
-      else if (/helm|hood/.test(n)) { for (let x = 2; x < 6; x++) P(x, 0, c); for (let x = 1; x < 7; x++) P(x, 1, dim(c, 0.8)); }
-      else if (/feather/.test(n)) { P(2, -1, c); P(1, -2, c); P(1, -3, c); P(0, -4, c); }
-      else { for (let x = 2; x < 6; x++) P(x, -1, c); P(2, -2, c); P(5, -2, c); if (/crown|diadem|coronet/.test(n)) { P(3, -3, c); P(4, -2, c); } }
-    }
-    if (w.neck) { P(3, 5, w.neck.color); P(4, 5, w.neck.color); P(3, 6, dim(w.neck.color, 0.75)); }
-    if (w.hand) { rect(ox - 1, oy + 6, 2, 3, w.hand.color); P(-1, 5, dim(w.hand.color, 0.6)); if (/lantern|candle|orb|disc|lamp/.test(w.hand.name)) { const g = ctx.createRadialGradient(ox, oy + 7, 0, ox, oy + 7, 9); g.addColorStop(0, `rgba(255,240,200,${0.25 + Math.sin(now / 300) * 0.06})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(ox - 10, oy - 3, 20, 20); } }
+    if (lastX >= 0 && tx !== lastX) facingLeft = tx < lastX;
+    lastX = tx;
+    const pts = drawCharacter(dotA(1), tx * T + 3, ty * T + 1, { key: myKey, look: look ?? undefined, pose: "stand", left: facingLeft, now });
+    const lx = pts.front.x - (facingLeft ? 1 : 0), ly = pts.front.y;
+    const torch = !!run && run.torch > 0;
+    if (torch) { rect(lx, ly - 1, 1, 5, "#6b4a30"); const fl = Math.floor(now / 120) % 2; rect(lx - 1, ly - 3 - fl, 3, 2, "#f08436"); rect(lx, ly - 4 - fl, 1, 2, "#f8d35e"); }
+    else { rect(lx - 1, ly, 3, 1, "#5a4a36"); rect(lx - 1, ly + 1, 3, 2, C.lamp); rect(lx, ly + 1, 1, 1, "#fff0b8"); }
+    // a hand-held light (a lantern, a candle) glows too
+    const h = look?.wear.hand;
+    if (h && /lantern|candle|orb|disc|lamp/.test(h.name)) { const g = ctx.createRadialGradient(pts.back.x + 1, pts.back.y + 1, 0, pts.back.x + 1, pts.back.y + 1, 9); g.addColorStop(0, `rgba(255,240,200,${0.25 + Math.sin(now / 300) * 0.06})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(pts.back.x - 9, pts.back.y - 9, 20, 20); }
   }
   let run: Run | null = null, seen = new Set<string>(), hurtAt = 0, raf = 0;
   // ghosts: people who went through this floor before, walking it again exactly as they did
@@ -144,10 +141,11 @@ export function createScene(canvas: HTMLCanvasElement) {
       const gx = x * T + 8, gy = y * T + 9, gl = ctx.createRadialGradient(gx, gy, 1, gx, gy, 13);
       gl.addColorStop(0, `rgba(170,200,255,${0.22 * fade})`); gl.addColorStop(1, "rgba(170,200,255,0)");
       ctx.fillStyle = gl; ctx.fillRect(gx - 13, gy - 13, 26, 26);
-      ctx.globalAlpha = 0.72 * fade * (0.85 + Math.sin(now / 300 + i) * 0.15);
-      sprite("ghost", x, y, t >= walk && g.end === "fell" ? Math.round((1 - fade) * 4) : t >= walk && g.end === "out" ? -Math.round((1 - fade) * 10) : 0);
-      ctx.globalAlpha = 1;
-      heads.push({ key: g.key, name: g.name, x: (x * T + 8 - o.x) / (VW * T), y: (y * T + 2 - o.y) / (VH * T) });
+      // the same person they were, pale: sinking where they fell, rising where they climbed out
+      const dy = t >= walk && g.end === "fell" ? Math.round((1 - fade) * 4) : t >= walk && g.end === "out" ? -Math.round((1 - fade) * 10) : 0;
+      const prev = g.steps[Math.max(0, k - 1)];
+      drawCharacter(dotA(0.72 * fade * (0.85 + Math.sin(now / 300 + i) * 0.15)), x * T + 3, y * T + 1 + dy, { key: g.by ?? g.key, pose: "stand", ghost: true, left: (b.x < a.x) || (a.x < prev.x && b.x === a.x), now });
+      heads.push({ key: g.key, name: g.name, x: (x * T + 8 - o.x) / (VW * T), y: (y * T - o.y) / (VH * T) });
     });
     you(run.x, run.y, now);
     // the lamp's warm light, flickering a little
@@ -167,7 +165,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     // show a run; `seen` is everything the lamp has reached on this floor
     show(r: Run | null, s: Set<string>) { run = r; seen = s; },
     setGhosts(g: Ghost[]) { ghosts = g; },
-    setLook(l: Look | null) { look = l; },
+    setLook(l: Look | null, key = "") { look = l; myKey = key; },
     heads: () => heads,
     hurt() { hurtAt = performance.now(); },
     // the square under a point on the canvas (in CSS pixels)

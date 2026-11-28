@@ -2,6 +2,7 @@
 // moving parts drawn over it each frame (water glinting, foam on the shore, the fire, people fishing,
 // the float bobbing, and dipping when something bites). Low resolution, scaled up crisp.
 import type { Look } from "../../games/look";
+import { drawCharacter } from "../../games/sprite";
 import { W, H, hash32, isWater, LAND, ROCK, SAND, SHALLOWS, REEDS, LEDGE, OPEN, type World } from "./world";
 
 export const T = 16, VW = 22, VH = 13;
@@ -28,7 +29,6 @@ const TREE_LOOK: Record<string, { d: RGB; m: RGB; l: RGB; trunk: RGB; mark?: RGB
 };
 
 export type Person = { spot: { x: number; y: number }; self: boolean; color: RGB; key?: string; chop?: boolean; look?: Look };
-const shade = (c: RGB, k: number): RGB => [Math.round(c[0] * k), Math.round(c[1] * k), Math.round(c[2] * k)];
 export const tintRGB = (s: string): RGB => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; const hue = h % 360; return hsl(hue, 0.5, 0.55); };
 function hsl(h: number, s: number, l: number): RGB {
   const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
@@ -162,77 +162,45 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
   // speech drawn over it
   let heads: { key: string; x: number; y: number; self: boolean }[] = [];
 
-  // what someone wears, over (or behind) them: f mirrors x to the way they face, (bx, by) is the top
-  // of their hat, h how tall their body is
-  function cape(p: Person, f: (x: number) => number, by: number, h: number) {
-    const b = p.look?.wear.back; if (!b) return;
-    const c = hex(b.cape ?? b.color), e = shade(c, 0.6);
-    for (let y = 3; y < 3 + h; y++) for (let x = -2; x < 1; x++) px(f(x), by + y, y === 2 + h || x === -2 ? e : c);
+  // a person: the shared character (games/sprite.ts), sitting to fish or standing to chop, facing
+  // their water or their tree; a held light glows a little
+  const dot = (x: number, y: number, c: string, a = 1) => { ctx.globalAlpha = a; ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); ctx.globalAlpha = 1; };
+  function glow(p: Person, at: { x: number; y: number }, now: number) {
+    const h = p.look?.wear.hand; if (!h || !/lantern|candle|orb|disc|lamp/.test(h.name)) return;
+    const g = ctx.createRadialGradient(at.x + 1, at.y + 1, 0, at.x + 1, at.y + 1, 9);
+    g.addColorStop(0, `rgba(255,236,180,${0.3 + Math.sin(now / 300) * 0.07})`); g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g; ctx.fillRect(at.x - 9, at.y - 9, 20, 20);
   }
-  function dress(p: Person, f: (x: number) => number, by: number, now: number, standing: boolean) {
-    const L = p.look; if (!L) return;
-    const { head, neck, back, hand } = L.wear;
-    if (back) for (let x = 0; x < 5; x++) px(f(x), by + 4, hex(back.cape ?? back.color)); // the collar over the shoulders
-    if (head) {
-      const c = hex(head.color), n = head.name;
-      if (/mask/.test(n)) { for (let x = 1; x < 5; x++) px(f(x), by + 2, c); px(f(2), by + 3, c); px(f(4), by + 3, c); }
-      else if (/helm|hood/.test(n)) { for (let x = 1; x < 5; x++) px(f(x), by, c); for (let x = 0; x < 6; x++) px(f(x), by + 1, shade(c, 0.8)); }
-      else if (/feather/.test(n)) { px(f(1), by - 1, c); px(f(0), by - 2, c); px(f(0), by - 3, c); px(f(-1), by - 4, c); }
-      else { for (let x = 1; x < 5; x++) px(f(x), by - 1, c); px(f(1), by - 2, c); px(f(4), by - 2, c); if (/crown|diadem|coronet/.test(n)) { px(f(2), by - 3, c); px(f(3), by - 2, c); px(f(2), by - 2, shade(c, 1.15) as RGB); } }
-    }
-    if (neck) { const c = hex(neck.color); px(f(2), by + 5, c); px(f(3), by + 5, c); px(f(2), by + 6, shade(c, 0.75)); }
-    if (hand) {
-      // carried at the side: a light glows a little
-      const c = hex(hand.color), hx = f(standing ? 0 : -1), hy = by + (standing ? 8 : 6);
-      rect(hx, hy, 2, 3, c); px(hx, hy - 1, shade(c, 0.6));
-      if (/lantern|candle|orb|disc|lamp/.test(hand.name)) { const g = ctx.createRadialGradient(hx + 1, hy + 1, 0, hx + 1, hy + 1, 8); g.addColorStop(0, `rgba(${c.join(",")},${0.35 + Math.sin(now / 300) * 0.08})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.fillRect(hx - 8, hy - 8, 18, 18); }
-    }
-  }
-  const hatOf = (p: Person) => p.look ? p.look.hat : P.hat;
-  const coatOf = (p: Person) => p.look ? p.look.coat : p.color;
+  // where a person's head is, in canvas pixels, for names and speech over it
+  const topOf = (p: Person) => { const s = standOf(w, p); return { x: s.x * T + 8, y: s.y * T + (p.chop ? 1 : 3) }; };
 
-  // a person sitting on the shore, facing the water, rod out over it
   // someone chopping: standing beside the tree, swinging an axe; chips fly when a log comes
   function chopper(p: Person, now: number) {
     const s = standByTree(w, p.spot), left = p.spot.x < s.x || (p.spot.x === s.x && hash32(s.x, s.y) % 2 === 0);
-    const bx = s.x * T + 5, by = s.y * T + 2;
-    const f = (x: number) => left ? bx + 6 - x : bx + x;
-    cape(p, f, by, 9);
-    for (let x = 1; x < 5; x++) px(f(x), by, hatOf(p));
-    for (let x = 0; x < 6; x++) px(f(x), by + 1, hatOf(p));
-    for (let x = 1; x < 5; x++) for (let y = 2; y < 4; y++) px(f(x), by + y, P.skin);
-    for (let x = 1; x < 5; x++) for (let y = 4; y < 9; y++) px(f(x), by + y, coatOf(p));
-    for (let y = 9; y < 13; y++) { px(f(1), by + y, P.legs); px(f(2), by + y, P.legs); px(f(3), by + y, P.legs); px(f(4), by + y, P.legs); if (y > 10) px(f(2), by + y, P.grass); }
-    dress(p, f, by, now, true);
+    const ox = s.x * T + 3, oy = s.y * T + 1;
+    const pts = drawCharacter(dot, ox, oy, { key: p.key ?? "", look: p.look, pose: "stand", left, now });
+    glow(p, pts.back, now);
     // the axe: raised, then into the trunk
-    const phase = ((now + hash32(s.x, s.y) % 900) / 900) % 1, up = phase < 0.55;
-    const hand = { x: f(5), y: by + 5 }, head = up ? { x: f(6), y: by - 3 } : { x: f(10), y: by + 6 };
-    for (let i = 0; i <= 5; i++) px(hand.x + (head.x - hand.x) * i / 5, hand.y + (head.y - hand.y) * i / 5, P.haft);
+    const phase = ((now + hash32(s.x, s.y) % 900) / 900) % 1, up = phase < 0.55, dir = left ? -1 : 1;
+    const hand = pts.front, head = up ? { x: hand.x + dir * 1, y: hand.y - 9 } : { x: hand.x + dir * 6, y: hand.y + 1 };
+    for (let i = 0; i <= 6; i++) px(hand.x + (head.x - hand.x) * i / 6, hand.y + (head.y - hand.y) * i / 6, P.haft);
     rect(head.x - (left ? 2 : 0), head.y - 1, 3, 3, P.axe);
     const logged = p.self && now - biteAt < 1400;
     if ((!up && phase < 0.62) || logged) {
-      const k = logged ? (now - biteAt) / 1400 : 0.3, tx = f(11), ty = by + 7;
-      for (let i = 0; i < (logged ? 8 : 3); i++) px(tx + (left ? -1 : 1) * Math.cos(i * 0.9) * k * 10, ty - Math.sin(i * 1.3 + 0.4) * k * 9 + k * k * 10, P.chip, logged ? 1 - k : 0.9);
+      const k = logged ? (now - biteAt) / 1400 : 0.3, tx = hand.x + dir * 7, ty = hand.y;
+      for (let i = 0; i < (logged ? 8 : 3); i++) px(tx + dir * Math.cos(i * 0.9) * k * 10, ty - Math.sin(i * 1.3 + 0.4) * k * 9 + k * k * 10, P.chip, logged ? 1 - k : 0.9);
     }
   }
 
+  // someone fishing: sitting on the shore, facing the water, rod out over it
   function person(p: Person, now: number) {
     if (p.chop) return chopper(p, now);
     const s = standFor(w, p.spot), left = p.spot.x < s.x;
-    const bx = s.x * T + 5, by = s.y * T + 4;
-    const f = (x: number) => left ? bx + 6 - x : bx + x;
-    // a cape, behind them
-    cape(p, f, by, 8);
-    // hat, head, body (in their colours), legs out in front, and whatever they wear
-    for (let x = 1; x < 5; x++) px(f(x), by, hatOf(p));
-    for (let x = 0; x < 6; x++) px(f(x), by + 1, hatOf(p));
-    for (let x = 1; x < 5; x++) for (let y = 2; y < 4; y++) px(f(x), by + y, P.skin);
-    for (let x = 1; x < 5; x++) for (let y = 4; y < 8; y++) px(f(x), by + y, coatOf(p));
-    for (let x = 1; x < 7; x++) px(f(x), by + 8, P.legs);
-    dress(p, f, by, now, false);
+    const pts = drawCharacter(dot, s.x * T + 3, s.y * T + 3, { key: p.key ?? "", look: p.look, pose: "sit", left, now });
+    glow(p, pts.back, now);
     // the rod, up and out over the water
-    const hand = { x: f(5), y: by + 5 }, tip = { x: f(11), y: by - 3 };
-    for (let i = 0; i <= 6; i++) px(hand.x + (tip.x - hand.x) * i / 6, hand.y + (tip.y - hand.y) * i / 6, P.rod);
+    const hand = pts.front, dir = left ? -1 : 1, tip = { x: hand.x + dir * 7, y: hand.y - 10 };
+    for (let i = 0; i <= 8; i++) px(hand.x + (tip.x - hand.x) * i / 8, hand.y + (tip.y - hand.y) * i / 8, P.rod);
     // the float on the spot, bobbing; dipping and splashing when something bites
     const bite = p.self && now - biteAt < 1800;
     const fx = p.spot.x * T + 8, fy = p.spot.y * T + 8 + (bite ? (Math.sin(now / 60) > 0 ? 2 : 0) : Math.round(Math.sin(now / 500 + p.spot.x)));
@@ -284,7 +252,7 @@ export function createScene(canvas: HTMLCanvasElement, w: World) {
     fire(now);
     for (const p of people) if (!p.self) person(p, now);
     for (const p of people) if (p.self) person(p, now);
-    heads = people.filter(p => p.key).map(p => { const st = standOf(w, p); return { key: p.key!, self: p.self, x: (st.x * T + 8 - ox) / (VW * T), y: (st.y * T + (p.chop ? 1 : 3) - oy) / (VH * T) }; });
+    heads = people.filter(p => p.key).map(p => { const t = topOf(p); return { key: p.key!, self: p.self, x: (t.x - ox) / (VW * T), y: (t.y - 2 - oy) / (VH * T) }; });
     if (picked && !people.some(p => p.self)) {
       const blink = Math.floor(now / 500) % 2;
       ctx.strokeStyle = `rgba(255,255,255,${blink ? 0.9 : 0.5})`; ctx.lineWidth = 1;

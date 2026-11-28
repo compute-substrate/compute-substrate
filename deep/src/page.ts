@@ -55,7 +55,7 @@ async function refresh() {
     tip = W.tip; gos = W.gos; ends = W.ends; hist = W.deep;
     banner($("news"), W.messages, tip, a => who(a));
     $("sleepsign").hidden = W.eventNow !== "sleep";
-    scene.setLook(W.look(mine));
+    scene.setLook(W.look(mine), mine);
     $("sleepsign").title = "For this hour, monsters won't stir until you're right beside them.";
     await sync();
     keepSafe($("keepsafe"), me, { who: "You", game: "Fathom", file: "fathom-key.txt", show: !!myGo() });
@@ -261,7 +261,7 @@ function ghostsFor(depth: number): Ghost[] {
   const ends = [...(hist?.returns ?? []).filter(x => x.age === age).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: false, h: x.height, go: x.go })), ...(hist?.falls ?? []).filter(x => x.age === age).map(x => ({ id: x.id, by: x.by, r: x.replay, fell: true, h: x.height, go: x.go }))]
     .filter(e => e.go !== here?.go.toLowerCase()).sort((a, b) => b.h - a.h).slice(0, 40);
   const out: Ghost[] = [];
-  for (const e of ends) { const t = tracksOf(e.id, e.by, e.r, e.fell).get(depth); if (t && t.steps.length > 1) out.push({ key: t.key, name: who(e.by), steps: t.steps, end: t.end }); if (out.length >= 6) break; }
+  for (const e of ends) { const t = tracksOf(e.id, e.by, e.r, e.fell).get(depth); if (t && t.steps.length > 1) out.push({ key: t.key, by: e.by, name: who(e.by), steps: t.steps, end: t.end }); if (out.length >= 6) break; }
   return out;
 }
 const ghostLabels = new Map<string, HTMLElement>();
