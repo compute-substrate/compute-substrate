@@ -22,9 +22,10 @@ export function keepSafe(el: HTMLElement, me: BrowserKey, o: { who: string; game
 }
 
 // a copy of the key as a small text file, to keep, or to bring into Doorway
-export function saveCopy(me: BrowserKey, o: { who?: string; game: string; file: string }) {
+// (`where`: how to get to "Bring back a saved copy" in this game, if it isn't on the page in plain sight)
+export function saveCopy(me: BrowserKey, o: { who?: string; game: string; file: string; where?: string }) {
   const who = o.who ?? "You";
-  const text = `${o.game}\n\nThis file is ${who === "You" ? "you, in both games" : who.toLowerCase()}. Anyone who has it can play as you, so keep it somewhere private.\nTo bring it back: open ${o.game}, choose "Bring back a saved copy", and pick this file. Or, in Doorway, paste the line below where it says "Paste a key to use it here instead".\n\n${me.backup()}\n`;
+  const text = `${o.game}\n\nThis file is ${who === "You" ? "you, in both games" : who.toLowerCase()}. Anyone who has it can play as you, so keep it somewhere private.\nTo bring it back: open ${o.game}, ${o.where ? `${o.where}, ` : ""}choose "Bring back a saved copy", and pick this file. Or, in Doorway, paste the line below where it says "Paste a key to use it here instead".\n\n${me.backup()}\n`;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
   a.download = o.file; a.click();

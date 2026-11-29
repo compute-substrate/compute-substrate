@@ -14,7 +14,8 @@ import { raresOf } from "./goals";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c]);
-const pretty = (a: string) => chose(a) ? nameOf(a) : nameOf(a).split("-").map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
+// (a chosen name is written as it was chosen, all small letters: here it gets a capital, like everyone's two words have)
+const pretty = (a: string) => chose(a) ? nameOf(a).replace(/^\p{L}/u, c => c.toUpperCase()) : nameOf(a).split("-").map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
 const ago = (sec: number) => { const d = Math.max(0, Date.now() / 1000 - sec); return d < 90 ? "just now" : d < 3300 ? `${Math.round(d / 60)} minutes ago` : d < 5400 ? "an hour ago" : d < 82800 ? `${Math.round(d / 3600)} hours ago` : d < 129600 ? "yesterday" : `${Math.round(d / 86400)} days ago`; };
 // the colour someone wears in the game (the same sum the game does)
 const colour = (key: string) => { let h = 7; for (const c of key.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 58% 50%)`; };
@@ -37,7 +38,7 @@ function one(list: Traveller[]) {
     <div class="skills">${S.SKILLS.map((name, i) => { const xp = t.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1)); return `<div class="skill"><span>${name}</span><b>${l}</b><div class="meter"><i style="width:${l >= 99 ? 100 : (xp - a) / (b - a) * 100}%"></i></div><small>${xp.toLocaleString("en")} xp${l >= 99 ? "" : `, ${(b - xp).toLocaleString("en")} to level ${l + 1}`}</small></div>`; }).join("")}</div>
     <h3>Carries</h3><p>${esc(kit.join(", "))}</p>
     ${firsts.length ? `<h3>On the standing stones</h3><p>${firsts.map(f => `First to ${esc(f.to)}<small> ${new Date(f.time * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}</small>`).join("<br>")}</p>` : ""}
-    ${gave.length ? `<h3>Given</h3><p>${esc(gave.join(", "))}</p>` : ""}
+    ${gave.length ? `<h3>Helped build</h3><p>${esc(gave.join(", "))}</p>` : ""}
     ${notes.length ? `<h3>Notes</h3>${notes.map(n => `<blockquote>${esc(n.text)}<small>${S.CAMP_NAMES[n.camp]}, ${ago(n.time)}</small></blockquote>`).join("")}` : ""}`;
 }
 addEventListener("hashchange", () => draw());
@@ -51,7 +52,7 @@ function draw() {
   $("camps").innerHTML = S.CAMP_NAMES.map((name, c) => {
     const g = isle!.travellers.filter(t => t.you.gave[c]).sort((a, b) => b.you.gave[c] - a.you.gave[c]), total = g.reduce((n, t) => n + t.you.gave[c], 0), stage = S.campStage(total), next = S.CAMP_AT[stage + 1];
     const has = S.CAMP_HAS[stage].replace(/^an? /, ""), then = next ? S.CAMP_HAS[stage + 1].replace(/^an? /, "") : "";
-    return `<div class="camp"><b>${name}</b><span>${has[0].toUpperCase() + has.slice(1)}</span>${next ? `<div class="meter"><i style="width:${Math.min(100, (total - S.CAMP_AT[stage]) / (next - S.CAMP_AT[stage]) * 100)}%"></i></div><small>${total.toLocaleString("en")} of ${next.toLocaleString("en")}, then ${then}</small>` : `<small>${total.toLocaleString("en")} given</small>`}${g.length ? `<small class="who"><i style="background:${colour(g[0].addr)}"></i>${g.slice(0, 4).map(t => esc(pretty(t.addr))).join(", ")}</small>` : ""}</div>`;
+    return `<div class="camp"><b>${name}</b><span>${has[0].toUpperCase() + has.slice(1)}</span>${next ? `<div class="meter"><i style="width:${Math.min(100, (total - S.CAMP_AT[stage]) / (next - S.CAMP_AT[stage]) * 100)}%"></i></div><small>${total.toLocaleString("en")} of ${next.toLocaleString("en")}, then ${then}</small>` : `<small>${total.toLocaleString("en")} brought in all</small>`}${g.length ? `<small class="who"><i style="background:${colour(g[0].addr)}"></i>${g.slice(0, 4).map(t => esc(pretty(t.addr))).join(", ")}</small>` : ""}</div>`;
   }).join("");
 }
 async function load() {

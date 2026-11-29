@@ -8,7 +8,8 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { connect, writingKey } from "../../kit/src/index";
+import { connect, writingKey, keyFromPrivate, hexToBytes } from "../../kit/src/index";
+import { saveCopy } from "../../games/keepsafe";
 import { makeWriter, welcomeNew, HANDLED, FREE_STARTS } from "../../games/writing";
 import * as S from "./sim";
 import { makeNet, totalLevel, GRACE, type Island } from "./net";
@@ -37,7 +38,8 @@ const param = new URLSearchParams(location.search);
 const phone = matchMedia("(max-width: 700px), (pointer: coarse)").matches;
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c]);
 // someone's name: the one they chose if they have one, else the two words their key makes
-const pretty = (a: string) => chose(a) ? nameOf(a) : nameOf(a).split("-").map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
+// (a chosen name is written as it was chosen, all small letters: here it gets a capital, like everyone's two words have)
+const pretty = (a: string) => chose(a) ? nameOf(a).replace(/^\p{L}/u, c => c.toUpperCase()) : nameOf(a).split("-").map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
 const ago = (sec: number) => { const d = Math.max(0, Date.now() / 1000 - sec); return d < 90 ? "just now" : d < 3300 ? `${Math.round(d / 60)} minutes ago` : d < 5400 ? "an hour ago" : d < 82800 ? `${Math.round(d / 3600)} hours ago` : d < 129600 ? "yesterday" : `${Math.round(d / 86400)} days ago`; };
 
 // ── the network ──
@@ -413,6 +415,8 @@ function menu(x: number, y: number) {
   const ws = all.map(what), el = $("menu");
   hover("", 0, 0); said1++;
   el.innerHTML = ws.map((w, i) => `<div class="row"><button type="button" data-do="act" data-i="${i}"><b>${w.verb}</b> ${esc(w.name)}</button><button type="button" class="eye" data-do="look" data-i="${i}" aria-label="Look at ${esc(w.name)}">${IC.eye}</button></div>`).join("");
+  // (each with the pointer its doing has: the axe over "Chop", the rod over "Fish")
+  el.querySelectorAll<HTMLElement>('button[data-do="act"]').forEach((b, i) => { for (const way of toolCursors[ws[i].verb] ?? []) b.style.cursor = way; });
   putMenu(x, y);
   el.onclick = e => {
     const b = (e.target as HTMLElement).closest("[data-do]") as HTMLElement | null; if (!b) return;
@@ -440,8 +444,8 @@ const LORE = [
   "Cook your catch at a fire. A meal is eaten by itself as you go, and mends you a little at a time.",
   "At a fire you can make a better blade, better tools, and armour, from what you carry.",
   "Brew tonics from herbs at a fire. You drink one by yourself when a fight goes badly.",
-  "What travellers give to a fire builds its camp: a woodpile, a shelter, lanterns, a cabin.",
-  "A camp's pennant flies the colour of whoever has given it the most.",
+  "What travellers bring to a camp builds it up: a woodpile, a shelter, lanterns, a cabin.",
+  "A camp's pennant flies the colour of whoever has built the most of it.",
   "Bears roam the far edges of the island. Come back stronger.",
   "The pointed board on a camp's sign shows the way to the nearest water. From Heartfire it's a quiet walk.",
   "A note pinned at a fire stays there for whoever comes by.",
@@ -474,7 +478,7 @@ function news(): string[] {
     if (l && k !== undefined) rests.push(`${esc(pretty(t.addr))} made ${k === 1 ? "" : /^[AEIOU]/.test(S.GEAR[k].steps[l.you.gear[k]]) ? "an " : "a "}${S.GEAR[k].steps[l.you.gear[k]].replace(/^./, c => c.toLowerCase())}.`);
   }
   for (let k = 0; k < Math.max(notes.length, rests.length); k++) { if (rests[k]) out.push(rests[k]); if (notes[k]) out.push(notes[k]); }
-  CAMP_NAMES.forEach((name, c) => { if (built[c] > 0) out.push(`${name} has ${HAS[built[c]]} now, built from what travellers gave.`); });
+  CAMP_NAMES.forEach((name, c) => { if (built[c] > 0) out.push(`${name} has ${HAS[built[c]]} now, built from what travellers brought.`); });
   // what the stones say, and the ones still waiting
   const waiting: string[] = [], cut: string[] = [];
   if (isleWhole) for (let k = 0; k < CAMP_NAMES.length + 2; k++) { const f = cutOn(k); if (!f) waiting.push(`Nobody has ${did(k)} yet. A standing stone is waiting for a name.`); else if (f.addr !== mine) cut.push(`${esc(pretty(f.addr))} was the first to ${deed(k)}. A standing stone says so.`); }
@@ -692,7 +696,14 @@ function tell(prev: Island, next: Island) {
   const was = new Map(prev.travellers.map(t => [t.addr, t.last?.tag]));
   for (const t of next.travellers) {
     if (t.addr === mine || !t.last || was.get(t.addr) === t.last.tag) continue;
-    heard.push([`${pretty(t.addr)} ${t.last.note ? "pinned a note at" : "rested at"} ${CAMP_NAMES[t.you.camp]}`, t.last.note ? "notes" : "people"]);
+    const l = t.last, who = pretty(t.addr);
+    heard.push([`${who} ${l.note ? "pinned a note at" : "rested at"} ${CAMP_NAMES[t.you.camp]}`, l.note ? "notes" : "people"]);
+    // and what they came back with: a skill mastered, a round number passed, something rare
+    const more: string[] = [];
+    S.SKILLS.forEach((name, i) => { const a = S.levelOf(l.from.xp[i]), b = S.levelOf(l.you.xp[i]); if (b >= 99 && a < 99) more.push(`${who} has mastered ${name.toLowerCase()}`); else if (Math.floor(b / 10) > Math.floor(a / 10)) more.push(`${who} reached ${name} ${b}`); });
+    S.RARES.forEach((r, i) => { if ((l.you.rare >> i & 1) && !(l.from.rare >> i & 1)) more.push(`${who} found ${/^[aeiou]/i.test(r.name) ? "an" : "a"} ${r.name.replace(/^./, c => c.toLowerCase())}`); });
+    if (l.you.hat && !l.from.hat) more.push(`${who} fished up the winter hat of ${l.you.hat}`);
+    for (const line of more.slice(0, 3)) heard.push([line, "people"]);
   }
   // a stone that's just been given its name
   const cut = new Set<string>();
@@ -751,9 +762,9 @@ function drawCamp() {
     }).join("") + (here ? "" : `<p class="quiet">Things are made at the fire.</p>`);
   } else if (tabC === "build") {
     const g = givers(c), total = g.reduce((n, x) => n + x[1], 0), stage = S.campStage(total), next = S.CAMP_AT[stage + 1];
-    html = `<div class="grow"><b>${next ? `Next: ${HAS[stage + 1]}` : "All built"}</b>${next ? `<div class="meter"><i style="width:${Math.min(100, (total - S.CAMP_AT[stage]) / (next - S.CAMP_AT[stage]) * 100)}%"></i></div><small>${total} of ${next} given</small>` : `<small>${total} given</small>`}</div>`
-      + (here ? S.STUFF.map((k, i) => p[k] ? `<div class="gv"><span class="it">${BAG_ICON[k]}<b>${p[k]}</b></span><span class="gvb">${p[k] > 5 ? `<button type="button" data-give="${i}" data-n="5">Give 5</button>` : ""}<button type="button" data-give="${i}" data-n="${p[k]}">Give ${p[k] > 5 ? "all" : p[k]}</button></span></div>` : "").join("") || `<p class="quiet">Nothing in your pack to give.</p>` : "")
-      + (g.length ? `<p class="quiet flying"><i class="cape" style="background:${capeOf(g[0][0]).getStyle()}"></i>Flying ${g[0][0] === mine ? "your" : `${esc(pretty(g[0][0]))}'s`} colours</p>` + g.slice(0, 6).map(([a, n], i) => `<button type="button" class="trav gave${a === mine ? " me" : ""}" data-who="${a}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(a).getStyle()}"></i><span class="nm"><b>${esc(pretty(a))}${a === mine ? " <em>you</em>" : ""}</b></span><b class="tot">${n}</b></button>`).join("") : `<p class="quiet">Nobody has given here yet. The pennant flies the colour of whoever gives most.</p>`);
+    html = `<div class="grow"><b>${next ? `Next: ${HAS[stage + 1]}` : "All built"}</b>${next ? `<div class="meter"><i style="width:${Math.min(100, (total - S.CAMP_AT[stage]) / (next - S.CAMP_AT[stage]) * 100)}%"></i></div><small>${total} of ${next} brought</small>` : `<small>${total} brought in all</small>`}</div>`
+      + (here ? S.STUFF.map((k, i) => p[k] ? `<div class="gv"><span class="it">${BAG_ICON[k]}<b>${p[k]}</b></span><span class="gvb">${p[k] > 5 ? `<button type="button" data-give="${i}" data-n="5">Add 5</button>` : ""}<button type="button" data-give="${i}" data-n="${p[k]}">Add ${p[k] > 5 ? "all" : p[k]}</button></span></div>` : "").join("") || `<p class="quiet">Nothing in your pack to build with.</p>` : "")
+      + (g.length ? `<p class="quiet flying"><i class="cape" style="background:${capeOf(g[0][0]).getStyle()}"></i>Flying ${g[0][0] === mine ? "your" : `${esc(pretty(g[0][0]))}'s`} colours</p>` + g.slice(0, 6).map(([a, n], i) => `<button type="button" class="trav gave${a === mine ? " me" : ""}" data-who="${a}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(a).getStyle()}"></i><span class="nm"><b>${esc(pretty(a))}${a === mine ? " <em>you</em>" : ""}</b></span><b class="tot">${n}</b></button>`).join("") : `<p class="quiet">Nobody has built here yet. The pennant flies the colour of whoever builds the most.</p>`);
   } else {
     const notes = (isle?.notes ?? []).filter(n => n.camp === c);
     html = `<button type="button" class="leave" id="leave2"${here ? "" : " disabled"}>${IC.pen}${here ? "Leave a note here" : "Leave a note at this fire"}</button>`
@@ -794,7 +805,7 @@ function showWho(addr: string, echo = false) {
   $("wholv").innerHTML = `<b>${totalLevel(t.you)}</b>${lv(t.you)}`;
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
   const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? "", ...raresOf(t.you.rare ?? 0, t.nth)].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
-  setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has given ${gave} to the fires.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
+  setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has brought ${gave} to build the camps.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
   const stones = isleWhole ? firstsOf(addr, isle!.memory).length : 0;
   setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.${stones ? ` ${addr === mine ? "Your name is" : "Named"} on ${stones === 1 ? "a standing stone" : `${["", "", "two", "three", "four", "five", "six", "seven"][stones]} standing stones`}.` : ""}`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
@@ -811,7 +822,35 @@ $("notepin").onclick = () => { noteNext = tidyNote(($("notetext") as HTMLTextAre
 $("save").onclick = () => { if (playing && s) pending.push({ t: 0, k: "save" }); };
 const drawToggles = () => { $("sound").classList.toggle("off", !audio.on); ($("tsound") as HTMLInputElement).checked = audio.on; ($("tmusic") as HTMLInputElement).checked = audio.music; };
 $("sound").onclick = () => { audio.setOn(!audio.on); drawToggles(); };
-$("help").onclick = () => { $("card").hidden = !$("card").hidden; };
+// ── keeping your traveller: a copy of them saved as a file, and a saved copy brought back. They live in
+// this browser and nowhere else, so this is the only way to carry on from another, or after this one's
+// been cleared. (Under Doorway there's nothing to keep here: it holds them itself) ──
+function drawKeep(o: { said?: string; ask?: { code: string; who: string } } = {}) {
+  const el = $("keep"); el.hidden = !!me.doorway; if (me.doorway) return;
+  if (o.ask) {
+    const { code, who } = o.ask;
+    el.innerHTML = `<p><b>${esc(who)}</b> is in that file. Bringing them back puts them in place of the traveller in this browser, so save a copy of this one first if you want to keep it.</p><div class="keepb"><button type="button" class="go" data-k="yes">Bring back ${esc(who)}</button><button type="button" data-k="no">Not now</button></div>`;
+    el.querySelector<HTMLElement>("[data-k=yes]")!.onclick = () => { try { me.restore(code); location.reload(); } catch { drawKeep({ said: "That file isn't a saved copy." }); } };
+    el.querySelector<HTMLElement>("[data-k=no]")!.onclick = () => drawKeep();
+    return;
+  }
+  el.innerHTML = `<p>${esc(o.said ?? "Your traveller lives in this browser only. Save a copy to keep them safe, or to carry on from somewhere else.")}</p><div class="keepb"><button type="button" data-k="save">Save a copy</button><button type="button" data-k="load">Bring back a saved copy</button></div>`;
+  el.querySelector<HTMLElement>("[data-k=save]")!.onclick = () => saveCopy(me, { who: "Your traveller", game: "Fathom", file: "fathom-traveller.txt", where: "tap the question mark" });
+  el.querySelector<HTMLElement>("[data-k=load]")!.onclick = () => {
+    const input = document.createElement("input"); input.type = "file"; input.accept = ".txt,text/plain";
+    input.onchange = async () => {
+      const f = input.files?.[0]; if (!f) return;
+      try {
+        const code = (await f.text()).match(/0x[0-9a-fA-F]{64}|\b[0-9a-fA-F]{64}\b/)?.[0]; if (!code) throw new Error();
+        const addr = keyFromPrivate(hexToBytes(code)).addr20.toLowerCase();
+        if (addr === mine) drawKeep({ said: "That's the traveller who's already here." }); else drawKeep({ ask: { code, who: pretty(addr) } });
+      } catch { drawKeep({ said: "That file isn't a saved copy." }); }
+    };
+    input.click();
+  };
+}
+drawKeep();
+$("help").onclick = () => { $("card").hidden = !$("card").hidden; if (!$("card").hidden) drawKeep(); };
 $("card").onclick = e => { if (e.target === $("card") || (e.target as HTMLElement).id === "cardclose") $("card").hidden = true; };
 $("tsound").onchange = () => { audio.setOn(($("tsound") as HTMLInputElement).checked); drawToggles(); };
 $("tmusic").onchange = () => { audio.setMusic(($("tmusic") as HTMLInputElement).checked); drawToggles(); };
@@ -852,7 +891,7 @@ function frame(now: number) {
         doing.action = ss.task.kind;
         doing.beat = ss.task.kind === "chop" || ss.task.kind === "mine" ? ((ss.work % S.strokeOf(ss.you)) + alpha) / S.strokeOf(ss.you) : ss.task.kind === "fish" ? ((ss.work % 46) + alpha) / 46 : ss.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (ss.cool - alpha) / 14)) : 1;
       }
-      aim = ss.task.kind === "fish" ? null : { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
+      aim = { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : ss.task.kind === "fish" ? flora.spotAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "fish" ? 1.45 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
     }
     fx.target(aim);
     // fishing: a float out on the rings, nodding

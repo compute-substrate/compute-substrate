@@ -541,5 +541,20 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     ok(everything.length === whole.length + 12 + 1289, "and read all at once, as before, it's the same history");
   } finally { globalThis.fetch = realFetch; }
 }
+// ── a camp's things: on open, near-level ground at every camp, whatever cliff is at its elbow ──
+{
+  const { layoutOf } = await import("./src/camp"), { heightAt, tileCentre } = await import("./src/land"), w = S.theWorld();
+  let stood = true, apart = true, usual = 0;
+  w.camps.forEach((cp, ci) => {
+    const l = layoutOf(ci), c = tileCentre(cp.x, cp.y), y = heightAt(c.x, c.y);
+    const things: [number, number][] = [l.sign, l.board, [l.bed[0], l.bed[1]], ...l.seats.map(s => [s[0], s[1]] as [number, number])];
+    for (const [x, z] of things) { const tx = Math.floor(c.x + x + S.W / 2), ty = Math.floor(c.y + z + S.H / 2), t = w.tiles[ty * S.W + tx]; if ((t !== S.T.Grass && t !== S.T.Forest) || w.plot[ty * S.W + tx] || Math.abs(heightAt(c.x + x, c.y + z) - y) >= 0.9) stood = false; }
+    for (let i = 0; i < things.length; i++) for (let j = i + 1; j < things.length; j++) if (Math.hypot(things[i][0] - things[j][0], things[i][1] - things[j][1]) < 0.55) apart = false;
+    if (l.board[0] === -1.95 && l.sign[0] === 2.4 && l.bed[2] === 0) usual++;
+  });
+  ok(stood, "at every camp the sign, the board, the bedroll and the seats stand on open ground, near the fire's level");
+  ok(apart, "and none of them on top of another");
+  ok(usual >= 3, "and a camp with room for everything is laid out as it always was");
+}
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

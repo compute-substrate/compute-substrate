@@ -143,7 +143,7 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
         // used up, for real
         show(""); write.usedUp = true;
         const add = await usedUp(none);
-        if (!me.doorway && !none && add) saveCopy(me, { game: "Fathom", file: "fathom-key.txt" });
+        if (!me.doorway && !none && add) saveCopy(me, { game: "Fathom", file: "fathom-key.txt", where: "tap the question mark" });
         if (me.doorway && add) {
           doorwayAdd();
           if (await waitFor("Waiting for what you added. Your move goes through by itself", 15 * 60_000)) continue;

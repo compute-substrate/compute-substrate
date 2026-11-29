@@ -173,13 +173,16 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const J = { legL: 0, legR: 0, aLx: 0, aLz: 0.08, aRx: 0, aRy: 0, aRz: -0.08, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.12 };
   const T = { ...J };
   let phase = 0, face = 0, lastStep = 0, sit = 0, idleFor = 0;
+  const JIG = 1.95;   // seconds of it
   function animate(d: Doing, now: number, dt: number, onStep?: () => void) {
-    face = turn(face, d.heading, Math.min(1, dt * 13)); root.rotation.y = face;
+    face = turn(face, d.heading, Math.min(1, dt * 13));
     const busy = d.action === "chop" || d.action === "fight" || d.action === "mine" || d.action === "fish";
     axe.visible = d.action === "chop" && !d.moving; pickaxe.visible = d.action === "mine" && !d.moving; rod.visible = d.action === "fish" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
-    idleFor = d.moving || busy ? 0 : idleFor + dt;
-    if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && (idleFor > 1.4 || d.settle) ? 1 : 0) - sit) * Math.min(1, dt * 5);
-    const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), cheer = now - d.cheerAt < 1.1 ? Math.sin(((now - d.cheerAt) / 1.1) * Math.PI) : 0, pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
+    // glad of something (a level, a find, a thing made): a few steps of a jig, unless they're already off somewhere
+    const since = now - d.cheerAt, jig = !d.moving && since >= 0 && since < JIG;
+    idleFor = d.moving || busy || jig ? 0 : idleFor + dt;
+    if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && !jig && (idleFor > 1.4 || d.settle) ? 1 : 0) - sit) * Math.min(1, dt * 5);
+    const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
     Object.assign(T, { legL: 0, legR: 0, aLx: 0, aLz: 0.09, aRx: 0, aRy: 0, aRz: -0.09, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.2 + Math.sin(now * 1.3) * 0.025 });
     if (d.moving) {
       phase += dt * 10.5;
@@ -216,7 +219,26 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     // struck down: over onto your side, and still; then, waking, up again
     const flat = d.downAt !== undefined ? ease((now - d.downAt) / 0.8) : d.upAt !== undefined ? 1 - ease((now - d.upAt) / 1.3) : 0;
     if (flat > 0.01) { sit *= 1 - flat; T.aLx = -0.5; T.aLz = 0.9; T.aRx = 0.3; T.aRz = -0.4; T.legL = 0.2 * flat; T.legR = -0.3 * flat; T.hy = 0.4; T.hx = 0.2; T.tx = 0; T.cape = 0.05; axe.visible = sword.visible = pickaxe.visible = rod.visible = false; }
-    if (cheer) { T.aLx = -2.85; T.aRx = -2.85; T.aLz = 0.45; T.aRz = -0.45; T.by += cheer * 0.16; T.hx = -0.25; T.cape = 0.7; }
+    // the jig: three hops from foot to foot with the arms swinging, a turn on the spot with them held out, and a hand up to finish
+    let spin = 0;
+    if (jig && flat <= 0.01) {
+      const s = Math.sin(since * Math.PI * 3.4), hop = Math.abs(s);
+      T.bx = 0; T.bz = 0; T.ty = 0; T.hy = 0;
+      if (since < 0.88) {
+        T.legL = -0.8 * Math.max(0, s); T.legR = -0.8 * Math.max(0, -s);
+        T.aLx = -0.35 + 0.6 * s; T.aRx = -0.35 - 0.6 * s; T.aLz = -0.55; T.aRz = 0.55; T.aRy = 0;
+        T.ty = 0.3 * s; T.tx = 0.04; T.hx = -0.1; T.hy = 0.28 * s; T.by = hop * 0.085; T.cape = 0.45 + hop * 0.2;
+      } else if (since < 1.5) {
+        const u = (since - 0.88) / 0.62; spin = ease(u) * Math.PI * 2;
+        T.legL = -0.1; T.legR = -0.5; T.aLx = -0.2; T.aRx = -0.2; T.aLz = -1.25; T.aRz = 1.25; T.aRy = 0;
+        T.tx = -0.05; T.hx = -0.12; T.by = 0.04 + Math.sin(u * Math.PI) * 0.06; T.cape = 0.95;
+      } else {
+        const u = (since - 1.5) / (JIG - 1.5);
+        T.legL = 0; T.legR = 0; T.aRx = -2.6; T.aRz = 0.6; T.aRy = 0; T.aLx = 0.1; T.aLz = -0.5;
+        T.tx = -0.06; T.hx = -0.22; T.by = Math.sin(Math.min(1, u * 1.7) * Math.PI) * 0.07; T.cape = 0.5;
+      }
+    }
+    root.rotation.y = face + spin;
     T.bx -= hurt * 0.3; T.bz -= hurt * 0.1;
     const k = 1 - Math.exp(-dt * (d.moving ? 26 : 20));
     for (const n in J) (J as any)[n] += ((T as any)[n] - (J as any)[n]) * k;

@@ -9,7 +9,7 @@
 import * as THREE from "three";
 import * as S from "./sim";
 import { person, type Doing } from "./actors";
-import { SEATS } from "./camp";
+import { layoutOf } from "./camp";
 import { heightAt, toWorld, tileCentre } from "./land";
 import type { Traveller } from "./net";
 import { capeShown } from "./capes";
@@ -53,7 +53,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
       if (walks && !x.echo) x.echo = figure(t.addr, true); else if (!walks && x.echo) { drop(x.echo); x.echo = null; x.s = null; }
     }
     const sat = new Map<number, number>();
-    for (const x of [...all.values()].sort((a, b) => a.t.time - b.t.time || (a.t.addr < b.t.addr ? -1 : 1))) { const c = Math.min(x.t.you.camp, w.camps.length - 1), k = sat.get(c) ?? 0; x.seat = SEATS[k] ?? null; sat.set(c, k + 1); }
+    for (const x of [...all.values()].sort((a, b) => a.t.time - b.t.time || (a.t.addr < b.t.addr ? -1 : 1))) { const c = Math.min(x.t.you.camp, w.camps.length - 1), k = sat.get(c) ?? 0; x.seat = layoutOf(c).seats[k] ?? null; sat.set(c, k + 1); }
     rename();
   }
   function rename() { for (const x of all.values()) { const n = o.name(x.t.addr); x.rest.label.textContent = n; if (x.echo) x.echo.label.textContent = n; } }
