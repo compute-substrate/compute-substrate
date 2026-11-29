@@ -493,7 +493,7 @@ const keepLive = () => { if (s) put(liveKey(), { block: seedBlock, before, evs: 
 // the network a record has to settle before what's left from it can pay for the next, so writing can
 // take a block or two, and nobody should sit and watch it ──
 const inFlight = new Set<string>();
-let savedAt = 0;
+let savedAt = 0, wroteIn = 0;   // (wroteIn: how long the last save took to put into words, for ?debug)
 function wheel() {
   const el = $("saving"), busy = inFlight.size > 0, done = !busy && performance.now() - savedAt < 3500 && savedAt > 0;
   el.hidden = !busy && !done; el.classList.toggle("done", done); setText(el.querySelector("span"), busy ? "Saving" : "Saved");
@@ -531,7 +531,8 @@ async function saveNow() {
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
     if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed, winter, rules); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
-    const o = await roam.saveOf({ block: seedBlock, before, seed, rules }, ss.you, log, noteNext);
+    const o = await roam.saveOf({ block: seedBlock, before, seed, rules, winter, you: from }, ss.you, log, noteNext);
+    wroteIn = performance.now() - t0;
     // dice for the stretch after it, from a block that's already there. (If the island can't be reached
     // nothing has changed: carry on, and try again at the fire)
     let f: Awaited<ReturnType<typeof roam.fresh>> | null = null;
@@ -874,6 +875,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
 requestAnimationFrame(frame);
 open();

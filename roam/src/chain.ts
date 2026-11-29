@@ -18,6 +18,7 @@
 // block, so anyone can run it anywhere.
 import * as S from "./sim";
 import { fromRecords } from "./log";
+import { read as readDense } from "./dense";
 import { isWinter, winterOf } from "../../games/season";
 
 export type Row = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
@@ -70,11 +71,19 @@ export type Walked = { you: S.Player; before: string; block: number; journeys: J
 // save with that tag), so only what's new is played again. `rest`: called between
 // saves, to let whatever else is running have a turn. `play`: who plays a save's inputs again (here, unless
 // someone else is given the job).
-// (`slain`: how many slimes, wolves and bears were seen off in the stretch, for whoever keeps count of such things)
-export type Played = { you: S.Player; tick: number; slain?: number[] };
-export type Play = (you: S.Player, seed: string, evs: S.Ev[], winter: number, rules: number) => Played | Promise<Played>;
+// (`slain`: how many slimes, wolves and bears were seen off in the stretch, for whoever keeps count of such things.
+// Inputs come as a list, or as they're written the second way (dense.ts), which only playing them can read:
+// then `evs` is the list they turned out to be, and `you` is null if they didn't read. `limit`: the most
+// ticks there's been time for; inputs written the second way aren't played past it)
+export type Played = { you: S.Player | null; tick: number; slain?: number[]; evs?: S.Ev[] };
+export type Play = (you: S.Player, seed: string, evs: S.Ev[] | string, winter: number, rules: number, limit?: number) => Played | Promise<Played>;
+export function playAgain(you: S.Player, seed: string, evs: S.Ev[] | string, winter: number, rules: number, limit?: number): Played {
+  if (typeof evs !== "string") { const s = S.replay(you, seed, evs, undefined, winter, rules); return { you: s.you, tick: s.tick, slain: s.slain }; }
+  const r = readDense(you, seed, winter, rules, evs, limit);
+  return r ? { you: r.s.you, tick: r.s.tick, slain: r.s.slain, evs: r.evs } : { you: null, tick: 0 };
+}
 export type From = { tag: string; you: S.Player; block: number; began: number; spent: number };
-export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = (y, sd, evs, wn, ru) => S.replay(y, sd, evs, undefined, wn, ru)): Promise<Walked> {
+export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = playAgain): Promise<Walked> {
   let you = S.NEW_PLAYER, before = "", block = 0, ms = 0, waiting: Group | null = null, through: string | null = null, began: number | null = null, spent = 0;
   const here = (g: Group) => !g.pending && g.height <= tip;
   if (after && groups.some(g => g.tag === after.tag && here(g))) { you = after.you; before = after.tag; block = after.block; through = after.tag; began = after.began; spent = after.spent; }
@@ -86,19 +95,20 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
     if (!one) { waiting = next.find(x => !here(x.g))?.g ?? null; break; }
     const g = one.g, r = one.r!, b = await blockAt(g.height);
     used.add(g.tag); began ??= b.time;
-    let good = false, ticks = 0, seed = "", winter = 0, slain = [0, 0, 0];
+    let good = false, ticks = 0, seed = "", winter = 0, slain = [0, 0, 0], evs = r.evs ?? [];
     if (r.block >= 1 && r.block >= block && r.block <= g.height) {
       // the block the dice came from also says, by its own clock, whether it was winter, and whether
       // the rules the save names were to be played under then
       const from = await blockAt(r.block); winter = winterAt(from.time);
       seed = await seedOf(from.hash, addr, before);
-      const t0 = performance.now(), again: { you: S.Player | null; tick: number; slain?: number[] } = allowed(r.rules, from.time) ? await play(you, seed, r.evs, winter, r.rules) : { you: null, tick: 0 };
-      ms += performance.now() - t0; ticks = again.tick; slain = again.slain ?? slain;
+      const most = (b.time - began + GRACE) * S.TPS - spent;
+      const t0 = performance.now(), again: Played = allowed(r.rules, from.time) ? await play(you, seed, r.dense ?? r.evs!, winter, r.rules, most) : { you: null, tick: 0 };
+      ms += performance.now() - t0; ticks = again.tick; slain = again.slain ?? slain; evs = again.evs ?? evs;
       // it counts if playing it again ends where it says, and there's been time for it
       // (compared as they're written down, so someone remembered from before a newer thing could be carried reads the same)
-      good = !!again.you && S.packPlayer(again.you) === S.packPlayer(r.you) && spent + ticks <= (b.time - began + GRACE) * S.TPS;
+      good = !!again.you && S.packPlayer(again.you) === S.packPlayer(r.you) && ticks <= most;
     }
-    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, rules: r.rules, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks, slain });
+    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, rules: r.rules, from: you, seed, evs, you: r.you, note: r.note, good, ticks, slain });
     if (good) { you = r.you; spent += ticks; block = r.block; }
     before = g.tag; through = g.tag;
     if (rest) await rest();

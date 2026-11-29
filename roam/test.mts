@@ -1,7 +1,8 @@
 // Roam's checks: the sim plays the same every time, inputs survive being written down, and a save
 // checks out (or doesn't) by playing it again
 import * as S from "./src/sim";
-import { encode, decode, saveText, toRecords, fromRecords, tidyNote } from "./src/log";
+import { encode, decode, saveText, saveDense, toRecords, fromRecords, tidyNote } from "./src/log";
+import * as D from "./src/dense";
 import { groupsBy, walk, seedOf, hashText, GRACE, deedsOf, memoryOf, type Row } from "./src/chain";
 import { masteryOf } from "./src/capes";
 let f = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) f++; };
@@ -353,6 +354,141 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     "the island remembers, for each camp, who rested there first and how many have since; and the first bear, and the first mastery");
   const empty = memoryOf([{ addr: A, deeds: { camps: none, bear: null, master: null } }]);
   ok(empty.camps.every(x => x === null) && empty.bear === null && empty.master === null, "and where nobody has yet, it says nothing");
+}
+// The second way a save is written (dense.ts): each input against the game as it stood, read back by
+// playing it. Whatever is written that way has to come back exactly, whatever the inputs were; what
+// can't be read mustn't break (or stall) whoever tries; and saves written either way sit in one chain.
+{
+  const free = (s: S.Session) => !s.task && !s.path.length, things = (s: S.Session) => s.foes.length + w.trees.length + w.herbs.length + w.veins.length + w.spots.length;
+  // someone tapping about: mostly at what's near, sometimes anywhere at all; mostly just after finishing
+  // something, sometimes at once, sometimes after a long while; and now and then two things in one tick
+  const tapper = (you: S.Player, sd: string, winter: number, rules: number, r: S.Rng, n: number) => {
+    const s = S.start(you, sd, winter, rules), evs: S.Ev[] = []; let now: S.Ev[] = [];
+    const step = () => { S.step(s, now); now = []; s.fx.length = 0; };
+    for (let k = 0; k < n; k++) {
+      const m = S.roll(r, 10);
+      if (m >= 4 && m < 8) { step(); for (let g = 0; g < 3000 && !free(s); g++) step(); for (let i = S.roll(r, 70); i > 0; i--) step(); }
+      else if (m) for (let i = m < 4 ? 1 + S.roll(r, 20) : 1 + S.roll(r, 1500); i > 0; i--) step();
+      const what = S.roll(r, 20), t = s.tick, tx = Math.floor(s.x / S.U), ty = Math.floor(s.y / S.U), clamp = (v: number, top: number) => Math.max(0, Math.min(top - 1, v)); let e: S.Ev;
+      if (what < 9) {
+        // one of the six nearest of some kind (by this test's own reckoning: straight distance, nothing more)
+        const kind = S.roll(r, 5), at = kind === 0 ? s.foes.map(f => [f.x, f.y]) : (kind === 1 ? w.trees : kind === 2 ? w.herbs : kind === 3 ? w.veins : w.spots).map(v => [v.x * S.U + S.U / 2, v.y * S.U + S.U / 2]);
+        const near = at.map((p, i) => ({ i, d: (p[0] - s.x) ** 2 + (p[1] - s.y) ** 2 })).sort((x, y) => x.d - y.d)[S.roll(r, 6)].i;
+        e = { t, k: "on", id: [S.idOf.foe(near), S.idOf.tree(s, near), S.idOf.herb(s, near), S.idOf.vein(s, near), S.idOf.spot(s, near)][kind] };
+      } else if (what < 12) e = { t, k: "on", id: S.roll(r, things(s)) };
+      else if (what < 16) e = { t, k: "to", x: clamp(tx + S.roll(r, 41) - 20, S.W), y: clamp(ty + S.roll(r, 41) - 20, S.H) };
+      else if (what < 17) e = { t, k: "to", x: S.roll(r, S.W), y: S.roll(r, S.H) };
+      else if (what < 18) e = { t, k: "make", what: S.roll(r, 5) };
+      else if (what < 19) e = { t, k: "give", what: S.roll(r, 5), n: S.roll(r, 3) ? S.roll(r, 40) : S.roll(r, 4096) };
+      else e = { t, k: "save" };
+      evs.push(e); now.push(e);
+    }
+    if (n) step();
+    return { s, evs };
+  };
+  const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const kitted = { ...S.NEW_PLAYER, gear: [3, 2, 3] as [number, number, number], xp: [S.xpFor(45), S.xpFor(30), S.xpFor(30), S.xpFor(20), S.xpFor(25), S.xpFor(10)] as any, tonics: 3, logs: 60, ore: 40, herbs: 20, hides: 12 };
+  let runs = 0, wrote = 0, came = 0, ended = 0, inputs = 0, first = 0, second = 0, spoiled = 0, threw = 0;
+  for (let k = 0; k < 48; k++) {
+    const r = S.rngOf(`tapper ${k}`), you = k % 3 ? kitted : S.NEW_PLAYER, rules = 1 + k % 3, winter = k % 4 === 3 ? 2026 : 0, sd = (k * 7919 + 17).toString(16).padStart(4, "0").repeat(16);
+    const t = tapper(you, sd, winter, rules, r, 20 + S.roll(r, 60)), end = t.evs[t.evs.length - 1].t + 1, text = D.write(you, sd, winter, rules, t.evs);
+    runs++; inputs += t.evs.length; first += encode(t.evs).length;
+    if (text === null) continue;
+    wrote++; second += text.length;
+    const back = D.read(you, sd, winter, rules, text, end), plain = S.replay(you, sd, t.evs, undefined, winter, rules);
+    if (back && D.same(back.evs, t.evs)) came++;
+    if (back && back.s.tick === plain.tick && S.packPlayer(back.s.you) === S.packPlayer(plain.you) && S.packPlayer(plain.you) === S.packPlayer(t.s.you) && back.s.slain.join() === plain.slain.join() && back.s.x === plain.x && back.s.y === plain.y) ended++;
+    if (D.writeChecked(you, sd, winter, rules, t.evs, S.packPlayer(t.s.you)) !== text) ended--;
+    // spoiled: a character changed, one dropped, one added, cut short. Each either doesn't read, or reads as some other inputs; none may throw or run on
+    for (let j = 0; j < 12; j++) {
+      const at = S.roll(r, text.length), c = B64[S.roll(r, 64)], bad = j % 4 === 0 ? text.slice(0, at) + c + text.slice(at + 1) : j % 4 === 1 ? text.slice(0, at) + text.slice(at + 1) : j % 4 === 2 ? text.slice(0, at) + c + text.slice(at) : text.slice(0, at);
+      if (bad === text) continue;
+      try { const got = D.read(you, sd, winter, rules, bad, end + 4000); spoiled++; if (got && D.same(got.evs, t.evs)) threw++; } catch { threw++; }
+    }
+  }
+  ok(wrote === runs && came === runs && ended === runs, `inputs written the second way come back exactly, and the game ends where it did (${runs} stretches of tapping about, ${inputs} inputs, under each of the rules, in and out of winter)`);
+  ok(threw === 0 && spoiled > 400, `spoiled, they either don't read or read as something else, and nothing breaks (${spoiled} tried)`);
+  ok(second < first * 0.75, `tapping about like that (anywhere, at any moment) they still take a good deal less room (${(first / inputs).toFixed(2)} characters an input the first way, ${(second / inputs).toFixed(2)} the second)`);
+  // someone playing as people do: the nearest of what they're after, a moment after the last is done
+  const working = (you: S.Player, sd: string, kind: number, n: number) => {
+    const s = S.start(you, sd, 0, 3), evs: S.Ev[] = [], r = S.rngOf(`working ${kind} ${sd}`); let now: S.Ev[] = [];
+    const step = () => { S.step(s, now); now = []; s.fx.length = 0; s.you.hp = S.maxHp(s.you); };
+    for (let k = 0; k < n; k++) {
+      step(); for (let g = 0; g < 6000 && !free(s); g++) step(); for (let i = 4 + S.roll(r, 36); i > 0; i--) step();
+      const at = kind === 0 ? s.foes.map(f => [f.x, f.y, f.dead || f.kind === "bear" ? 1 : 0]) : kind === 1 ? w.trees.map((v, i) => [v.x * S.U + S.U / 2, v.y * S.U + S.U / 2, s.treeBack[i] > s.tick || v.big ? 1 : 0]) : kind === 3 ? w.veins.map((v, i) => [v.x * S.U + S.U / 2, v.y * S.U + S.U / 2, s.veinBack[i] > s.tick ? 1 : 0]) : w.spots.map((v, i) => [v.x * S.U + S.U / 2, v.y * S.U + S.U / 2, s.spotBack[i] > s.tick ? 1 : 0]);
+      const near = at.map((p, i) => ({ i, d: p[2] * 1e12 + (p[0] - s.x) ** 2 + (p[1] - s.y) ** 2 })).sort((x, y) => x.d - y.d)[0].i;
+      const e: S.Ev = { t: s.tick, k: "on", id: kind === 0 ? S.idOf.foe(near) : kind === 1 ? S.idOf.tree(s, near) : kind === 3 ? S.idOf.vein(s, near) : S.idOf.spot(s, near) };
+      evs.push(e); now.push(e);
+    }
+    step();
+    return { s, evs };
+  };
+  // (the healing in `working` is the test's own: it keeps the fighter on their feet, and so isn't played again here; only the sizes are looked at)
+  const room = [0, 1, 3, 4].map(kind => { const t = working(kitted, "5a".repeat(32), kind, 60), a = encode(t.evs).length, b = D.write(kitted, "5a".repeat(32), 0, 3, t.evs)!.length; return [a / 60, b / 60]; });
+  ok(room.every(([a, b]) => b * 2 < a), `played the way people play (the nearest of what they're after, a moment after the last is done) they take less than half: fighting ${room[0][1].toFixed(2)} characters an input where it was ${room[0][0].toFixed(2)}, woodcutting ${room[1][1].toFixed(2)} for ${room[1][0].toFixed(2)}, mining ${room[2][1].toFixed(2)} for ${room[2][0].toFixed(2)}, fishing ${room[3][1].toFixed(2)} for ${room[3][0].toFixed(2)}`);
+  // what can't be said the second way isn't: the first way is still there for it
+  const off = (e: S.Ev) => D.write(S.NEW_PLAYER, seed, 0, 3, [e]);
+  ok(off({ t: 5, k: "on", id: 99999 }) === null && off({ t: 5, k: "to", x: 200, y: 3 }) === null && off({ t: 5, k: "make", what: 7 }) === null && off({ t: 5.5, k: "save" } as any) === null && D.write(S.NEW_PLAYER, seed, 0, 3, [{ t: 9, k: "save" }, { t: 4, k: "save" }]) === null && off({ t: 5, k: "to", x: 95, y: 0 }) !== null,
+    "inputs the second way has no words for (a thing there isn't, a tile off the map, out of order) aren't written that way at all");
+  ok(D.write(S.NEW_PLAYER, seed, 0, 3, []) === "A" && D.read(S.NEW_PLAYER, seed, 0, 3, "A")!.s.tick === 0 && D.read(S.NEW_PLAYER, seed, 0, 3, "") === null && D.read(S.NEW_PLAYER, seed, 0, 3, "AA") === null, "no inputs at all is one character; nothing, or anything more, doesn't read");
+  // inputs that would run on for ever (a wait for a moment that's a year off) stop at the limit they're given
+  const longWait = D.write(S.NEW_PLAYER, seed, 0, 3, [{ t: 40_000_000, k: "save" }])!, t0 = performance.now();
+  ok(D.read(S.NEW_PLAYER, seed, 0, 3, longWait, 20000) === null && performance.now() - t0 < 3000, "inputs that say they run longer than there's been time for are put down at that point, not played out");
+  // the traveller, the second way
+  const all = { ...S.NEW_PLAYER, camp: 3, xp: [1, 2, 3, 4, 5, 6].map(i => S.xpFor(90 + i)) as any, gear: [4, 3, 2] as [number, number, number], logs: 812, ore: 90, herbs: 7, hides: 33, fish: 12, tonics: 4, meals: 9, kills: 51234, gave: [4000, 0, 77, 1, 12000] };
+  const who = [S.NEW_PLAYER, kitted, all, { ...all, hat: 2026 }, { ...all, rare: 21 }, { ...all, hat: 2027, rare: 31 }];
+  ok(who.every(p => { const d = D.packDense(p); return d !== null && /^[A-Za-z0-9_-]+$/.test(d) && S.packPlayer(D.unpackDense(d)!) === S.packPlayer(p) && d.length < S.packPlayer(p).length; }) && D.packDense({ ...all, kills: 2 ** 31 }) === null && D.unpackDense("") === null && D.unpackDense(D.packDense(all)! + "A") === null,
+    `a traveller written the second way reads back the same, in less room (a newcomer in ${D.packDense(S.NEW_PLAYER)!.length} characters, not ${S.packPlayer(S.NEW_PLAYER).length}; one with everything in ${D.packDense({ ...all, hat: 2027, rare: 31 })!.length}, not ${S.packPlayer({ ...all, hat: 2027, rare: 31 }).length})`);
+  // a record never runs past what the network holds, however long the save or its name; and a save half
+  // written by a build that put less in each record is finished as it was begun
+  const long = "x".repeat(60000), sizes = [["abcdef123456", 400], ["abcdef123456", 489], ["abcdef123456", 48000], ["abcdef123456", 60000], ["a".repeat(16), 3000], ["t", 5000]] as const;
+  ok(sizes.every(([tag, n]) => { const rs = toRecords(tag, long.slice(0, n)); return rs.every(x => x.length <= 512) && rs.map(x => x.split(" ")[3]).join("") === long.slice(0, n); }) && toRecords("abcdef123456", long.slice(0, 976)).length === 2 && toRecords("abcdef123456", long.slice(0, 977)).length === 3,
+    "a record is filled to what the network holds (488 characters of a save in each, where it was 440), and never past it");
+  ok(toRecords("abcdef123456", long.slice(0, 1000), 440).map(x => x.split(" ")[3].length).join() === "440,440,120", "a save kept from before that is still cut the way it was");
+  // one traveller's chain, written the first way, then the second, then the first again; each counts
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "d"), blockAt = async (h: number) => ({ hash: await hashAt(h), time: h * 120 });
+  const addr = "0x" + "2f".repeat(20), rows: Row[] = []; let you = S.NEW_PLAYER, before = "", land = 3000, kept = "", lens: number[] = [];
+  const stretch = async (way: 1 | 2, spoil?: (text: string, inputs: string, ends: S.Player) => string) => {
+    const block = land - 30, sd = await seedOf(await hashAt(block), addr, before), r = S.rngOf(`chain ${land}`), t = tapper(you, sd, 0, 3, r, 40);
+    const inputs = D.writeChecked(you, sd, 0, 3, t.evs, S.packPlayer(t.s.you))!;
+    let text = way === 1 ? saveText(block, before, t.s.you, t.evs, "", 3) : saveDense(block, before, D.packDense(t.s.you)!, inputs, way === 2 && !spoil ? "Written small." : "", 3);
+    if (spoil) text = spoil(text, inputs, t.s.you);
+    const tag = (await hashText(`${sd}|${text}`)).slice(0, 12); land += Math.ceil(t.s.tick / S.TPS / 120) + 5;
+    toRecords(tag, text).forEach((x, i) => rows.push({ id: `${tag}${i}`, text: x, height: land, time: land * 120, author: addr }));
+    lens.push(text.length); land += 40;
+    return { tag, text, ends: t.s.you, evs: t.evs, sd };
+  };
+  const s1 = await stretch(1); you = s1.ends; before = s1.tag;
+  const s2 = await stretch(2); you = s2.ends; before = s2.tag; kept = s2.text;
+  const s3 = await stretch(1); you = s3.ends; before = s3.tag;
+  const s4 = await stretch(2); you = s4.ends; before = s4.tag;
+  const went = await walk(addr, groupsBy(rows).get(addr)!, land + 100, blockAt), read2 = fromRecords(toRecords(s2.tag, s2.text))!;
+  ok(went.journeys.length === 4 && went.journeys.every(j => j.good) && S.packPlayer(went.you) === S.packPlayer(you) && D.same(went.journeys[1].evs, s2.evs) && D.same(went.journeys[2].evs, s3.evs) && went.journeys[1].note === "Written small.",
+    "a traveller's saves written the first way and the second, turn about, make one chain and all count; the inputs come out of either as the same kind of list");
+  ok(/^[0-9a-z]+\.[0-9a-f]{12}\.3\.2~[A-Za-z0-9_-]+~[A-Za-z0-9_-]+~[A-Za-z0-9_-]+$/.test(s2.text) && read2.evs === null && read2.dense !== null && read2.rules === 3 && read2.before === s1.tag && S.packPlayer(read2.you) === S.packPlayer(s2.ends), "a save says which way it's written, after the rules it names; read from its records, one written the second way keeps its inputs as written until they're played");
+  // from where the chain had got to, only what's new is played, either way
+  const j2 = went.journeys[1], part = await walk(addr, groupsBy(rows).get(addr)!, land + 100, blockAt, { tag: j2.tag, you: j2.you, block: j2.block, began: went.began!, spent: went.journeys[0].ticks + j2.ticks });
+  ok(part.journeys.length === 2 && part.journeys.every(j => j.good) && S.packPlayer(part.you) === S.packPlayer(you), "carried on from a save already checked, the ones after it count the same");
+  // a save written the second way that claims more than it earned, or whose inputs have been meddled with, or that names a way there isn't: none counts
+  const wrong = async (spoil: (text: string, inputs: string, ends: S.Player) => string) => { const keep = { rows: rows.length, land, lens: lens.length }; const x = await stretch(2, spoil); const got = await walk(addr, groupsBy(rows).get(addr)!, land + 100, blockAt); rows.length = keep.rows; land = keep.land; lens.length = keep.lens; return got.journeys.find(j => j.tag === x.tag)?.good ?? null; };
+  const lied = await wrong((text, _i, ends) => text.replace(/~[A-Za-z0-9_-]+~/, `~${D.packDense({ ...ends, logs: ends.logs + 50 })}~`));
+  const meddled = await wrong((text, inputs) => text.replace(`~${inputs}`, `~${inputs.slice(0, -3)}${inputs.slice(-3).split("").map(c => B64[(B64.indexOf(c) + 9) % 64]).join("")}`));
+  const unknown = await wrong(text => text.replace(".3.2~", ".3.3~")), honest = await wrong(text => text);
+  ok(lied === false && meddled === false && unknown === null && honest === true, "one that claims more than it earned doesn't count; nor one whose inputs have been meddled with; one written some third way isn't read at all");
+  // these two are kept as they were written, for good: whatever changes after, they have to go on reading the same
+  ok(kept.length < lens[0] && kept.length > 20, `(the second way's save here: ${kept.length} characters, for ${s2.evs.length} inputs and a note)`);
+}
+// And a traveller's six saves from the build that brought in the second way of writing: the first two
+// written the first way, the four after written the second (a bot's again: mining, woodcutting, fishing,
+// a gift to the fire, two notes). Kept exactly as written. The second way reads against the game as it
+// stood, so these also hold the game to standing the same way: if they stop counting, something moved.
+{
+  const addr = "0x20590024de549a1c7df11f7dd1acc4d3921aeb85", then: [number, string][] = [[44243, "roam 575c5dce5725 1/1 xyv..3~0.a.0.yi.0.m.0.0.k.0.1.0.0.0.0.0.0.0.1d.0.0.0.0.0~AOItxPOI5cOJLwJOJK9VOJfiJOJtNOJs2NOJ98POKO7OOKNTOKdlROKybOQlQOLGhCOLGaOLFgXOLUjUOLgcOL51SOMDnbOMC5OOMLlSOL5oUOMB3WOMV0KMBHBHlFG0AxAS"], [45527, "roam c34b5108c970 1/1 y4x.575c5dce5725.3~0.a.0.2a0.0.1k.0.0.p.0.0.0.0.1.0.0.0.0.3v.0.0.0.0.0~AOItsLOI5JOJLwSOJKlPOJfyWOJtYOJs-POJ9wMOKOvLOKNbOKdlROKyQOQlVOLGJOLFwbOLUrNOLgMOL5hNOMDrTOMChIOML5OOMBnJOMViSOL50WOMDoLOMA7OOML4POMB4POMVgJOMCwNOMD0UMBHBH8EC3AG0BaAS"], [46712, "roam 90c96f65e06e 1/1 z4l.c34b5108c970.3.2~ArhbUuIqwlG8ASs-nKDgxRCdAAK~a1gCgHAOAdeHAhxzgFAKAcA4BQC04oBQCgFHKAUAoBQCgFAOAcA4BwCgHAOAcA4CsvEZHl6tOvluMDo4AHAB4AfAD4AfQBTdAI-AA~R29vZCBvYWtzIGVhc3Qgb2YgaGVyZSwgcGFzdCB0aGUgY2xlYXJpbmcu"], [47474, "roam 58d878f1720b 1/1 101i.90c96f65e06e.3.2~jK4W1LiKsJRvKRHUZSSs-nKDteYohOgAFCg~XwAkBICQEgJASAkBICQEgJAVU0Y7xg6mAA"], [48417, "roam 962f8eba5419 1/1 10mo.58d878f1720b.3.2~grhbVNcqwlH-pEdRlJllacoO15jCHIAAUKA~Z4gBvDAKAMIoAwCgDGGAMAYAwBjjAGAMAYAwBgDAGAMAYAwFYX9ccRA9ABwegEfAA"], [49370, "roam 6cea527bdaab 1/1 11cv.962f8eba5419.3.2~grhbVwaqwlIUpEdRlJmVacoO15jCKEAAUKA~ZkgBgDAGAMAYAwBgDAGAMAYAwBgDAGAMAYAwCgDUVmKtH1gFDudAIuAA~RmVkIHRoZSBmaXJlIGFsbCBJIGhhZC4gU29tZWJvZHkgaGVscCBtZSBidWlsZCB0aGUgc2hlbHRlcj8"]];
+  const rows = then.map(([height, text], i) => ({ id: `dense${i}`, text, author: addr, height, time: 1_750_000_000 + height * 120 }));
+  const old = await walk(addr, groupsBy(rows as any).get(addr)!, 60000, async h => ({ hash: (h * 2654435761 % 4294967296).toString(16).padStart(64, "a"), time: 1_750_000_000 + h * 120 }));
+  ok(old.journeys.length === 6 && old.journeys.every(j => j.good && j.rules === 3) && then.slice(0, 2).every(([, t]) => /^roam \w+ 1\/1 [0-9a-z]+\.[0-9a-f]*\.3~/.test(t)) && then.slice(2).every(([, t]) => /^roam \w+ 1\/1 [0-9a-z]+\.[0-9a-f]+\.3\.2~/.test(t))
+    && old.journeys.map(j => j.ticks).join() === "9766,12157,10990,12219,9649,8566" && old.journeys.map(j => j.evs.length).join() === "28,35,45,15,30,25" && S.packPlayer(old.you) === "0.b.52.5ju.4cy.es.1ou.18y.p.b.7.1.0.3.1b.2.2.0.8y.0.0.0.0.1.0.8",
+    "six saves kept from the build that brought in the second way of writing (two written the first way, four the second) still count, and end where they did");
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

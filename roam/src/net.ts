@@ -13,8 +13,9 @@
 // take a few blocks), and it's kept until it's seen to have landed, all of it (written again if it
 // never does).
 import * as S from "./sim";
-import { fromRecords, toRecords, saveText } from "./log";
-import { groupsBy, walk, seedOf, winterAt, rulesAt, hashText, GRACE, deedsOf, memoryOf, type Journey, type Play, type From, type Deeds, type Memory } from "./chain";
+import { fromRecords, toRecords, saveText, saveDense, encode, decode, tidyNote, PER_RECORD, PER_RECORD_WAS } from "./log";
+import { writeChecked, packDense } from "./dense";
+import { groupsBy, walk, seedOf, winterAt, rulesAt, hashText, playAgain, GRACE, deedsOf, memoryOf, type Journey, type Play, type Played, type From, type Deeds, type Memory } from "./chain";
 export { GRACE };
 import { readAll } from "../../games/history";
 import { blockReader } from "../../games/blocks";
@@ -29,27 +30,45 @@ export type Traveller = { addr: string; you: S.Player; time: number; saves: numb
 export type Island = { travellers: Traveller[]; notes: Note[]; memory: Memory };
 export const totalLevel = (p: S.Player) => p.xp.reduce((n, x) => n + S.levelOf(x), 0);
 const allXp = (p: S.Player) => p.xp.reduce((n, x) => n + x, 0);
-type Seen = Record<string, From & { good: string[]; found?: number[]; deeds?: Deeds; last: { tag: string; from: S.Player; seed: string; block: number; winter: number; rules?: number; ticks: number } | null }>;
+type Seen = Record<string, From & { good: string[]; found?: number[]; deeds?: Deeds; last: { tag: string; from: S.Player; seed: string; block: number; winter: number; rules?: number; ticks: number; evs?: string } | null }>;
+// (`last.evs`: their last journey's inputs, kept as a list written the first way, when the save itself
+// is written the second: those can only be read by playing them, and this saves doing that every visit)
 // a save of yours that hasn't landed yet. `sent`: how many of its records have been written so far
-// (none of that: one kept by an earlier build, which wrote them all before keeping it)
-type Out = { tag: string; before: string; text: string; at: number; sent?: number };
+// (none of that: one kept by an earlier build, which wrote them all before keeping it). `per`: how much
+// of it goes in each record (none of that: kept by a build that put less in each)
+type Out = { tag: string; before: string; text: string; at: number; sent?: number; per?: number };
 
 // everyone else's saves are played again off to one side (checker.ts, as a worker), so the game never
 // waits on them; where that can't be had, they're played here
 let helper: Worker | null | undefined, asked = 0;
-const asks = new Map<number, { you: S.Player; seed: string; evs: S.Ev[]; winter: number; rules: number; done: (r: { you: S.Player; tick: number; slain?: number[] }) => void }>();
-const aside: Play = (you, seed, evs, winter, rules) => new Promise(done => {
-  if (helper === undefined) {
-    try {
-      helper = new Worker(new URL("checker.js", import.meta.url));
-      // (a helper kept by the browser from before these rules, or from before it kept count of what was seen off, can't do the job: then it's done here)
-      helper.onmessage = e => { const a = asks.get(e.data.id); if (a) { asks.delete(e.data.id); a.done((e.data.knows ?? 1) >= a.rules && e.data.slain ? { you: e.data.you, tick: e.data.tick, slain: e.data.slain } : S.replay(a.you, a.seed, a.evs, undefined, a.winter, a.rules)); } };
-      helper.onerror = () => { helper = null; for (const [id, a] of asks) { asks.delete(id); a.done(S.replay(a.you, a.seed, a.evs, undefined, a.winter, a.rules)); } };
-    } catch { helper = null; }
-  }
-  if (!helper) return done(S.replay(you, seed, evs, undefined, winter, rules));
-  const id = ++asked; asks.set(id, { you, seed, evs, winter, rules, done }); helper.postMessage({ id, you, seed, evs, winter, rules });
-});
+// what's been asked of the helper and not yet answered: `takes`, whether its answer will do (one the
+// browser has kept from an earlier build may not know enough); `here`, the same job done on the spot
+const asks = new Map<number, { takes: (d: any) => boolean; here: () => any; done: (r: any) => void }>();
+// (`patience`: how long to wait on the helper before doing the job here after all)
+function ask<T>(what: object, takes: (d: any) => boolean, here: () => T, patience = 0): Promise<T> {
+  return new Promise(done => {
+    if (helper === undefined) {
+      try {
+        helper = new Worker(new URL("checker.js", import.meta.url));
+        helper.onmessage = e => { const a = asks.get(e.data.id); if (a) { asks.delete(e.data.id); a.done(a.takes(e.data) ? e.data : a.here()); } };
+        helper.onerror = () => { helper = null; for (const [id, a] of asks) { asks.delete(id); a.done(a.here()); } };
+      } catch { helper = null; }
+    }
+    if (!helper) return done(here());
+    const id = ++asked; asks.set(id, { takes, here, done }); helper.postMessage({ id, ...what });
+    if (patience) setTimeout(() => { if (asks.delete(id)) done(here()); }, patience);
+  });
+}
+// (a helper from before these rules, or from before it kept count of what was seen off, or from before
+// the second way of writing a save, can't do the job: then it's done here)
+const aside: Play = async (you, seed, evs, winter, rules, limit) => {
+  const r = await ask<Played>({ you, seed, evs, winter, rules, limit }, d => (d.knows ?? 1) >= rules && !!d.slain && (typeof evs !== "string" || !!d.second), () => playAgain(you, seed, evs, winter, rules, limit));
+  return { you: r.you, tick: r.tick, slain: r.slain, evs: r.evs };
+};
+// your own inputs, written the second way (and read back, to be sure of them): null if they can't be.
+// (Resting waits on this, so the helper is given a few seconds and no more: it may be busy with everyone else's saves)
+const written = async (you: S.Player, seed: string, winter: number, rules: number, evs: S.Ev[], ends: string) =>
+  (await ask<{ text: string | null }>({ you, seed, evs, winter, rules, write: ends }, d => !!d.second && "text" in d, () => ({ text: writeChecked(you, seed, winter, rules, evs, ends) }), 4000)).text;
 
 // has a save landed, all of it? (every one of its records in a block, not just some of them)
 const whole = (g: { rows: { text: string; height: number; pending?: boolean }[] }, tip: number) => fromRecords(g.rows.filter(r => !r.pending && r.height <= tip).map(r => r.text)) !== null;
@@ -85,14 +104,26 @@ export function makeNet(net: any, addr: string) {
     return { block: h, seed: await seedOf(b.hash, me, before), winter: winterAt(b.time), rules: rulesAt(b.time) };
   }
   const seedFor = async (h: number, before: string) => { const b = await block(h); return { seed: await seedOf(b.hash, me, before), winter: winterAt(b.time) }; };
-  // A save, as it will be written: what it says and the tag it goes by. Nothing's kept or sent yet
-  async function saveOf(from: { block: number; before: string; seed: string; rules: number }, you: S.Player, evs: S.Ev[], note = "") {
-    const text = saveText(from.block, from.before, you, evs, note, from.rules), tag = (await hashText(`${from.seed}|${text}`)).slice(0, 12);
-    return { tag, before: from.before, text };
+  // A save, as it will be written: what it says and the tag it goes by. Nothing's kept or sent yet.
+  // It's written the second, denser way (`from.you`, `from.winter`: where the stretch began and in what
+  // season, which writing it that way needs) unless that can't be done, or what's written doesn't read
+  // back as exactly this save; then the first way
+  async function saveOf(from: { block: number; before: string; seed: string; rules: number; winter?: number; you?: S.Player }, you: S.Player, evs: S.Ev[], note = "") {
+    let text = saveText(from.block, from.before, you, evs, note, from.rules);
+    try {
+      const ends = S.packPlayer(you), inputs = from.you ? await written(from.you, from.seed, from.winter ?? 0, from.rules, evs, ends) : null, who = packDense(you);
+      if (inputs !== null && who !== null) {
+        const second = saveDense(from.block, from.before, who, inputs, note, from.rules), r = fromRecords(toRecords("check", second));
+        if (r && r.dense === inputs && S.packPlayer(r.you) === ends && r.block === from.block && r.before === from.before && r.rules === from.rules && r.note === tidyNote(note)) text = second;
+      }
+    } catch (e) { console.error(e); }
+    return { tag: (await hashText(`${from.seed}|${text}`)).slice(0, 12), before: from.before, text };
   }
   // keep it here, to be written (send, below) and watched until it lands
-  const hold = (o: { tag: string; before: string; text: string }) => { if (!out().some(x => x.tag === o.tag)) keep([...out(), { ...o, at: Date.now(), sent: 0 }]); };
-  const left = (o: Out) => o.sent === undefined ? 0 : Math.max(0, toRecords(o.tag, o.text).length - o.sent);
+  const hold = (o: { tag: string; before: string; text: string }) => { if (!out().some(x => x.tag === o.tag)) keep([...out(), { ...o, at: Date.now(), sent: 0, per: PER_RECORD }]); };
+  // (its records: cut as they were when it was first kept, so one half written by an earlier build is finished the same way)
+  const records = (o: Out) => toRecords(o.tag, o.text, o.per ?? PER_RECORD_WAS);
+  const left = (o: Out) => o.sent === undefined ? 0 : Math.max(0, records(o).length - o.sent);
   // is anything of yours still to be written?
   const unsent = () => out().some(o => left(o) > 0);
   // Write what's waiting: the oldest save first, a record at a time, noting each as it goes so a page
@@ -104,7 +135,7 @@ export function makeNet(net: any, addr: string) {
       for (;;) {
         const o = out().find(x => left(x) > 0);
         if (!o) return true;
-        await write(TOPIC, toRecords(o.tag, o.text)[o.sent!]);
+        await write(TOPIC, records(o)[o.sent!]);
         keep(out().map(x => x.tag === o.tag ? { ...x, sent: (x.sent ?? 0) + 1, at: Date.now() } : x));
       }
     } catch { return false; } finally { sending = null; }
@@ -125,7 +156,7 @@ export function makeNet(net: any, addr: string) {
   }
   // everyone: checked, newest first for the checking so the people most likely to be met come up soonest.
   // `part`: told what's been found so far, every few travellers, so there's something to show early
-  const slot = `roam.seen7.${net.node}`, walked: Seen = {};   // what this visit has already checked, settled or not
+  const slot = `roam.seen8.${net.node}`, walked: Seen = {};   // what this visit has already checked, settled or not
   async function island(part?: (so: Island) => void): Promise<Island> {
     const { tip, by } = await read();
     let seen: Seen = {}; try { seen = JSON.parse(localStorage.getItem(slot) ?? "{}") ?? {}; } catch {}
@@ -151,13 +182,13 @@ export function makeNet(net: any, addr: string) {
       if (!good.length) continue;
       // their last journey that counted: one just played, or the one remembered (its inputs read again from its records)
       let last: Journey | null = fresh.length ? fresh[fresh.length - 1] : null;
-      if (!last && had?.last) { const g = groups.find(x => x.tag === had.last!.tag), r = g && parsed.get(g.tag); if (g && r) last = { tag: g.tag, height: g.height, time: g.time, block: had.last.block, winter: had.last.winter, rules: had.last.rules ?? 1, from: had.last.from, seed: had.last.seed, evs: r.evs, you: r.you, note: r.note, good: true, ticks: had.last.ticks, slain: [0, 0, 0] }; }
+      if (!last && had?.last) { const g = groups.find(x => x.tag === had.last!.tag), r = g && parsed.get(g.tag); if (g && r) last = { tag: g.tag, height: g.height, time: g.time, block: had.last.block, winter: had.last.winter, rules: had.last.rules ?? 1, from: had.last.from, seed: had.last.seed, evs: r.evs ?? (had.last.evs !== undefined ? decode(had.last.evs) : null) ?? [], you: r.you, note: r.note, good: true, ticks: had.last.ticks, slain: [0, 0, 0] }; }
       const found = S.RARES.map((_, i) => had?.found?.[i] ?? 0); for (const j of fresh) for (let i = 0; i < found.length; i++) if (!found[i] && (j.you.rare >> i & 1)) found[i] = j.height;
       const deeds = deedsOf(had?.deeds, fresh);
       travellers.push({ addr: a, you: w.you, time: last?.time ?? 0, saves: good.length, days: new Set(counted.map(g => Math.floor(g.time / 86400))).size, last, found, nth: found.map(() => 0), deeds });
       // remember it once everything walked has settled
       const through = groups.find(g => g.tag === w.through);
-      if (through && w.began !== null) walked[a] = { tag: through.tag, you: w.you, block: w.block, began: w.began, spent: w.spent, good, found, deeds, last: last ? { tag: last.tag, from: last.from, seed: last.seed, block: last.block, winter: last.winter, rules: last.rules, ticks: last.ticks } : null };
+      if (through && w.began !== null) walked[a] = { tag: through.tag, you: w.you, block: w.block, began: w.began, spent: w.spent, good, found, deeds, last: last ? { tag: last.tag, from: last.from, seed: last.seed, block: last.block, winter: last.winter, rules: last.rules, ticks: last.ticks, ...(parsed.get(last.tag)?.dense ? { evs: encode(last.evs) } : {}) } : null };
       if (through && w.began !== null && through.height <= tip - SETTLED && !w.waiting) seen[a] = walked[a];
       if (part && travellers.length % 4 === 0) part(sorted());
     }
