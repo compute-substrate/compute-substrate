@@ -67,6 +67,20 @@ composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.7, 1.35));
 composer.addPass(new OutputPass());
 
+// ── winter: from the 20th of December to the 1st of January (by the blocks' own clock) snow lies on
+// the island and falls on it. (?winter shows it out of season, for a look) ──
+const FLAKES = Q.level >= 2 ? 1400 : Q.level === 1 ? 800 : 400, flakeP = new Float32Array(FLAKES * 3), flakeG = new THREE.BufferGeometry();
+for (let i = 0; i < FLAKES * 3; i++) flakeP[i] = Math.random();
+flakeG.setAttribute("position", new THREE.BufferAttribute(new Float32Array(FLAKES * 3), 3));
+const flakes = new THREE.Points(flakeG, new THREE.PointsMaterial({ color: "#ffffff", size: 0.11, transparent: true, opacity: 0.9, depthWrite: false })); flakes.frustumCulled = false; flakes.visible = false; scene.add(flakes);
+function snowfall(t: number, focus: THREE.Vector3) {
+  const deep = param.has("winter") || winter > 0; G.snow.value += ((deep ? 1 : 0) - G.snow.value) * 0.03; flakes.visible = G.snow.value > 0.05;
+  if (!flakes.visible) return;
+  const a = flakeG.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < FLAKES; i++) { const x = flakeP[i * 3], y = flakeP[i * 3 + 1], z = flakeP[i * 3 + 2], fall = ((y + t * (0.05 + x * 0.03)) % 1); a.setXYZ(i, focus.x + (x - 0.5) * 46 + Math.sin(t * 0.6 + i) * 0.5, focus.y + 15 - fall * 19, focus.z + (z - 0.5) * 46 + Math.cos(t * 0.5 + i * 1.7) * 0.5); }
+  a.needsUpdate = true;
+}
+
 // ── words and pictures that rise over someone and fade ──
 const IC = {
   log: `<svg viewBox="0 0 20 20"><rect x="2" y="6" width="14" height="8" rx="4" fill="#9a6b3c"/><ellipse cx="16" cy="10" rx="2.6" ry="4" fill="#e2bf86"/><ellipse cx="16" cy="10" rx="1.1" ry="1.8" fill="#b98a52"/></svg>`,
@@ -96,7 +110,7 @@ const later: { at: number; run: () => void }[] = [];
 
 // ── play ──
 // (a stretch of play: where it began, the save it follows, and the block its dice came from)
-let s: S.Session | null = null, seed = "", seedBlock = 0, before = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
+let s: S.Session | null = null, seed = "", seedBlock = 0, winter = 0, before = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
 let playing = false, saving = false, clock = 0, alpha = 0;
 // struck down: for a few seconds the world holds still, and you're drawn where it happened (the rules have already put you by your fire)
 let dead: { at: number; where: THREE.Vector3; cut: boolean } | null = null, had = [0, 0, 0, 0];
@@ -178,6 +192,7 @@ function effect(f: S.Fx) {
   }
   else if (f.kind === "drink") { float(youAt().setY(youAt().y + 1.9), `${IC.tonic}`, "gain", 1.2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 14, colors: ["#8ff0b0", "#ffffff"], speed: 1, up: 2.2, size: 0.11, life: 0.9, gravity: 1, glow: 2 }); audio.drink(); bump("tonics"); }
   else if (f.kind === "cast") { audio.cast(); }
+  else if (f.kind === "hat") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(`Winter hat of ${f.n}`, "Fished up"); audio.level(); }
   else if (f.kind === "fish") { const at = mid(0); at.y = 0.08; fx.bits(at, { n: 12, colors: ["#dff3ff", "#ffffff", "#9fd2ea"], speed: 1.8, up: 3, size: 0.09, life: 0.7, spread: 0.3 }); float(youAt().setY(youAt().y + 1.9), `${IC.fish}<b>+1</b>`, "gain", 1.4); audio.fish(); bump("fish"); }
   else if (f.kind === "cooked") { const burnt = +(f.text ?? 0); float(youAt().setY(youAt().y + 1.9), `${IC.meal}<b>+${f.n}</b>${burnt ? `<small>${burnt} burnt</small>` : ""}`, "gain", 2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 12, colors: ["#ffb85a", "#ffe9a8"], speed: 1, up: 2.2, size: 0.1, life: 0.9, gravity: 1, glow: 2 }); audio.cooked(); bump("meals"); drawCamp(); }
   else if (f.kind === "eat") { float(youAt().setY(youAt().y + 1.9), `${IC.meal}`, "gain", 1.2); audio.eat(); bump("meals"); }
@@ -350,8 +365,9 @@ const LORE = [
   "No company keeps your save. Nobody can wipe it, or take it from you.",
   "There's no hurry here. Come back when you like, and the fire will be lit.",
 ];
+const WINTER = "It's winter. Snow lies on the island until the new year, and there's a hat to be fished up by the patient.";
 function news(): string[] {
-  if (!isle) return [];
+  if (!isle) return winter ? [WINTER] : [];
   const them = isle.travellers.filter(t => t.addr !== mine), out: string[] = [];
   const notes = isle.notes.filter(n => !n.pending && n.by !== mine).slice(0, 4).map(n => `<q>${esc(n.text)}</q><cite>${esc(pretty(n.by))}, at ${CAMP_NAMES[n.camp]}</cite>`);
   const rests: string[] = [];
@@ -359,11 +375,13 @@ function news(): string[] {
     rests.push(`${esc(pretty(t.addr))} rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.`);
     const l = t.last, i = l ? SKILL_IX.find(k => S.levelOf(l.you.xp[k]) > S.levelOf(l.from.xp[k])) : undefined;
     if (l && i !== undefined) rests.push(`${esc(pretty(t.addr))} reached ${S.SKILLS[i]} ${S.levelOf(l.you.xp[i])}.`);
+    if (l && l.you.hat && !l.from.hat) rests.push(`${esc(pretty(t.addr))} fished up the winter hat of ${l.you.hat}.`);
     const k = l ? [0, 1, 2].find(k => l.you.gear[k] > l.from.gear[k]) : undefined;
     if (l && k !== undefined) rests.push(`${esc(pretty(t.addr))} made ${k === 1 ? "" : /^[AEIOU]/.test(S.GEAR[k].steps[l.you.gear[k]]) ? "an " : "a "}${S.GEAR[k].steps[l.you.gear[k]].replace(/^./, c => c.toLowerCase())}.`);
   }
   for (let k = 0; k < Math.max(notes.length, rests.length); k++) { if (rests[k]) out.push(rests[k]); if (notes[k]) out.push(notes[k]); }
   CAMP_NAMES.forEach((name, c) => { if (built[c] > 0) out.push(`${name} has ${HAS[built[c]]} now, built from what travellers gave.`); });
+  if (winter) out.push(WINTER);
   if (them.length > 1) out.push(`${them.length} other travellers have rested by these fires.`);
   return out;
 }
@@ -399,8 +417,8 @@ async function open() {
       from = chain.you; before = chain.before; firstJourney = chain.began === null && !chain.ahead.length;
       // the stretch you were in the middle of, if it follows on from the same save; else a new one, with fresh dice
       const live = get<{ block: number; before: string; evs: S.Ev[]; tick: number; at: number } | null>(liveKey(), null);
-      if (live && live.block && live.before === before) { seedBlock = live.block; seed = await roam.seedFor(seedBlock, before); s = S.replay(from, seed, live.evs, live.tick); log = live.evs; started = live.at; }
-      else { const f = await roam.fresh(before, chain.block); seedBlock = f.block; seed = f.seed; s = S.start(from, seed); log = []; started = Date.now(); keepLive(); }
+      if (live && live.block && live.before === before) { seedBlock = live.block; ({ seed, winter } = await roam.seedFor(seedBlock, before)); s = S.replay(from, seed, live.evs, live.tick, winter); log = live.evs; started = live.at; }
+      else { const f = await roam.fresh(before, chain.block); seedBlock = f.block; seed = f.seed; winter = f.winter; s = S.start(from, seed, winter); log = []; started = Date.now(); keepLive(); }
       for (const tag of chain.ahead) flying(tag);
       break;
     } catch (e) { console.error(e); status("Can't reach the island just now. Trying again."); await wait(8000); status(""); }
@@ -436,14 +454,14 @@ async function saveNow() {
   loading("Resting", "Kept where no one can delete it", 3200);
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
-    if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
+    if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed, winter); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
     const r = await roam.save(write, { block: seedBlock, before, seed }, ss.you, log, noteNext);
     status("");
     // written. The next stretch starts here and now, with dice from a block that's already there
     let f: Awaited<ReturnType<typeof roam.fresh>> | null = null;
     while (!f) { try { f = await roam.fresh(r.tag, seedBlock); } catch { await wait(4000); } }
-    from = structuredClone(ss.you); before = r.tag; seedBlock = f.block; seed = f.seed; log = []; started = Date.now();
-    s = S.start(from, seed); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
+    from = structuredClone(ss.you); before = r.tag; seedBlock = f.block; seed = f.seed; winter = f.winter; log = []; started = Date.now();
+    s = S.start(from, seed, winter); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
     flying(r.tag);
     await wait(Math.max(0, 2000 - (performance.now() - t0)));
   } catch (e: any) {
@@ -627,7 +645,7 @@ function showWho(addr: string, echo = false) {
   ($("whodot") as HTMLElement).style.background = capeOf(addr).getStyle(); setText($("whoname"), pretty(addr));
   $("wholv").innerHTML = `<b>${totalLevel(t.you)}</b>${lv(t.you)}`;
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
-  const kit = S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : "").filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
+  const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `The winter hat of ${t.you.hat}` : ""].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
   setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has given ${gave} to the fires.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
   setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
@@ -666,13 +684,13 @@ function frame(now: number) {
   for (let i = later.length - 1; i >= 0; i--) if (clock >= later[i].at) { later[i].run(); later.splice(i, 1); }
   const st = sky.update(cam.at, Date.now(), forceTod);
   renderer.toneMappingExposure = st.exposure;
-  land.update(st); flora.update(clock, s); life.update(clock, st, cam.at);
+  land.update(st); flora.update(clock, s); life.update(clock, st, cam.at); snowfall(clock, cam.at);
   const fireDist = camps.update(clock, st.night, cam.at);
   if (s) {
     syncFoes();
     // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
     const ss = s, p = dead ? dead.where.clone() : youAt(alpha), moving = playing && !dead && (ss.x !== ss.px || ss.y !== ss.py), camp = dead ? -1 : S.atCamp(ss);
-    you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear);
+    you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear, ss.you.hat);
     doing.moving = moving; doing.resting = camp >= 0; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
     if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
     // stopped by a fire with nothing to do: turn to face it

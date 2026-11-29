@@ -137,6 +137,14 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(JSON.stringify(decode(encode(evs))) === JSON.stringify(evs) && JSON.stringify(S.unpackPlayer(S.packPlayer(s.you))) === JSON.stringify(s.you), "fishing, cooking and the catch survive being written down");
 }
 
+// winter: a stretch played in winter can turn up a hat, once in a long while; out of winter, never
+{
+  const fishFor = (winter: number, sd: string) => { const s = S.start(S.NEW_PLAYER, sd, winter), v = w.spots[3]; s.x = s.px = (v.x + v.fx) * S.U + S.U / 2; s.y = s.py = (v.y + v.fy) * S.U + S.U / 2; for (let k = 0; k < 400000 && !s.you.hat; k++) { S.step(s, s.task || s.spotBack[3] > s.tick ? [] : [{ t: s.tick, k: "on", id: S.idOf.spot(s, 3) }]); s.fx.length = 0; } return s.you; };
+  let hat = 0, none = 0, tries = 0;
+  for (const sd of ["a1", "b2", "c3", "d4", "e5", "f6", "17", "28"].map(x => x.repeat(32))) { tries++; const y = fishFor(2026, sd); if (y.hat) { hat = y.hat; none = fishFor(0, sd).hat; break; } }
+  ok(hat === 2026 && none === 0, `fishing through a winter turns up that winter's hat in the end (after ${tries} long sit${tries === 1 ? "" : "s"}); the same sit out of winter, never`);
+}
+
 // a traveller's saves make a chain anyone can walk; notes ride along in them
 {
   // blocks two minutes apart
@@ -180,6 +188,11 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   // one that hasn't landed yet waits, and nothing is built on it
   const early = await walk(who, groupsBy(rows.map((r, i) => i === rows.length - 1 ? { ...r, pending: true } : r)).get(who)!, 5000, blockAt);
   ok(early.journeys.length === 2 && early.waiting?.tag === groups[2].tag, "a save still on its way waits its turn");
+  // whether a stretch was played in winter is the dice's block's say: late December by its clock, and it was
+  const dec = Date.UTC(2026, 11, 24) / 1000, snowy = "0x" + "2a".repeat(20), sr: Row[] = [];
+  await put(sr, snowy, NEW, 300, 6000);
+  const cold = await walk(snowy, groupsBy(sr).get(snowy)!, 9000, async h => ({ hash: await hashAt(h), time: dec + h * 120 }));
+  ok(all.journeys.every(j => j.winter === 0) && cold.journeys[0].winter === 2026 && cold.journeys[0].good, "a stretch whose dice came from a block in late December was played in winter, and everyone checking knows it");
   // nobody waits for a save to land: the next can be written straight after, and even land in the same block.
   // Each says which it follows, so they're read in the right order whatever the block says
   const quick = "0x" + "3b".repeat(20), qr: Row[] = [];

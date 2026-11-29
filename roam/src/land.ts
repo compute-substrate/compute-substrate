@@ -95,7 +95,7 @@ export function makeLand(scene: THREE.Scene) {
     const steep = 1 - nor.getY(i), h = pos.getY(i);
     if (steep > 0.22 && h > 0.6 && h < 9.4) { c.fromArray(col, i * 3).lerp(Math.sin(h * 3.1) > 0.2 ? C.rockW : C.rockD, Math.min(1, (steep - 0.22) * 3.2)); col.set([c.r, c.g, c.b], i * 3); }
   }
-  const terrain = new THREE.Mesh(land, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: true }), { clouds: true, detail: true }));
+  const terrain = new THREE.Mesh(land, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: true }), { clouds: true, detail: true, snow: 0.86 }));
   terrain.receiveShadow = true; terrain.name = "land";
   scene.add(terrain);
 

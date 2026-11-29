@@ -50,7 +50,10 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const hairCap = mesh(new THREE.SphereGeometry(0.205, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.56), M.hair, 0, 0.21, -0.015); hairCap.rotation.x = -0.32;
   const hat = grp(0, 0.335, 0, mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.025, 12), M.hat), mesh(new THREE.CylinderGeometry(0.125, 0.175, 0.17, 9), M.hat, 0, 0.09, 0), mesh(new THREE.CylinderGeometry(0.178, 0.18, 0.045, 9), M.cape, 0, 0.035, 0));
   const feather = mesh(new THREE.ConeGeometry(0.03, 0.3, 4), M.cape, 0.14, 0.2, -0.05); feather.rotation.set(-0.5, 0, -0.5); hat.add(feather); hat.rotation.set(-0.1, 0, 0.06);
-  const head = grp(0, 0.43, 0, mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 6), M.skin, 0, 0.02, 0), skull, hairCap, mesh(new THREE.BoxGeometry(0.2, 0.14, 0.07), M.hair, 0, 0.1, -0.16), hat,
+  // a winter hat, for whoever's fished one up: knitted, red, with a white band and a bobble
+  const wool = std("#c8372d", { roughness: 1 }), fleece = std("#f4f1ea", { roughness: 1 });
+  const winterHat = grp(0, 0.3, 0, mesh(new THREE.SphereGeometry(0.205, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.25, 1), wool, 0, 0.03, 0), mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.075, 12), fleece, 0, 0.04, 0), mesh(new THREE.IcosahedronGeometry(0.065, 1), fleece, 0.03, 0.31, -0.04)); winterHat.rotation.set(-0.12, 0, 0.05); winterHat.visible = false;
+  const head = grp(0, 0.43, 0, mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 6), M.skin, 0, 0.02, 0), skull, hairCap, mesh(new THREE.BoxGeometry(0.2, 0.14, 0.07), M.hair, 0, 0.1, -0.16), hat, winterHat,
     mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, -0.066, 0.2, 0.168), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, 0.066, 0.2, 0.168));
   // the cape: three lengths, each hinged to the one above
   const capeSeg = (wd: number, depth = 0): THREE.Group => { const g = grp(0, depth ? -0.19 : 0, 0, mesh(new THREE.BoxGeometry(wd, 0.2, 0.018), M.cape, 0, -0.095, 0)); if (depth < 2) g.add(capeSeg(wd + 0.05, depth + 1)); return g; };
@@ -70,8 +73,9 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   // what they carry and wear, as good as it's been made: [blade, tools, armour], each 0..4
   const METAL = ["#8f9298", "#c98146", "#b3bac4", "#e9eff6", "#bfe6ff"];
   let worn = "";
-  function wear(g: number[]) {
-    const k = g.join(""); if (k === worn) return; worn = k;
+  function wear(g: number[], winter = 0) {
+    const k = g.join("") + winter; if (k === worn) return; worn = k;
+    hat.visible = !winter; winterHat.visible = !!winter;
     M.blade.color.set(METAL[g[0]] ?? METAL[0]); M.blade.emissive.set(g[0] >= 4 ? "#3a9cff" : "#000000"); M.blade.emissiveIntensity = 0.7;
     M.tool.color.set(METAL[g[1]] ?? METAL[0]); M.tool.emissive.set(g[1] >= 4 ? "#3a9cff" : "#000000"); M.tool.emissiveIntensity = 0.5;
     vest.visible = g[2] >= 1; skirt.visible = g[2] >= 2; studs.visible = g[2] >= 3; mantle.visible = g[2] >= 4;

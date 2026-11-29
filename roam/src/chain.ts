@@ -12,13 +12,15 @@
 // block, so anyone can run it anywhere.
 import * as S from "./sim";
 import { fromRecords } from "./log";
+import { isWinter, winterOf } from "../../games/season";
 
 export type Row = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
 export type Group = { tag: string; rows: Row[]; height: number; time: number; pending: boolean };
 // one stretch of play, from a save to the next (`block`: the one its dice came from)
-export type Journey = { tag: string; height: number; time: number; block: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number };
+export type Journey = { tag: string; height: number; time: number; block: number; winter: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number };
 const sha = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, "0")).join("");
 export const hashText = sha;
+export const winterAt = (time: number) => isWinter(time) ? winterOf(time) : 0;
 export const seedOf = (blockHash: string, addr: string, before: string) => sha(`roam|${blockHash.toLowerCase().replace(/^0x/, "")}|${addr.toLowerCase()}|${before}`);
 
 // every traveller's saves, grouped from their records, oldest first
@@ -50,9 +52,9 @@ export type Walked = { you: S.Player; before: string; block: number; journeys: J
 // save with that tag), so only what's new is played again. `rest`: called between
 // saves, to let whatever else is running have a turn. `play`: who plays a save's inputs again (here, unless
 // someone else is given the job).
-export type Play = (you: S.Player, seed: string, evs: S.Ev[]) => { you: S.Player; tick: number } | Promise<{ you: S.Player; tick: number }>;
+export type Play = (you: S.Player, seed: string, evs: S.Ev[], winter: number) => { you: S.Player; tick: number } | Promise<{ you: S.Player; tick: number }>;
 export type From = { tag: string; you: S.Player; block: number; began: number; spent: number };
-export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = S.replay): Promise<Walked> {
+export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = (y, sd, evs, wn) => S.replay(y, sd, evs, undefined, wn)): Promise<Walked> {
   let you = S.NEW_PLAYER, before = "", block = 0, ms = 0, waiting: Group | null = null, through: string | null = null, began: number | null = null, spent = 0;
   const here = (g: Group) => !g.pending && g.height <= tip;
   if (after && groups.some(g => g.tag === after.tag && here(g))) { you = after.you; before = after.tag; block = after.block; through = after.tag; began = after.began; spent = after.spent; }
@@ -64,15 +66,17 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
     if (!one) { waiting = next.find(x => !here(x.g))?.g ?? null; break; }
     const g = one.g, r = one.r!, b = await blockAt(g.height);
     used.add(g.tag); began ??= b.time;
-    let good = false, ticks = 0, seed = "";
+    let good = false, ticks = 0, seed = "", winter = 0;
     if (r.block >= 1 && r.block >= block && r.block <= g.height) {
-      seed = await seedOf((await blockAt(r.block)).hash, addr, before);
-      const t0 = performance.now(), again = await play(you, seed, r.evs);
+      // the block the dice came from also says, by its own clock, whether it was winter
+      const from = await blockAt(r.block); winter = winterAt(from.time);
+      seed = await seedOf(from.hash, addr, before);
+      const t0 = performance.now(), again = await play(you, seed, r.evs, winter);
       ms += performance.now() - t0; ticks = again.tick;
       // it counts if playing it again ends where it says, and there's been time for it
       good = JSON.stringify(again.you) === JSON.stringify(r.you) && spent + ticks <= (b.time - began + GRACE) * S.TPS;
     }
-    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks });
+    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks });
     if (good) { you = r.you; spent += ticks; block = r.block; }
     before = g.tag; through = g.tag;
     if (rest) await rest();

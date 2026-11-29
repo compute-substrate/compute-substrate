@@ -6,11 +6,13 @@
 //   see     opens up when it's between the camera and you (treetops)
 //   detail  a little grain in its colour, so flat ground isn't flat
 //   up      lit as if it faced the sky whichever way it's turned (thin leaves seen from both sides)
+//   snow    whitens in winter (by how much)
 import * as THREE from "three";
 
 export const G = {
   time: { value: 0 }, player: { value: new THREE.Vector3(0, -99, 0) }, cloud: { value: 1 },
   seeAt: { value: new THREE.Vector2(-9999, -9999) }, seeDepth: { value: 0 }, seeR: { value: 0 },
+  snow: { value: 0 },   // how deep in winter it is (0: not)
 };
 export const NOISE = /* glsl */`
   float rHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -19,11 +21,11 @@ export const NOISE = /* glsl */`
   float rCloud(vec2 p, float t){ p = p * 0.03 + t * vec2(0.011, 0.006);
     float n = rNoise(p) * 0.58 + rNoise(p * 2.1 + 7.0) * 0.3 + rNoise(p * 4.3) * 0.12; return smoothstep(0.5, 0.72, n); }
 `;
-export type Tricks = { wind?: number; bend?: boolean; clouds?: boolean; see?: boolean; detail?: boolean; up?: boolean };
+export type Tricks = { wind?: number; bend?: boolean; clouds?: boolean; see?: boolean; detail?: boolean; up?: boolean; snow?: number };
 export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
   m.customProgramCacheKey = () => `roam:${JSON.stringify(o)}`;
   m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { uTime: G.time, uPlayer: G.player, uCloud: G.cloud, uSeeAt: G.seeAt, uSeeDepth: G.seeDepth, uSeeR: G.seeR });
+    Object.assign(sh.uniforms, { uTime: G.time, uPlayer: G.player, uCloud: G.cloud, uSeeAt: G.seeAt, uSeeDepth: G.seeDepth, uSeeR: G.seeR, uSnow: G.snow });
     sh.vertexShader = "uniform float uTime; uniform vec3 uPlayer; varying vec3 vWPos;\n" + sh.vertexShader.replace("#include <project_vertex>", /* glsl */`
       vec4 rW = vec4(transformed, 1.0);
       vec3 rO = vec3(0.0);
@@ -43,7 +45,7 @@ export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
       vWPos = rW.xyz;
       vec4 mvPosition = viewMatrix * rW;
       gl_Position = projectionMatrix * mvPosition;`);
-    let f = "uniform float uTime, uCloud, uSeeDepth, uSeeR; uniform vec2 uSeeAt; varying vec3 vWPos;\n" + NOISE + sh.fragmentShader;
+    let f = "uniform float uTime, uCloud, uSeeDepth, uSeeR, uSnow; uniform vec2 uSeeAt; varying vec3 vWPos;\n" + NOISE + sh.fragmentShader;
     if (o.see) f = f.replace("#include <clipping_planes_fragment>", /* glsl */`#include <clipping_planes_fragment>
       float seeD = length(gl_FragCoord.xy - uSeeAt);
       if (seeD < uSeeR && vViewPosition.z < uSeeDepth - 0.6) {
@@ -53,6 +55,8 @@ export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
       }`);
     if (o.detail) f = f.replace("#include <color_fragment>", /* glsl */`#include <color_fragment>
       diffuseColor.rgb *= 0.9 + 0.14 * rNoise(vWPos.xz * 2.7) + 0.08 * rNoise(vWPos.xz * 0.45 + 3.0);`);
+    if (o.snow) f = f.replace("#include <color_fragment>", /* glsl */`#include <color_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.98) * (0.94 + 0.06 * rNoise(vWPos.xz * 1.7)), uSnow * ${o.snow.toFixed(2)});`);
     if (o.up) f = f.replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);");
     if (o.clouds) f = f.replace("#include <opaque_fragment>", /* glsl */`outgoingLight *= mix(1.0, 0.6, rCloud(vWPos.xz, uTime) * uCloud);
       #include <opaque_fragment>`);

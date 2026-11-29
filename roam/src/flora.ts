@@ -48,7 +48,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     if (grove > 0.84 && r > 0.25) return hash2(Math.floor(t.x / 11), Math.floor(t.y / 11)) > 0.5 ? "gold" : "red";
     return forest ? (r < 0.46 ? "pine" : r < 0.86 ? "oak" : "birch") : (r < 0.42 ? "oak" : r < 0.8 ? "birch" : r < 0.9 ? "pine" : "gold");
   });
-  const treeMat = enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }), { wind: 0.011, clouds: true, see: true });
+  const treeMat = enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }), { wind: 0.011, clouds: true, see: true, snow: 0.5 });
   const base: { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3; m: THREE.Matrix4 }[] = [];
   const slot = new Int32Array(w.trees.length), meshes = {} as Record<TreeKind, THREE.InstancedMesh>;
   for (const k of KINDS) {
@@ -105,7 +105,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     const dry = hash2(Math.floor(x / 5) + 20, Math.floor(z / 5) + 20);
     grassC.push(GL.clone().lerp(GD, Math.max(0, Math.min(1, (wetAt(x, z) - 112) / 46))).lerp(GY, dry > 0.75 ? 0.45 : 0).offsetHSL(0, 0, (hash2(k, 2) - 0.5) * 0.07));
   }
-  const grass = new THREE.InstancedMesh(blade, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }), { wind: 0.24, bend: true, clouds: true, up: true }), grassAt.length);
+  const grass = new THREE.InstancedMesh(blade, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }), { wind: 0.24, bend: true, clouds: true, up: true, snow: 0.8 }), grassAt.length);
   grassAt.forEach((m, i) => { grass.setMatrixAt(i, m); grass.setColorAt(i, grassC[i]); });
   grass.receiveShadow = true; grass.frustumCulled = false; scene.add(grass);
   const setGrass = (f: number) => { grass.count = Math.floor(grassAt.length * Math.max(0.15, Math.min(1, f))); };
@@ -125,7 +125,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     }
     return out;
   };
-  const plain = (extra: THREE.MeshStandardMaterialParameters = {}, tricks = {}) => enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true, ...extra }), { clouds: true, ...tricks });
+  const plain = (extra: THREE.MeshStandardMaterialParameters = {}, tricks = {}) => enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true, ...extra }), { snow: 0.45,  clouds: true, ...tricks });
   const noCamp = (x: number, y: number) => !w.camps.some(c => Math.abs(c.x - x) <= 1 && Math.abs(c.y - y) <= 1);
 
   // flowers, in drifts

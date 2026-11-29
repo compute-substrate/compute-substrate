@@ -113,20 +113,21 @@ export function theWorld(): World {
 // ── you, as written down at each save ──
 //   xp: Combat, Woodcutting, Mining, Gathering, Fishing, Cooking.
 //   gear: how good your blade, tools and armour are (0..4)
+//   hat: the winter whose hat you fished up (the year it began; 0: none). The first one is the one you keep
 //   gave: what you've given to each camp, in all (a log 1; an herb, a fish or a piece of ore 2; a hide 3)
-export type Player = { camp: number; hp: number; xp: [number, number, number, number, number, number]; logs: number; ore: number; herbs: number; hides: number; fish: number; tonics: number; meals: number; gear: [number, number, number]; gave: number[]; kills: number };
+export type Player = { camp: number; hp: number; xp: [number, number, number, number, number, number]; logs: number; ore: number; herbs: number; hides: number; fish: number; tonics: number; meals: number; gear: [number, number, number]; gave: number[]; kills: number; hat: number };
 export const SKILLS = ["Combat", "Woodcutting", "Mining", "Gathering", "Fishing", "Cooking"] as const;
-export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0, 0, 0, 0], logs: 0, ore: 0, herbs: 0, hides: 0, fish: 0, tonics: 0, meals: 0, gear: [0, 0, 0], gave: [0, 0, 0, 0, 0], kills: 0 };
+export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0, 0, 0, 0], logs: 0, ore: 0, herbs: 0, hides: 0, fish: 0, tonics: 0, meals: 0, gear: [0, 0, 0], gave: [0, 0, 0, 0, 0], kills: 0, hat: 0 };
 // levels: the same curve as Fathom (and RuneScape)
 const XP_AT: number[] = (() => { const t = [0, 0]; let p = 0; for (let l = 1; l < 99; l++) { p += Math.floor(l + 300 * 2 ** (l / 7)); t.push(Math.floor(p / 4)); } return t; })();
 export const levelOf = (xp: number) => { let l = 1; while (l < 99 && xp >= XP_AT[l + 1]) l++; return l; };
 export const xpFor = (l: number) => XP_AT[l];
 export const maxHp = (p: Player) => 10 + (levelOf(p.xp[0]) >> 1) + 4 * p.gear[2];
-export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills].map(n => n.toString(36)).join(".");
+export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills, p.hat].map(n => n.toString(36)).join(".");
 export function unpackPlayer(s: string): Player | null {
   const v = s.split(".").map(x => parseInt(x, 36));
-  if (v.length !== 24 || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP)) return null;
-  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23] };
+  if (v.length !== 25 || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP)) return null;
+  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23], hat: v[24] };
 }
 
 // ── what's made at a fire, and what's given to one ──
@@ -174,22 +175,25 @@ export const KINDS: Record<Kind, { hp: number; hit: number; speed: number; reach
 };
 export type Foe = { id: number; kind: Kind; x: number; y: number; hp: number; home: [number, number]; dir: number; wait: number; cool: number; dead: number };
 // what just happened, for whoever's drawing it (`id`: the creature it's about)
-export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal" | "mine" | "ore" | "spent" | "made" | "gave" | "drink" | "cast" | "fish" | "gone" | "cooked" | "eat"; x: number; y: number; n?: number; text?: string; id?: number };
+export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal" | "mine" | "ore" | "spent" | "made" | "gave" | "drink" | "cast" | "fish" | "gone" | "cooked" | "eat" | "hat"; x: number; y: number; n?: number; text?: string; id?: number };
 export type Task = { kind: "fight" | "chop" | "pick" | "mine" | "fish"; id: number } | null;
 export type Session = {
   tick: number; rng: Rng; you: Player; x: number; y: number; px: number; py: number; face: number; dir: number;
   path: [number, number][]; task: Task; cool: number; work: number; regen: number; stuck: number;
-  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; fx: Fx[]; saved: boolean; deaths: number;
+  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; fx: Fx[]; saved: boolean; deaths: number;
 };
 // the ids `on` names: creatures first, then trees, then herbs, then veins, then places to fish
 export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.foes.length + i, herb: (s: Session, i: number) => s.foes.length + theWorld().trees.length + i, vein: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + i, spot: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + theWorld().veins.length + i };
 
 const SPEED = 40, SPEED_D = 28, BODY = 70, REACH = 300;
-export function start(you: Player, seed: string): Session {
+// `winter`: the winter this stretch is played in (the year it began), or 0. It's winter if the block the
+// stretch's dice came from says so by its own clock; then, once in a long while, a catch is a hat.
+export const HAT_IN = 1500;
+export function start(you: Player, seed: string, winter = 0): Session {
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
   const s: Session = {
     tick: 0, rng, you: structuredClone(you), x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
-    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, fx: [], saved: false, deaths: 0,
+    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, fx: [], saved: false, deaths: 0,
   };
   s.px = s.x; s.py = s.y;
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
@@ -417,6 +421,8 @@ export function step(s: Session, evs: Ev[]) {
         if (roll(s.rng, 100) < 22 + (levelOf(you.xp[4]) >> 1)) {
           you.fish++; gain(s, 4, 26);
           s.fx.push({ t: s.tick, kind: "fish", x: v.x * U + U / 2, y: v.y * U + U / 2 });
+          // in winter, once in a long while, what comes up is a hat
+          if (s.winter && roll(s.rng, HAT_IN) === 0) { if (!you.hat) you.hat = s.winter; s.fx.push({ t: s.tick, kind: "hat", x: s.x, y: s.y, n: s.winter }); }
           // after a few, they've gone elsewhere for a while
           if (--s.fishLeft[t.id] <= 0) { s.spotBack[t.id] = s.tick + TPS * 100; s.fishLeft[t.id] = 5 + roll(s.rng, 5); s.task = null; s.fx.push({ t: s.tick, kind: "gone", x: v.x * U + U / 2, y: v.y * U + U / 2 }); }
         }
@@ -483,8 +489,8 @@ export function step(s: Session, evs: Ev[]) {
 }
 
 // play a whole segment again: from a save, with its seed and its inputs
-export function replay(you: Player, seed: string, evs: Ev[], until?: number): Session {
-  const s = start(you, seed);
+export function replay(you: Player, seed: string, evs: Ev[], until?: number, winter = 0): Session {
+  const s = start(you, seed, winter);
   const end = until ?? (evs.length ? evs[evs.length - 1].t + 1 : 0);
   let i = 0;
   while (s.tick < end) {
