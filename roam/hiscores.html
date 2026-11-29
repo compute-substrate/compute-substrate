@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fathom hiscores</title>
+<meta name="description" content="Everyone who has rested on the island: how far they have come, how many days they have been, and what the camps have been given. Worked out in your browser from the saves themselves.">
+<meta name="theme-color" content="#0b0f12">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fathom">
+<meta property="og:title" content="Fathom hiscores">
+<meta property="og:description" content="Everyone who has rested on the island, worked out in your browser from the saves themselves.">
+<meta property="og:url" content="https://fathom.land/hiscores/">
+<meta property="og:image" content="https://fathom.land/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,700;1,500&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #f6f1e7; --muted: #cfc6b6; --ember: #f3a33c; --gold: #f2c86c; --edge: rgba(255,244,225,.14); --serif: "Cormorant Garamond", Georgia, serif; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0f1418; color: var(--ink); font: 15px/1.5 Inter, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 34px max(16px, env(safe-area-inset-right)) 70px max(16px, env(safe-area-inset-left)); }
+  .home { color: var(--gold); font: 700 13px Inter, sans-serif; letter-spacing: .3em; text-transform: uppercase; text-decoration: none; }
+  h1 { margin: 6px 0 8px; font: 700 clamp(42px, 9vw, 64px)/1 var(--serif); letter-spacing: .02em; text-wrap: balance; }
+  #how { margin: 0 0 22px; max-width: 62ch; color: var(--muted); }
+  nav { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  nav button { padding: 8px 15px; border-radius: 999px; border: 1px solid var(--edge); background: none; color: var(--muted); font: 600 13px Inter, sans-serif; cursor: pointer; }
+  nav button.on { background: var(--gold); border-color: var(--gold); color: #2a1a06; }
+  .wide { overflow-x: auto; border: 1px solid var(--edge); border-radius: 16px; background: rgba(255,244,225,.03); }
+  table { width: 100%; border-collapse: collapse; min-width: 640px; font-variant-numeric: tabular-nums; }
+  th { padding: 11px 8px; color: var(--muted); font: 600 11px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; text-align: right; border-bottom: 1px solid var(--edge); white-space: nowrap; }
+  th:nth-child(2) { text-align: left; }
+  td { padding: 10px 8px; text-align: right; border-bottom: 1px solid rgba(255,244,225,.06); color: #e6dfd2; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { color: var(--muted); width: 34px; } td.tot { font: 700 21px var(--serif); color: var(--gold); } td.d { color: var(--muted); }
+  td.who { text-align: left; display: grid; grid-template-columns: 12px 1fr; column-gap: 10px; align-items: center; min-width: 190px; }
+  td.who i, .camp i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 2px rgba(255,255,255,.14); }
+  td.who b { font: 700 19px/1.2 var(--serif); color: var(--ink); } td.who small { grid-column: 2; color: var(--muted); font-size: 12px; }
+  h2 { margin: 38px 0 12px; font: 700 30px var(--serif); }
+  #camps { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+  .camp { display: grid; gap: 4px; padding: 15px 16px; border: 1px solid var(--edge); border-radius: 16px; background: rgba(255,244,225,.03); min-width: 0; }
+  .camp b { font: 700 22px var(--serif); } .camp span { color: #e6dfd2; } .camp small { color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .foot { margin-top: 34px; color: var(--muted); font-size: 13px; } .foot a { color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="../">Fathom</a>
+  <h1>Hiscores</h1>
+  <p id="how">Reading the island</p>
+  <nav aria-label="Order by"><button id="by-levels" type="button" class="on">Levels</button><button id="by-days" type="button">Days rested</button><button id="by-given" type="button">Given to the camps</button></nav>
+  <div class="wide"><table>
+    <thead><tr><th></th><th>Traveller</th><th>Total</th><th>Combat</th><th>Wood</th><th>Mining</th><th>Herbs</th><th>Fishing</th><th>Cooking</th><th>Days</th><th>Given</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <h2>The camps</h2>
+  <div id="camps"></div>
+  <p class="foot">Days are the different days someone has rested on the island. <a href="../">Play</a></p>
+</main>
+<script type="module" src="page.js"></script>
+</body>
+</html>

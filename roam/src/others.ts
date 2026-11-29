@@ -88,7 +88,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
           if (es.task && !moving) {
             const [gx, gy, reach] = S.targetOf(es, es.task), g = toWorld(gx, gy);
             d.heading = Math.atan2(g.x - p.x, g.y - p.y);
-            if ((gx - es.x) ** 2 + (gy - es.y) ** 2 <= (reach * 1.05) ** 2) { d.action = es.task.kind; d.beat = es.task.kind === "chop" || es.task.kind === "mine" ? ((es.work % S.strokeOf(es.you)) + a) / S.strokeOf(es.you) : es.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (es.cool - a) / 14)) : 1; }
+            if ((gx - es.x) ** 2 + (gy - es.y) ** 2 <= (reach * 1.05) ** 2) { d.action = es.task.kind; d.beat = es.task.kind === "chop" || es.task.kind === "mine" ? ((es.work % S.strokeOf(es.you)) + a) / S.strokeOf(es.you) : es.task.kind === "fish" ? ((es.work % 46) + a) / 46 : es.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (es.cool - a) / 14)) : 1; }
           }
           want = Math.min(1, (at - PAUSE) / 1.5, (round - at) / 1.5) * 0.58;
         }

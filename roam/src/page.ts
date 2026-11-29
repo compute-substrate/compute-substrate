@@ -9,7 +9,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { connect, writingKey } from "../../kit/src/index";
-import { makeWriter, welcomeNew, HANDLED } from "../../games/writing";
+import { makeWriter, welcomeNew, HANDLED, FREE_STARTS } from "../../games/writing";
 import * as S from "./sim";
 import { makeNet, totalLevel, GRACE, type Island } from "./net";
 import { G } from "./gfx";
@@ -38,10 +38,11 @@ const ago = (sec: number) => { const d = Math.max(0, Date.now() / 1000 - sec); r
 
 // ── the network ──
 const net = connect({ node: param.get("node") ?? undefined });
-const me = await writingKey("roam"), mine = me.address.toLowerCase();
+// (the same key as the two earlier games on this site: one traveller, wherever on it they are)
+const me = await writingKey("stillwater-lamplight"), mine = me.address.toLowerCase();
 const LOOK = { bg: "#121a20", edge: "#2a3a44", ink: "#eef1ec", muted: "#9aa8ac", accent: "#f3a33c", accentInk: "#1d1208", accentEdge: "#c77c22" };
 let writerSaid = "";
-const write = makeWriter(net, me, html => { writerSaid = html.replace(/<[^>]+>/g, ""); if (loadingOn) status(writerSaid); }, LOOK, ["csd.welcome"], () => {});
+const write = makeWriter(net, me, html => { writerSaid = html.replace(/<[^>]+>/g, ""); if (loadingOn) status(writerSaid); }, LOOK, FREE_STARTS, () => {});
 const roam = makeNet(net, mine);
 welcomeNew(net, me).catch(() => {});
 
@@ -58,6 +59,7 @@ const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.2
 const sky = makeSky(scene, Q.level >= 2 ? 2048 : 1024), land = makeLand(scene), flora = makeFlora(scene, { grass: Q.level >= 2 ? 85000 : Q.level === 1 ? 38000 : 16000 });
 const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene);
 const you = person(mine); scene.add(you.root);
+const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshStandardMaterial({ color: "#e2452f", roughness: 0.5 })); bobber.add(new THREE.Mesh(new THREE.SphereGeometry(0.071, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#f6f1e7", roughness: 0.5 }))); bobber.visible = false; scene.add(bobber);
 const others = makeOthers(scene, { layer: $("names"), name: pretty, tap: (a, echo) => showWho(a, echo) });
 // the glow: bright things (fire, the sun on water, the old stones' light) spill a little
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q.level >= 2 ? 4 : 0 }));
@@ -75,6 +77,10 @@ const IC = {
   ore: `<svg viewBox="0 0 20 20"><path d="M3 13l3-7 5-2 5 3 1 6-4 4H6z" fill="#7b756f"/><path d="M8 8l2.2 1.8-1.6 2.6L7 11zM12.6 9.4l2 1.1-1 2.4z" fill="#ffb24a"/></svg>`,
   tonic: `<svg viewBox="0 0 20 20"><path d="M8 2h4v1.5h-.7v3.2l3.6 6.3A2.8 2.8 0 0 1 12.5 17h-5a2.8 2.8 0 0 1-2.4-4l3.6-6.3V3.5H8z" fill="#d6ecdf"/><path d="M6.7 12.2h6.6l1 1.8a1.7 1.7 0 0 1-1.5 2.5H7.2A1.7 1.7 0 0 1 5.7 14z" fill="#4fbf78"/></svg>`,
   shield: `<svg viewBox="0 0 20 20"><path d="M10 2l6 2v5c0 4-2.6 7-6 9-3.4-2-6-5-6-9V4z" fill="currentColor"/></svg>`,
+  rod: `<svg viewBox="0 0 20 20"><path d="M3 17L15 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M15 3c2 2.500 2 5 .5 8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><circle cx="15.5" cy="12.6" r="1.7" fill="currentColor"/></svg>`,
+  pot: `<svg viewBox="0 0 20 20"><path d="M3.500 9h13v3.500a5 5 0 0 1-5 5h-3a5 5 0 0 1-5-5z" fill="currentColor"/><path d="M2 9h16" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/><path d="M7.500 6.500c-.8-1.200.8-1.800 0-3.200M11.500 6.500c-.8-1.200.8-1.800 0-3.200" fill="none" stroke="currentColor" stroke-width="1.200" stroke-linecap="round" opacity=".7"/></svg>`,
+  fish: `<svg viewBox="0 0 20 20"><path d="M2 10c2.500-3.800 7-5 11-2.200L17.500 5v10L13 12.200C9 15 4.500 13.800 2 10z" fill="#8fb7cf"/><circle cx="6" cy="9.300" r="1" fill="#16242c"/></svg>`,
+  meal: `<svg viewBox="0 0 20 20"><ellipse cx="10" cy="13" rx="8" ry="3.600" fill="#e9dcc0"/><path d="M4.500 11.500c2-2.800 6-3.600 9-1.600l2.500-1.700v5l-2.500-1.400c-3 2-7 1.400-9-.3z" fill="#d98a4a"/></svg>`,
   flame: `<svg viewBox="0 0 20 20"><path d="M10 2c.5 3-3.5 4.5-3.5 8.5 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="#ffab3d"/></svg>`,
   sword: `<svg viewBox="0 0 20 20"><path d="M15.5 2.5l2 2-8 8-2.2.2.2-2.2z" fill="currentColor"/><path d="M5 11l4 4M4.5 15.5l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
   axe: `<svg viewBox="0 0 20 20"><path d="M5 17L13 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10.5 3c4-.6 7 2 7 5.6l-5.2-1.2z" fill="currentColor"/></svg>`,
@@ -171,6 +177,10 @@ function effect(f: S.Fx) {
     audio.gave(); syncCamps(); drawCamp();
   }
   else if (f.kind === "drink") { float(youAt().setY(youAt().y + 1.9), `${IC.tonic}`, "gain", 1.2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 14, colors: ["#8ff0b0", "#ffffff"], speed: 1, up: 2.2, size: 0.11, life: 0.9, gravity: 1, glow: 2 }); audio.drink(); bump("tonics"); }
+  else if (f.kind === "cast") { audio.cast(); }
+  else if (f.kind === "fish") { const at = mid(0); at.y = 0.08; fx.bits(at, { n: 12, colors: ["#dff3ff", "#ffffff", "#9fd2ea"], speed: 1.8, up: 3, size: 0.09, life: 0.7, spread: 0.3 }); float(youAt().setY(youAt().y + 1.9), `${IC.fish}<b>+1</b>`, "gain", 1.4); audio.fish(); bump("fish"); }
+  else if (f.kind === "cooked") { const burnt = +(f.text ?? 0); float(youAt().setY(youAt().y + 1.9), `${IC.meal}<b>+${f.n}</b>${burnt ? `<small>${burnt} burnt</small>` : ""}`, "gain", 2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 12, colors: ["#ffb85a", "#ffe9a8"], speed: 1, up: 2.2, size: 0.1, life: 0.9, gravity: 1, glow: 2 }); audio.cooked(); bump("meals"); drawCamp(); }
+  else if (f.kind === "eat") { float(youAt().setY(youAt().y + 1.9), `${IC.meal}`, "gain", 1.2); audio.eat(); bump("meals"); }
   else if (f.kind === "level") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(f.text ?? ""); audio.level(); }
   else if (f.kind === "heal") { fx.sparks(youAt().setY(youAt().y + 0.6), { n: 10, colors: ["#b6f0a8", "#ffffff"], speed: 0.8, up: 2, size: 0.1, life: 0.9, gravity: 1, glow: 1.8 }); audio.rested(); }
   hud();
@@ -231,6 +241,7 @@ function pick(cx: number, cy: number): { id: number | null; tx: number; ty: numb
     if (o?.userData.foe !== undefined) { if (!s.foes[o.userData.foe].dead) return { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); if (s.treeBack[i] <= s.tick) return { id: S.idOf.tree(s, i), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "herbs" && h.instanceId !== undefined) return { id: S.idOf.herb(s, h.instanceId), tx: 0, ty: 0 };
+    if (h.object.name === "spots" && h.instanceId !== undefined) { if (s.spotBack[h.instanceId] <= s.tick) return { id: S.idOf.spot(s, h.instanceId), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "veins" && h.instanceId !== undefined) { if (s.veinBack[h.instanceId] <= s.tick) return { id: S.idOf.vein(s, h.instanceId), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "land") {
       const tx = Math.floor(h.point.x + S.W / 2), ty = Math.floor(h.point.z + S.H / 2);
@@ -283,6 +294,7 @@ function what(a: Picked): { verb: string; name: string; look: string } {
     if (t < w.trees.length) return { verb: "Chop", name: `the ${TREES[flora.kind(t)]}`, look: w.trees[t].big ? "An old one. More wood in it before it falls." : "A good tree for wood." };
     const h = t - w.trees.length;
     if (h < w.herbs.length) return { verb: "Pick", name: "the herb", look: "An herb. Two of them make a tonic." };
+    if (h - w.herbs.length >= w.veins.length) return { verb: "Fish", name: "here", look: "Something's moving under the water. Nothing hunts on the sand, so take your time." };
     const v = w.veins[h - w.herbs.length];
     return { verb: "Mine", name: v.rich ? "the rich ore" : "the ore", look: v.rich ? "A rich vein. A good deal of ore before it's worked out." : "Ore, showing in the rock." };
   }
@@ -318,6 +330,8 @@ const LORE = [
   "The figures by the fires are other travellers, resting where they last saved.",
   "Old trees give more wood before they fall.",
   "Ore shows as bright metal in the rock. Tap it to mine it.",
+  "Nothing hunts on the sand. Where rings spread on the water, there are fish.",
+  "Cook your catch at a fire. A meal is eaten by itself as you go, and mends you a little at a time.",
   "At a fire you can make a better blade, better tools, and armour, from what you carry.",
   "Brew tonics from herbs at a fire. You drink one by yourself when a fight goes badly.",
   "What travellers give to a fire builds its camp: a woodpile, a shelter, lanterns, a cabin.",
@@ -378,7 +392,7 @@ const begin = () => new Promise<void>(res => { $("loading").classList.add("ready
 
 // ── opening: find where you left off ──
 async function open() {
-  loading("Roam", "An island nobody can shut down", 5000);
+  loading("Fathom", "An island nobody can shut down", 5000);
   for (;;) {
     try {
       const chain = await roam.chain();
@@ -455,8 +469,8 @@ function syncFoes(reset = false) {
 
 // ── what there is to read ──
 const RING = 2 * Math.PI * 15;
-const SKILL_ICON = [IC.sword, IC.axe, IC.pick, IC.leaf], SKILL_IX = [0, 1, 2, 3] as const;
-const BAG = ["logs", "ore", "herbs", "hides", "tonics"] as const, BAG_ICON = { logs: IC.log, ore: IC.ore, herbs: IC.herb, hides: IC.hide, tonics: IC.tonic };
+const SKILL_ICON = [IC.sword, IC.axe, IC.pick, IC.leaf, IC.rod, IC.pot], SKILL_IX = [0, 1, 2, 3, 4, 5] as const;
+const BAG = ["logs", "ore", "herbs", "hides", "fish", "meals", "tonics"] as const, BAG_ICON = { logs: IC.log, ore: IC.ore, herbs: IC.herb, hides: IC.hide, fish: IC.fish, meals: IC.meal, tonics: IC.tonic };
 $("skills").innerHTML = SKILL_IX.map(i => `<div class="sk" id="sk${i}"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" stroke-dasharray="${RING}" stroke-dashoffset="${RING}" transform="rotate(-90 18 18)"/></svg><span class="ic">${SKILL_ICON[i]}</span><b>1</b></div>`).join("");
 $("bag").innerHTML = BAG.map(k => `<span class="it" id="it-${k}">${BAG_ICON[k]}<b>0</b></span>`).join("");
 const shown: Record<string, string> = {};
@@ -472,7 +486,7 @@ function hud() {
   }
   for (const k of BAG) setText($(`it-${k}`).querySelector("b"), String(s.you[k]));
   if (tipFor) { if (tipUntil && performance.now() > tipUntil) tip(""); else { const h = tipOf(tipFor), el = $("sktip"); if (el.innerHTML !== h) el.innerHTML = h; } }
-  $("it-tonics").hidden = !s.you.tonics;
+  for (const k of ["fish", "meals", "tonics"] as const) $(`it-${k}`).hidden = !s.you[k];
   const camp = playing && !dead ? S.atCamp(s) : -1;
   $("save").hidden = camp < 0 || !log.length; $("campb").hidden = camp < 0;
   // something can be made: the camp button shows it
@@ -486,7 +500,7 @@ let tipFor = "", tipUntil = 0;
 function tipOf(k: string) {
   if (!s) return "";
   if (k.startsWith("sk")) { const i = +k.slice(2) as 0 | 1 | 2 | 3, xp = s.you.xp[i], l = S.levelOf(xp); return `<b>${S.SKILLS[i]} ${l}</b><small>${l >= 99 ? `${xp.toLocaleString("en")} xp` : `${(S.xpFor(l + 1) - xp).toLocaleString("en")} xp to level ${l + 1}. ${xp.toLocaleString("en")} in all`}</small>`; }
-  const name = { logs: "Logs", ore: "Ore", herbs: "Herbs", hides: "Hides", tonics: "Tonics" }[k.slice(3)] ?? "", use = { logs: "For tools, a blade, and the fire", ore: "For a blade, tools, and the best armour", herbs: "Two make a tonic", hides: "For armour", tonics: "Drunk by itself when a fight goes badly" }[k.slice(3)] ?? "";
+  const name = { logs: "Logs", ore: "Ore", herbs: "Herbs", hides: "Hides", fish: "Fish", meals: "Meals", tonics: "Tonics" }[k.slice(3)] ?? "", use = { logs: "For tools, a blade, and the fire", ore: "For a blade, tools, and the best armour", herbs: "Two make a tonic", hides: "For armour", fish: "Cook them at a fire", meals: "Eaten by itself as you go, when you're hurt", tonics: "Drunk by itself when a fight goes badly" }[k.slice(3)] ?? "";
   return `<b>${name}</b><small>${use}</small>`;
 }
 function tip(k: string, hold = 0) { tipFor = k; tipUntil = hold ? performance.now() + hold : 0; const el = $("sktip"); el.hidden = !k; if (k) el.innerHTML = tipOf(k); }
@@ -542,7 +556,7 @@ function say(now: number) {
   $("news").insertBefore(el, $("saving")); setTimeout(() => el.remove(), 9000);
 }
 // ── a camp: what you can make at its fire, what's been built there and by whom, and its notes ──
-const HAS = ["a fire and a log to sit on", "a woodpile", "a shelter", "lanterns", "a cabin"], DOES = ["Hits harder, and truer", "Quicker work with the axe and the pick", "Softer blows, and more heart"], MAKE_ICON = [IC.sword, IC.axe, IC.shield, IC.tonic];
+const HAS = S.CAMP_HAS, DOES = ["Hits harder, and truer", "Quicker work with the axe and the pick", "Softer blows, and more heart"], MAKE_ICON = [IC.sword, IC.axe, IC.shield, IC.tonic, IC.pot];
 let tabC: "make" | "build" | "notes" = "make", campOpen = 0, campDrawn = "";
 const built = [-1, -1, -1, -1, -1];
 // what each camp's been given, by everyone: the others as their saves say, you as you stand
@@ -564,10 +578,10 @@ function drawCamp() {
   for (const t of ["make", "build", "notes"] as const) $(`ct-${t}`).classList.toggle("on", tabC === t);
   let html = "";
   if (tabC === "make") {
-    html = [0, 1, 2, 3].map(k => {
-      const c2 = S.costOf(p, k), name = k === 3 ? "Tonic" : S.GEAR[k].steps[Math.min(S.TOP, p.gear[k] + (c2 ? 1 : 0))];
-      const under = k === 3 ? `You carry ${p.tonics} of ${S.TONIC_MOST}. Drunk by itself when a fight goes badly` : c2 ? DOES[k] : "As good as it gets";
-      return `<div class="mk"><span class="mkic">${MAKE_ICON[k]}</span><span class="nm"><b>${name}</b><small>${under}</small></span>${c2 ? `<span class="cost">${cost(c2, p)}</span><button type="button" data-make="${k}"${here && S.canPay(p, c2) ? "" : " disabled"}>${k === 3 ? "Brew" : "Make"}</button>` : ""}</div>`;
+    html = [0, 1, 2, 3, 4].map(k => {
+      const c2 = S.costOf(p, k), name = k === 4 ? "A cooked meal" : k === 3 ? "Tonic" : S.GEAR[k].steps[Math.min(S.TOP, p.gear[k] + (c2 ? 1 : 0))];
+      const under = k === 4 ? `You carry ${p.meals}. Eaten by itself as you go, when you're hurt` : k === 3 ? `You carry ${p.tonics} of ${S.TONIC_MOST}. Drunk by itself when a fight goes badly` : c2 ? DOES[k] : "As good as it gets";
+      return `<div class="mk"><span class="mkic">${MAKE_ICON[k]}</span><span class="nm"><b>${name}</b><small>${under}</small></span>${c2 ? `<span class="cost">${cost(c2, p)}</span><button type="button" data-make="${k}"${here && S.canPay(p, c2) ? "" : " disabled"}>${k === 4 ? "Cook" : k === 3 ? "Brew" : "Make"}</button>` : ""}</div>`;
     }).join("") + (here ? "" : `<p class="quiet">Things are made at the fire.</p>`);
   } else if (tabC === "build") {
     const g = givers(c), total = g.reduce((n, x) => n + x[1], 0), stage = S.campStage(total), next = S.CAMP_AT[stage + 1];
@@ -669,11 +683,13 @@ function frame(now: number) {
       if (!moving) doing.heading = Math.atan2(g.x - p.x, g.z - p.z);
       if (near && !moving) {
         doing.action = ss.task.kind;
-        doing.beat = ss.task.kind === "chop" || ss.task.kind === "mine" ? ((ss.work % S.strokeOf(ss.you)) + alpha) / S.strokeOf(ss.you) : ss.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (ss.cool - alpha) / 14)) : 1;
+        doing.beat = ss.task.kind === "chop" || ss.task.kind === "mine" ? ((ss.work % S.strokeOf(ss.you)) + alpha) / S.strokeOf(ss.you) : ss.task.kind === "fish" ? ((ss.work % 46) + alpha) / 46 : ss.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (ss.cool - alpha) / 14)) : 1;
       }
-      aim = { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
+      aim = ss.task.kind === "fish" ? null : { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
     }
     fx.target(aim);
+    // fishing: a float out on the rings, nodding
+    const out = ss.task?.kind === "fish" && doing.action === "fish"; bobber.visible = out; if (out) { const q = flora.spotAt(ss.task!.id); bobber.position.set(q.x, 0.06 + Math.sin(clock * 2.3) * 0.025 - (doing.beat > 0.9 ? 0.06 : 0), q.z); }
     you.animate(doing, clock, dt, () => { if (!playing) return; const sand = kindAt(p.x, p.z) === S.T.Sand; audio.step(sand); fx.bits(p.clone().setY(p.y + 0.05), { n: 2, colors: sand ? ["#e2cb93", "#cdb680"] : ["#9db86a", "#8a7a55"], speed: 0.5, up: 0.5, size: 0.1, life: 0.45, gravity: 1.5 }); });
     // them
     const safe = doing.resting; let fighting = 0;

@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Roam</title>
-<meta name="description" content="An island nobody can shut down. Walk it, fight, gather, make things, and rest by the fire with whoever else is there.">
+<title>Fathom</title>
+<meta name="description" content="An island nobody can shut down. Walk it, fish, gather, make things, and rest by the fire with whoever else is there.">
 <meta name="theme-color" content="#0b0f12">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Roam">
-<meta property="og:title" content="Roam">
-<meta property="og:description" content="An island nobody can shut down. Walk it, gather, make things, and rest by the fire with whoever else is there.">
+<meta property="og:site_name" content="Fathom">
+<meta property="og:title" content="Fathom">
+<meta property="og:description" content="An island nobody can shut down. Walk it, fish, gather, make things, and rest by the fire with whoever else is there.">
 <meta property="og:url" content="https://fathom.land/">
 <meta property="og:image" content="https://fathom.land/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Roam: a green island seen from a way off at the end of the day, a campfire in a clearing among the trees">
+<meta property="og:image:alt" content="Fathom: a green island seen from a way off at the end of the day, a campfire in a clearing among the trees">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Roam">
-<meta name="twitter:description" content="An island nobody can shut down. Walk it, gather, make things, and rest by the fire with whoever else is there.">
+<meta name="twitter:title" content="Fathom">
+<meta name="twitter:description" content="An island nobody can shut down. Walk it, fish, gather, make things, and rest by the fire with whoever else is there.">
 <meta name="twitter:image" content="https://fathom.land/card.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,700;1,500&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
@@ -33,7 +33,7 @@
   .float.miss { color: #c5ccd3; font-size: 13px; font-weight: 600; letter-spacing: .04em; }
   .float.hurt { color: #ff7a63; font-size: 24px; }
   .float.gain { font-size: 17px; color: #fff; background: rgba(14,18,22,.55); border: 1px solid var(--edge); border-radius: 999px; padding: 3px 10px 3px 6px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-  .float.gain svg { width: 20px; height: 20px; }
+  .float.gain svg { width: 20px; height: 20px; } .float.gain small { font: 600 11px Inter, sans-serif; color: #ffb9aa; margin-left: 4px; }
   /* the few things on screen while you play */
   #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .9s; }
   #hud.away { opacity: 0; }
@@ -46,18 +46,18 @@
   #hp .track { height: 9px; border-radius: 5px; background: rgba(255,255,255,.13); overflow: hidden; }
   #hpfill { display: block; height: 100%; width: 100%; border-radius: 5px; background: linear-gradient(90deg, #ff5a45, #ff9a70); transition: width .35s cubic-bezier(.2,.8,.2,1); }
   #hpn { font: 700 13px Inter, sans-serif; min-width: 1.4em; text-align: right; }
-  #skills { display: flex; gap: 10px; }
+  #skills { display: grid; grid-template-columns: repeat(3, auto); gap: 9px 10px; justify-content: start; }
   .sk { position: relative; width: 46px; height: 46px; }
   .sk svg:first-child { position: absolute; inset: 0; width: 100%; height: 100%; }
   .sk .bg { fill: rgba(8,11,14,.45); stroke: rgba(255,255,255,.14); stroke-width: 3; }
   .sk .fg { fill: none; stroke: var(--gold); stroke-width: 3; stroke-linecap: round; transition: stroke-dashoffset .5s cubic-bezier(.2,.8,.2,1); filter: drop-shadow(0 0 3px rgba(242,200,108,.6)); }
   .sk .ic { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); } .sk .ic svg { width: 18px; height: 18px; }
   .sk b { position: absolute; right: -5px; bottom: -4px; min-width: 20px; height: 20px; padding: 0 5px; display: grid; place-items: center; border-radius: 10px; background: #141a1f; border: 1px solid rgba(242,200,108,.5); color: var(--gold); font: 700 12px Inter, sans-serif; }
-  #bag { display: flex; gap: 12px; padding-top: 1px; }
+  #bag { display: flex; flex-wrap: wrap; gap: 6px 12px; padding-top: 1px; max-width: 176px; }
   .it { display: inline-flex; align-items: center; gap: 4px; font: 600 13px Inter, sans-serif; } .it svg { width: 19px; height: 19px; } .it b { font-weight: 700; }
   .it[hidden] { display: none; }
   .sk, #bag .it { pointer-events: auto; cursor: default; }
-  #sktip { display: grid; gap: 1px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--edge); max-width: 214px; } #sktip[hidden] { display: none; }
+  #sktip { display: grid; gap: 1px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--edge); max-width: 176px; } #sktip[hidden] { display: none; }
   #sktip b { font: 700 17px var(--serif); } #sktip small { color: var(--muted); font-size: 12px; line-height: 1.35; }
   /* what something is: by the pointer as it passes over, and a little list on a right click or a held finger */
   #hover, #menu { position: fixed; left: 0; top: 0; z-index: 5; background: rgba(18,23,28,.9); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.4); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
@@ -193,6 +193,8 @@
   .toggles input { appearance: none; -webkit-appearance: none; width: 40px; height: 24px; border-radius: 12px; background: rgba(255,255,255,.16); position: relative; margin: 0; cursor: pointer; transition: background .2s; }
   .toggles input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .2s; }
   .toggles input:checked { background: var(--ember); } .toggles input:checked::after { transform: translateX(16px); }
+  .out { display: block; margin-top: 12px; text-align: center; color: var(--muted); font-size: 13px; text-decoration: underline; text-decoration-color: rgba(207,198,182,.4); text-underline-offset: 3px; }
+  .sheet.wide { grid-template-rows: auto 1fr auto; }
   #cardclose { width: 100%; padding: 13px; border: 0; border-radius: 999px; background: var(--ink); color: #14181c; font: 700 15px Inter, sans-serif; cursor: pointer; }
   @media (max-width: 560px) { .ltop p::before, .ltop p::after { display: none; } .ltop p { letter-spacing: .26em; } }
   @media (max-width: 560px) { .trav { grid-template-columns: 20px 12px minmax(0, 1fr) 34px; row-gap: 3px; } .trav .rank, .trav .cape, .trav .tot { grid-row: 1 / span 2; } .trav .nm { grid-column: 3; } .trav .nm small { display: none; } .trav .lv { grid-column: 3; grid-row: 2; } }
@@ -228,7 +230,7 @@
 <div id="menu" hidden></div>
 <div id="fallen"><span>You died</span><div id="lost"></div></div>
 <div id="loading">
-  <div class="ltop"><h1 id="ltitle">Roam</h1><p id="lunder">An island nobody can shut down</p></div>
+  <div class="ltop"><h1 id="ltitle">Fathom</h1><p id="lunder">An island nobody can shut down</p></div>
   <div class="lbottom">
     <div id="hint"></div>
     <div id="bar"><i></i></div>
@@ -241,21 +243,23 @@
     <h2>How to play</h2>
     <ul class="how">
       <li><span class="dot"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="currentColor"/><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.500" opacity=".5"/></svg></span>Tap the ground to walk there.</li>
-      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M15.500 2.500l2 2-8 8-2.200.2.2-2.200z" fill="currentColor"/><path d="M5 11l4 4M4.500 15.500l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>Tap a creature to fight it, a tree to chop it, ore in the rock to mine it, an herb to pick it.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M15.500 2.500l2 2-8 8-2.200.2.2-2.200z" fill="currentColor"/><path d="M5 11l4 4M4.500 15.500l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>Tap a creature to fight it, a tree to chop it, ore to mine it, an herb to pick it, rings on the water to fish.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Drag to look around. Pinch to come closer.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg></span>Fires are safe. Rest by one to heal and to save. Die, and you lose half of what you carry.</li>
-      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 3l7.500 13h-15z" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/><path d="M10 9.500l2.800 6.500H7.200z" fill="currentColor"/></svg></span>At a fire, make a better blade, tools and armour, brew tonics, and give to build the camp.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 3l7.500 13h-15z" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/><path d="M10 9.500l2.800 6.500H7.200z" fill="currentColor"/></svg></span>At a fire: make a better blade, tools and armour, brew tonics, cook your catch, and give to build the camp.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 17.500S2.500 13 2.500 7.600C2.500 5 4.500 3 7 3c1.300 0 2.400.6 3 1.600C10.600 3.600 11.700 3 13 3c2.500 0 4.500 2 4.500 4.600C17.500 13 10 17.500 10 17.500z" fill="currentColor"/></svg></span>If something goes for you, you fight back by yourself.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><circle cx="7.3" cy="6.8" r="2.7" fill="currentColor"/><path d="M2.2 16.2c0-3 2.2-5 5.1-5s5.1 2 5.1 5z" fill="currentColor"/><circle cx="13.9" cy="7.5" r="2.1" fill="currentColor" opacity=".65"/><path d="M12.4 11.3c3-.6 5.4 1.3 5.4 4.9h-4.100c0-1.900-.5-3.600-1.300-4.900z" fill="currentColor" opacity=".65"/></svg></span>The others by the fires are travellers, resting. Tap one to see who they are, or a fire's board for notes.</li>
     </ul>
     <div class="toggles"><label><input type="checkbox" id="tsound"> Sound</label><label><input type="checkbox" id="tmusic"> Music</label></div>
     <button id="cardclose" type="button">Got it</button>
+    <a class="out" href="earlier/" target="_blank" rel="noopener">Stillwater and Lamplight, the two earlier games</a>
   </div>
 </div>
 <div id="island" class="veil" hidden>
   <div class="sheet wide">
     <div class="tabs"><button id="tab-people" type="button" class="on">Travellers</button><button id="tab-notes" type="button">Notes</button><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
     <div id="isle" class="list"></div>
+    <a class="out" href="hiscores/" target="_blank" rel="noopener">The hiscores, as a page of their own</a>
   </div>
 </div>
 <div id="camp" class="veil" hidden>

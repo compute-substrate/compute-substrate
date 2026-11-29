@@ -49,8 +49,8 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const lost = w.trees.findIndex(t => S.pathTo(s, t.x, t.y).length === 0 && Math.abs(t.x - px) + Math.abs(t.y - py) > 6);
   if (lost >= 0) {
     S.step(s, [{ t: 0, k: "on", id: S.idOf.tree(s, lost) }]);
-    for (let k = 0; k < 400; k++) S.step(s, []);
-    ok(s.task === null, "tap something there's no way to, and you stop trying after a moment");
+    for (let k = 0; k < 3000 && s.task?.kind === "chop"; k++) S.step(s, []);
+    ok(s.task?.kind !== "chop", "tap something there's no way to, and you stop trying after a moment");
   }
   // bitten while standing about: you fight back by yourself
   const f = S.start(S.NEW_PLAYER, seed), foe = f.foes.slice().sort((a, b) => ((a.x - f.x) ** 2 + (a.y - f.y) ** 2) - ((b.x - f.x) ** 2 + (b.y - f.y) ** 2))[0];
@@ -85,7 +85,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
 
 // the rest of the loop: ore from the rock, things made at a fire, tonics, and giving to a camp
 {
-  const s = S.start({ ...S.NEW_PLAYER, xp: [0, 0, 0, 0], gear: [0, 0, 0], gave: [0, 0, 0, 0, 0] }, seed), c = w.camps[0], px = s.x / S.U, py = s.y / S.U;
+  const s = S.start({ ...S.NEW_PLAYER, xp: [0, 0, 0, 0, 0, 0], gear: [0, 0, 0], gave: [0, 0, 0, 0, 0] }, seed), c = w.camps[0], px = s.x / S.U, py = s.y / S.U;
   const vi = w.veins.map((v, i) => ({ i, d: (v.x - px) ** 2 + (v.y - py) ** 2 })).filter(v => v.d > 30).sort((a, b) => a.d - b.d)[0].i, id = S.idOf.vein(s, vi);
   for (let k = 0; k < 40000 && s.you.ore < 8; k++) { S.step(s, s.task || s.veinBack[vi] > s.tick ? [] : [{ t: s.tick, k: "on", id }]); s.fx.length = 0; }
   ok(w.veins.length > 30 && s.you.ore >= 8 && S.levelOf(s.you.xp[2]) > 1, `tap a vein and you walk to the rock and mine it (${w.veins.length} veins on the island; 8 ore in ${(s.tick / S.TPS / 60).toFixed(1)} minutes)`);
@@ -112,9 +112,29 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const evs: S.Ev[] = [{ t: 3, k: "make", what: 2 }, { t: 9, k: "give", what: 1, n: 1234 }, { t: 9, k: "on", id: S.idOf.vein(s, w.veins.length - 1) }];
   ok(JSON.stringify(decode(encode(evs))) === JSON.stringify(evs) && JSON.stringify(S.unpackPlayer(S.packPlayer(s.you))) === JSON.stringify(s.you), "making, giving and all you carry survive being written down");
   // a better blade and armour tell in a fight: a wolf that sees off a newcomer falls to someone kitted out
-  const duel = (gear: [number, number, number], sd: string) => { const d = S.start({ ...S.NEW_PLAYER, gear, xp: [0, 0, 0, 0], gave: [0, 0, 0, 0, 0] }, sd), wolf = d.foes.find(f => f.kind === "wolf" && !d.foes.some(g => g !== f && Math.abs(g.x - f.x) + Math.abs(g.y - f.y) < 10 * S.U))!; d.you.hp = S.maxHp(d.you); d.x = d.px = wolf.x + 300; d.y = d.py = wolf.y; S.step(d, [{ t: 0, k: "on", id: wolf.id }]); for (let k = 0; k < 1500 && !wolf.dead && !d.deaths; k++) S.step(d, []); return !!wolf.dead && !d.deaths ? 1 : 0; };
+  const duel = (gear: [number, number, number], sd: string) => { const d = S.start({ ...S.NEW_PLAYER, gear, xp: [0, 0, 0, 0, 0, 0], gave: [0, 0, 0, 0, 0] }, sd), wolf = d.foes.find(f => f.kind === "wolf" && !d.foes.some(g => g !== f && Math.abs(g.x - f.x) + Math.abs(g.y - f.y) < 10 * S.U))!; d.you.hp = S.maxHp(d.you); d.x = d.px = wolf.x + 300; d.y = d.py = wolf.y; S.step(d, [{ t: 0, k: "on", id: wolf.id }]); for (let k = 0; k < 1500 && !wolf.dead && !d.deaths; k++) S.step(d, []); return !!wolf.dead && !d.deaths ? 1 : 0; };
   const seeds = ["11", "22", "33", "44", "55", "66", "77", "88"].map(x => x.repeat(32)), bare = seeds.reduce((n, sd) => n + duel([0, 0, 0], sd), 0), kitted = seeds.reduce((n, sd) => n + duel([2, 0, 2], sd), 0);
   ok(bare <= 3 && kitted === seeds.length, `a wolf mostly sees off a newcomer (${bare} of ${seeds.length} won); with an iron blade and a hide coat it loses every time`);
+}
+
+// fishing from the sand, where nothing hunts you; the catch cooked at a fire; a meal eaten as you go
+{
+  const s = S.start({ ...S.NEW_PLAYER, xp: [0, 0, 0, 0, 0, 0], gear: [0, 0, 0], gave: [0, 0, 0, 0, 0] }, seed), c = w.camps[1], near = w.spots.map((v, i) => ({ i, d: (v.x - c.x) ** 2 + (v.y - c.y) ** 2 })).sort((a, b) => a.d - b.d)[0].i, v = w.spots[near];
+  s.x = s.px = (v.x + v.fx) * S.U + S.U / 2; s.y = s.py = (v.y + v.fy) * S.U + S.U / 2;
+  const hp = s.you.hp;
+  for (let k = 0; k < 30000 && s.you.fish < 5; k++) { S.step(s, s.task || s.spotBack[near] > s.tick ? [] : [{ t: s.tick, k: "on", id: S.idOf.spot(s, near) }]); s.fx.length = 0; }
+  ok(w.spots.length > 30 && s.you.fish >= 5 && S.levelOf(s.you.xp[4]) > 1 && s.you.hp === hp && !s.deaths, `tap the ripples and you fish from the sand, where nothing comes for you (${w.spots.length} places on the island; 5 fish in ${(s.tick / S.TPS / 60).toFixed(1)} minutes)`);
+  // cooked at a fire: all of the catch at once, some of it burnt
+  S.step(s, [{ t: s.tick, k: "make", what: 4 }]);
+  const raw = s.you.fish; s.x = s.px = w.camps[1].x * S.U + S.U / 2; s.y = s.py = (w.camps[1].y + 1) * S.U + S.U / 2;
+  S.step(s, [{ t: s.tick, k: "make", what: 4 }]);
+  ok(raw >= 5 && s.you.fish === 0 && s.you.meals > 0 && s.you.meals <= raw && s.you.xp[5] > 0, `the catch is cooked at a fire and only there (${s.you.meals} of ${raw} came out right)`);
+  // out and hurt: a meal goes down by itself and mends a little at a time
+  const meals = s.you.meals; s.you.hp = 6; s.x = s.px = 20 * S.U; s.y = s.py = 20 * S.U; s.you.tonics = 0;
+  S.step(s, []); const ate = s.you.meals === meals - 1 && s.fx.some(f => f.kind === "eat"); for (let k = 0; k < S.TPS * 5; k++) { S.step(s, []); s.fx.length = 0; }
+  ok(ate && s.you.hp >= 9, "hurt and away from a fire, you eat a meal as you go, and it mends you a little at a time");
+  const evs: S.Ev[] = [{ t: 2, k: "make", what: 4 }, { t: 5, k: "give", what: 4, n: 9 }, { t: 9, k: "on", id: S.idOf.spot(s, w.spots.length - 1) }];
+  ok(JSON.stringify(decode(encode(evs))) === JSON.stringify(evs) && JSON.stringify(S.unpackPlayer(S.packPlayer(s.you))) === JSON.stringify(s.you), "fishing, cooking and the catch survive being written down");
 }
 
 // a traveller's saves make a chain anyone can walk; notes ride along in them

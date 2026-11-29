@@ -169,6 +169,11 @@ export const audio = {
   brewed() { hiss("bandpass", 500, 1400, 2, 0.35, 0.07, { wet: 0.3, attack: 0.08 }); tone("sine", 660, 990, 0.18, 0.06, { at: 0.22, wet: 0.6 }); },
   // given to the fire: it takes it and flares
   gave() { hiss("lowpass", 260, 1100, 0.6, 0.45, 0.16, { attack: 0.06, wet: 0.3 }); tone("sine", 196, 294, 0.5, 0.08, { attack: 0.08, wet: 0.6 }); hiss("highpass", 5200, 7000, 0.8, 0.3, 0.035, { at: 0.12 }); tone("sine", 587, 587, 0.5, 0.045, { at: 0.2, wet: 0.8, attack: 0.05 }); },
+  // a cast settling; a fish out of the water; the catch over the fire; a bite to eat
+  cast() { hiss("bandpass", 900, 500, 1.5, 0.12, 0.05, { wet: 0.3 }); tone("sine", 520, 380, 0.07, 0.04, { at: 0.03, wet: 0.4 }); },
+  fish() { hiss("bandpass", 1400, 500, 0.9, 0.3, 0.2, { wet: 0.35 }); hiss("highpass", 3000, 1800, 0.8, 0.14, 0.09, { at: 0.04 }); tone("triangle", 660, 990, 0.12, 0.09, { at: 0.16, wet: 0.5 }); tone("triangle", 990, 1320, 0.16, 0.08, { at: 0.26, wet: 0.5 }); },
+  cooked() { hiss("highpass", 2600, 4200, 0.7, 0.9, 0.11, { attack: 0.05, wet: 0.2 }); hiss("bandpass", 1200, 900, 2, 0.6, 0.06, { at: 0.1 }); tone("sine", 587, 587, 0.4, 0.05, { at: 0.5, wet: 0.7, attack: 0.04 }); tone("sine", 880, 880, 0.5, 0.05, { at: 0.62, wet: 0.7, attack: 0.04 }); },
+  eat() { tone("triangle", 240, 170, 0.05, 0.13); tone("triangle", 220, 160, 0.05, 0.11, { at: 0.13 }); tone("sine", 440, 554, 0.3, 0.05, { at: 0.24, wet: 0.6, attack: 0.04 }); },
   // a tonic, drunk in a hurry
   drink() { tone("sine", 320, 190, 0.07, 0.14); tone("sine", 300, 180, 0.07, 0.12, { at: 0.11 }); tone("sine", 523, 784, 0.35, 0.06, { at: 0.2, wet: 0.7, attack: 0.04 }); },
   saved() { [392, 523, 659, 784].forEach((f, i) => tone("sine", f, f, 2.2, 0.07, { at: i * 0.07, wet: 0.9, attack: 0.25, bus: musicBus })); tone("triangle", 1568, 1568, 1.4, 0.045, { at: 0.5, wet: 1, bus: musicBus }); },

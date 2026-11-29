@@ -194,6 +194,22 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     if (dirty) veinOre.instanceMatrix.needsUpdate = true;
   }
 
+  // ── places to fish: rings spreading on the water just off the sand; still, once the fish have moved on ──
+  const ringG = new THREE.RingGeometry(0.42, 0.5, 20).rotateX(-Math.PI / 2), ringM = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.55, depthWrite: false });
+  const rings = [0, 1].map(() => { const m = new THREE.InstancedMesh(ringG, ringM, Math.max(1, w.spots.length)); m.count = w.spots.length; m.frustumCulled = false; m.renderOrder = 3; scene.add(m); return m; });
+  // (something wider than a ring to tap)
+  const spotHit = new THREE.InstancedMesh(new THREE.CircleGeometry(0.62, 10).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ visible: false }), Math.max(1, w.spots.length));
+  const spotP = w.spots.map(v => { const c = tileCentre(v.x, v.y); return new THREE.Vector3(c.x + v.fx * 0.18, 0.05, c.y + v.fy * 0.18); });
+  spotP.forEach((q, i) => { o.position.copy(q); o.rotation.set(0, 0, 0); o.scale.setScalar(1); o.updateMatrix(); spotHit.setMatrixAt(i, o.matrix); });
+  spotHit.count = w.spots.length; spotHit.name = "spots"; spotHit.frustumCulled = false; scene.add(spotHit);
+  function spotState(t: number, s: S.Session | null) {
+    for (let i = 0; i < spotP.length; i++) for (let k = 0; k < 2; k++) {
+      const gone = !!s && s.spotBack[i] > s.tick, ph = (t * 0.45 + k * 0.5 + i * 0.37) % 1;
+      o.position.copy(spotP[i]); o.rotation.set(0, 0, 0); o.scale.setScalar(gone ? 0 : 0.25 + ph * 0.95); o.updateMatrix(); rings[k].setMatrixAt(i, o.matrix);
+    }
+    rings[0].instanceMatrix.needsUpdate = rings[1].instanceMatrix.needsUpdate = true;
+  }
+
   // ── the old stones: on the high rock, lines of light cut into them ──
   const stoneG = part(new THREE.CylinderGeometry(0.3, 0.44, 2.7, 6).translate(0, 1.2, 0), "#4d4a48", "#8e8a86", 0, 2.6, 0.1);
   const runeM = new THREE.MeshBasicMaterial({ color: new THREE.Color("#7fe9ff").multiplyScalar(2.2) });
@@ -220,6 +236,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   const q = new THREE.Quaternion(), ax = new THREE.Vector3(), mm = new THREE.Matrix4();
   function update(t: number, s: S.Session | null) {
     if (s) { treeState(s); herbState(s); veinState(s); }
+    spotState(t, s);
     bloomM.emissiveIntensity = 1.5 + Math.sin(t * 2.2) * 0.5;
     runeM.color.set("#7fe9ff").multiplyScalar(1.7 + Math.sin(t * 0.9) * 0.7);
     // shudders
@@ -241,9 +258,9 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
       if (a > 2.2) { scene.remove(f.g); falling.splice(k, 1); }
     }
   }
-  const pick = [...KINDS.map(k => meshes[k]), herbs, blooms, veinRock, veinOre];
+  const pick = [...KINDS.map(k => meshes[k]), herbs, blooms, veinRock, veinOre, spotHit];
   // which tree a tapped mesh and instance is
   const treeOf = (obj: THREE.Object3D, instance: number) => (obj.userData.ids as number[])[instance];
   const crown = (i: number) => base[i].p.clone().setY(base[i].p.y + 1.7 * base[i].s.y);
-  return { update, fell, shake, setGrass, pick, treeOf, crown, veinAt, kind: (i: number) => kindOf[i], isFelled: (i: number) => !!felled[i] };
+  return { update, fell, shake, setGrass, pick, treeOf, crown, veinAt, spotAt: (i: number) => spotP[i].clone(), kind: (i: number) => kindOf[i], isFelled: (i: number) => !!felled[i] };
 }

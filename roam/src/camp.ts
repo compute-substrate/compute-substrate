@@ -11,9 +11,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // where someone resting at a camp sits, from the fire: [x, z, how high]. Two on the log, the rest on the ground.
 export const SEATS: [number, number, number][] = [[-0.5, -1.12, 0.2], [0.22, -1.06, 0.2], [1.35, 0.85, 0], [-1.05, 1.35, 0], [1.7, -0.1, 0], [0.9, 1.75, 0]];
-// the camps, by name (in the order the rules list them): the middle, the wet woods to the north-west,
-// the open grass to the north-east, the woods among rocks to the south-west, the stony south-east
-export const CAMP_NAMES = ["Heartfire", "Fernhollow", "Longmeadow", "Mossgate", "Stonewatch"];
+export const CAMP_NAMES = S.CAMP_NAMES;
 
 export function makeCamps(scene: THREE.Scene) {
   const w = S.theWorld();

@@ -21,7 +21,7 @@ const WHITE = new THREE.Color("#ffffff");
 //   perch: sat down already, on the ground (0) or on something as high as a log (1)
 //   settle: sit down now (resting, and not waiting to see whether you'll stay)
 //   downAt: when you were struck down (you go over and lie there). upAt: when you began getting up again
-export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick" | "mine"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean; downAt?: number; upAt?: number };
+export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick" | "mine" | "fish"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean; downAt?: number; upAt?: number };
 // the colour someone wears: their cape, their hat band, their feather
 export const capeOf = (key: string) => hsl((hue(key, 7) % 360) / 360, 0.58, 0.44);
 // `ghost`: see-through, so it can be faded in and out, and casting no shadow (someone's echo)
@@ -38,7 +38,9 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const axeShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.56, 6), M.wood, 0, 0.19, 0), mesh(new THREE.BoxGeometry(0.035, 0.15, 0.17), M.tool, 0, 0.4, 0.085), mesh(new THREE.BoxGeometry(0.045, 0.09, 0.05), M.leather, 0, 0.4, -0.02));
   const swordShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 6), M.leather, 0, 0.01, 0), mesh(new THREE.BoxGeometry(0.15, 0.03, 0.045), M.gold, 0, 0.09, 0), mesh(new THREE.BoxGeometry(0.045, 0.56, 0.016), M.blade, 0, 0.385, 0), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.gold, 0, -0.07, 0));
   const pickShape = () => { const tip = (z: number, r: number) => { const m = mesh(new THREE.ConeGeometry(0.028, 0.2, 4), M.tool, 0, 0.43, z); m.rotation.x = r; return m; }; return grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.58, 6), M.wood, 0, 0.19, 0), mesh(new THREE.BoxGeometry(0.045, 0.06, 0.16), M.tool, 0, 0.46, 0), tip(0.16, 1.95), tip(-0.16, -1.95)); };
-  const axe = axeShape(), sword = swordShape(), pickaxe = pickShape(), hand = grp(0, -0.31, 0.02, axe, sword, pickaxe); hand.rotation.x = Math.PI / 2;
+  // a rod: long, thin, a little whippy at the tip
+  const rod = grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.008, 0.02, 1.55, 5), M.wood, 0, 0.72, 0), mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.16, 6), M.leather, 0, 0.0, 0));
+  const axe = axeShape(), sword = swordShape(), pickaxe = pickShape(), hand = grp(0, -0.31, 0.02, axe, sword, pickaxe, rod); hand.rotation.x = Math.PI / 2;
   const arm = (x: number, ...held: THREE.Object3D[]) => grp(x, 0.36, 0, mesh(new THREE.CapsuleGeometry(0.052, 0.2, 3, 7), M.tunic, 0, -0.14, 0), mesh(new THREE.IcosahedronGeometry(0.052, 1), M.skin, 0, -0.31, 0), ...held);
   const armL = arm(-0.205), armR = arm(0.205, hand);
   const swordBack = swordShape(); swordBack.position.set(0.02, 0.1, -0.275); swordBack.rotation.set(0, 0, 2.5);
@@ -86,8 +88,8 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   let phase = 0, face = 0, lastStep = 0, sit = 0, idleFor = 0;
   function animate(d: Doing, now: number, dt: number, onStep?: () => void) {
     face = turn(face, d.heading, Math.min(1, dt * 13)); root.rotation.y = face;
-    const busy = d.action === "chop" || d.action === "fight" || d.action === "mine";
-    axe.visible = d.action === "chop" && !d.moving; pickaxe.visible = d.action === "mine" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
+    const busy = d.action === "chop" || d.action === "fight" || d.action === "mine" || d.action === "fish";
+    axe.visible = d.action === "chop" && !d.moving; pickaxe.visible = d.action === "mine" && !d.moving; rod.visible = d.action === "fish" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
     idleFor = d.moving || busy ? 0 : idleFor + dt;
     if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && (idleFor > 1.4 || d.settle) ? 1 : 0) - sit) * Math.min(1, dt * 5);
     const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), cheer = now - d.cheerAt < 1.1 ? Math.sin(((now - d.cheerAt) / 1.1) * Math.PI) : 0, pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
@@ -105,6 +107,10 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
       T.aRx = a; T.aLx = a * 0.96; T.aRz = 0.26; T.aLz = -0.52; T.aRy = 0;
       T.tx = (p < 0.42 ? 0.3 * after : -0.2 * raise + 0.5 * strike); T.ty = (p < 0.42 ? -0.2 * after : 0.28 * raise - 0.48 * strike);
       T.legL = -0.28; T.legR = 0.22; T.hx = p < 0.42 ? 0.12 * after : -0.1 * raise; T.by = -0.03 - (p < 0.42 ? 0.04 * after : 0);
+    } else if (d.action === "fish") {
+      // stood easy, the rod out over the water; a lift of the tip as each cast comes round
+      const lift = ease((d.beat - 0.86) / 0.1) * (1 - ease((d.beat - 0.97) / 0.03)), sway = Math.sin(now * 0.9) * 0.03;
+      T.aRx = -0.95 - lift * 0.45 + sway; T.aRz = -0.12; T.aLx = -0.75 - lift * 0.3; T.aLz = 0.42; T.tx = 0.05 - lift * 0.08; T.hx = 0.12; T.legL = 0.06; T.legR = -0.08; T.cape = 0.2;
     } else if (d.action === "fight") {
       // a guard, then cuts from one side and the other in turn
       const p = d.beat, wind = ease((p - 0.5) / 0.45), cut = 1 - ease(p / 0.32), side = d.swings % 2 ? 1 : -1;
@@ -121,7 +127,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     if (pick) { T.tx += 0.8 * pick; T.aRx -= 1.25 * pick; T.aLx -= 0.9 * pick; T.by -= 0.15 * pick; T.legL -= 0.3 * pick; T.legR -= 0.35 * pick; T.hx += 0.2 * pick; }
     // struck down: over onto your side, and still; then, waking, up again
     const flat = d.downAt !== undefined ? ease((now - d.downAt) / 0.8) : d.upAt !== undefined ? 1 - ease((now - d.upAt) / 1.3) : 0;
-    if (flat > 0.01) { sit *= 1 - flat; T.aLx = -0.5; T.aLz = 0.9; T.aRx = 0.3; T.aRz = -0.4; T.legL = 0.2 * flat; T.legR = -0.3 * flat; T.hy = 0.4; T.hx = 0.2; T.tx = 0; T.cape = 0.05; axe.visible = sword.visible = pickaxe.visible = false; }
+    if (flat > 0.01) { sit *= 1 - flat; T.aLx = -0.5; T.aLz = 0.9; T.aRx = 0.3; T.aRz = -0.4; T.legL = 0.2 * flat; T.legR = -0.3 * flat; T.hy = 0.4; T.hx = 0.2; T.tx = 0; T.cape = 0.05; axe.visible = sword.visible = pickaxe.visible = rod.visible = false; }
     if (cheer) { T.aLx = -2.85; T.aRx = -2.85; T.aLz = 0.45; T.aRz = -0.45; T.by += cheer * 0.16; T.hx = -0.25; T.cape = 0.7; }
     T.bx -= hurt * 0.3; T.bz -= hurt * 0.1;
     const k = 1 - Math.exp(-dt * (d.moving ? 26 : 20));
