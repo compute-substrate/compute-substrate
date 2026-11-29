@@ -25,23 +25,32 @@ export const END_WITHIN = 720; // about a day
 export type Rec = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
 export type Block = { hash: string; time: number };
 
-export const goText = (from = 1) => from > 1 ? `go ${from}` : "go";
-export function goFrom(text: string): number | null { const m = /^go(?: ([1-9]\d?))?$/.exec(text); return m ? (m[1] ? Math.min(+m[1], DEPTH) : 1) : null; }
+// A going-down: "go", or "go <floor>" to start down someone's rope. Since the deep began saving every
+// two floors, it says so: "go <floor> 2". Older ones ("go", "go <floor>") still save every floor.
+export const goText = (from = 1) => `go ${from} 2`;
+export function goFrom(text: string): number | null { const m = /^go(?: ([1-9]\d?)(?: 2)?)?$/.exec(text); return m ? (m[1] ? Math.min(+m[1], DEPTH) : 1) : null; }
+// how many floors a descent goes between saves
+export const perOf = (text: string) => / 2$/.test(text) && goFrom(text) ? 2 : 1;
 // Going again: an ending (up or fell) can end with " then go [n]". One record ends this descent and
 // starts the next, so going again costs one record, not two. It lands as both: an ending, and a
 // going-down whose id is the record's own.
-const THEN_GO = / then (go(?: [1-9]\d?)?)$/;
+const THEN_GO = / then (go(?: [1-9]\d?(?: 2)?)?)$/;
 export const endText = (kind: "up" | "fell" | "down", go: string, packed: string, then?: number) => `${kind} ${go.toLowerCase()} ${packed}${then && kind !== "down" ? ` then ${goText(then)}` : ""}`;
 export function unfoldGos(ends: Rec[]): Rec[] {
   return ends.flatMap(e => { const m = THEN_GO.exec(e.text), p = m && parseEnd(e.text); return m && p && p.kind !== "down" ? [{ ...e, text: m[1] }] : []; });
 }
 export const withGos = (gos: Rec[], ends: Rec[]) => [...new Map([...gos, ...unfoldGos(ends)].map(r => [r.id.toLowerCase(), r])).values()];
-export function parseEnd(full: string): { kind: "up" | "fell" | "down"; go: string; moves: string } | null {
+// An ending or a floor gone down holds the moves since the last save, a floor at a time ("." between
+// floors): every floor but the last ends on the stairs.
+export function parseEnd(full: string): { kind: "up" | "fell" | "down"; go: string; moves: string; floors: string[] } | null {
   const text = full.replace(THEN_GO, "");
   if (text !== full && /^down /.test(text)) return null;
-  const m = /^(up|fell|down) (0x[0-9a-f]{64}) ([0-9a-zA-U]{1,450})$/.exec(text);
-  const moves = m && unpack(m[3]);
-  return m && moves && moves.length <= LAMP + MAX_TORCHES * (TORCH + 1) ? { kind: m[1] as "up" | "fell" | "down", go: m[2], moves } : null;
+  const m = /^(up|fell|down) (0x[0-9a-f]{64}) ([0-9a-zA-U]{0,450}(?:\.[0-9a-zA-U]{0,450}){0,1})$/.exec(text);
+  if (!m || m[3].length > 460 || !m[3].replace(".", "")) return null;
+  const floors = m[3].split(".").map(unpack);
+  if (floors.some(f => f === null)) return null;
+  const moves = floors.join("");
+  return moves.length <= LAMP + MAX_TORCHES * (TORCH + 1) ? { kind: m[1] as "up" | "fell" | "down", go: m[2], moves, floors: floors as string[] } : null;
 }
 
 // A descent's seed: the block after the going-down, and the going-down itself
@@ -117,8 +126,8 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     }
   };
   const torches = torchesFor(gos.filter(g => !g.pending), logs), food = foodFor(gos.filter(g => !g.pending), cooked);
-  const goBy = new Map<string, Rec & { from: number }>();
-  for (const g of gos) { const from = goFrom(g.text); if (from && g.author && !g.pending) goBy.set(g.id.toLowerCase(), { ...g, from }); }
+  const goBy = new Map<string, Rec & { from: number; per: number }>();
+  for (const g of gos) { const from = goFrom(g.text); if (from && g.author && !g.pending) goBy.set(g.id.toLowerCase(), { ...g, from, per: perOf(g.text) }); }
   // what happened, in the order it landed: relics coming home, people falling
   const homeAt: { id: string; by: string; at: number; height: number; from: number }[] = [];
   const falls: Fall[] = [], returns: Return[] = [];
@@ -148,24 +157,41 @@ export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Pro
     const st = stateAt(g.height);
     if (g.from > deepestStart(st)) continue; // nobody's rope went that deep yet
     const w = await startOf(g, block, torches.get(g.id.toLowerCase()) ?? 0, food.get(g.id.toLowerCase()) ?? []), seeds = [await seedOf(b.hash, g.id)], segments: string[] = [];
-    let run = start(seeds[0], st, g.from, w), prev = g.height;
-    // the floors gone down, in order: each written after the block its floor's fights came from, each
-    // ending on the stairs
+    let run = start(seeds[0], st, g.from, w), prev = g.height, hash = b.hash;
+    // the floors gone down, in order: each save written after the block its floors' fights came from,
+    // holding up to `per` floors, each ending on the stairs. The floors after a save are drawn from the
+    // block after it.
+    let ok = true;
     for (const d of all) {
       if (d.p.kind !== "down" || d.p.go !== p.go || d.e.author!.toLowerCase() !== by || d.e.height >= e.height) continue;
-      if (d.e.height <= prev + 1 || d.e.height > prev + END_WITHIN) continue;
-      const trial = structuredClone(run);
-      for (const m of d.p.moves) step(trial, m);
-      if (!atStairs(trial)) continue;
+      if (d.e.height <= prev + 1 || d.e.height > prev + END_WITHIN || d.p.floors.length > g.per) continue;
+      const trial = structuredClone(run), more: string[] = [], seedsMore: string[] = [];
+      let fine = true;
+      for (let j = 0; j < d.p.floors.length && fine; j++) {
+        for (const m of d.p.floors[j]) step(trial, m);
+        if (!atStairs(trial)) { fine = false; break; }
+        more.push(d.p.floors[j]);
+        if (j < d.p.floors.length - 1) { const seed = await seedOf(hash, g.id, seeds.length + seedsMore.length); descend(trial, seed); seedsMore.push(seed); }
+      }
+      if (!fine) continue;
       const nb = await block(d.e.height + 1).catch(() => null);
-      if (!nb) break;
-      const seed = await seedOf(nb.hash, g.id, seeds.length);
+      if (!nb) { ok = false; break; }
+      const seed = await seedOf(nb.hash, g.id, seeds.length + seedsMore.length);
       descend(trial, seed);
-      run = trial; seeds.push(seed); segments.push(d.p.moves); prev = d.e.height;
+      run = trial; seeds.push(...seedsMore, seed); segments.push(...more); prev = d.e.height; hash = nb.hash;
     }
-    if (e.height <= prev + 1 || e.height > prev + END_WITHIN) continue;
-    for (const m of p.moves) step(run, m);
-    segments.push(p.moves);
+    if (!ok || e.height <= prev + 1 || e.height > prev + END_WITHIN || p.floors.length > g.per) continue;
+    // the ending: the floors since the last save, the same way, the last one however it ended
+    let fine = true;
+    for (let j = 0; j < p.floors.length; j++) {
+      for (const m of p.floors[j]) step(run, m);
+      segments.push(p.floors[j]);
+      if (j < p.floors.length - 1) {
+        if (!atStairs(run) || run.over) { fine = false; break; }
+        const seed = await seedOf(hash, g.id, seeds.length); descend(run, seed); seeds.push(seed);
+      }
+    }
+    if (!fine) continue;
     const replay: Replay = { seeds, segments, from: g.from, state: st, with: w };
     if (p.kind === "up" && run.over === "out") {
       done.add(p.go);

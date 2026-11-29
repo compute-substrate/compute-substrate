@@ -192,5 +192,26 @@ ok(MOVES.length === 7 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "an
     "bringing it home and going again in one record: home it is, and a new descent starts from it");
   ok(R.parseEnd(`down ${ga.id} ${pack("e")} then go`) === null, "a floor gone down can't go again");
 }
+
+// saving every two floors: a descent that says so ("go 1 2") draws two floors from each save's block,
+// and a save holds both floors' moves
+{
+  const g2 = (n: number) => ({ id: "0x" + n.toString(16).padStart(64, "2"), text: R.goText(1), height: 5000, time: t, author: alice });
+  const pairSeeds = async (g: R.Rec) => { const out: string[] = []; for (let i = 0; i <= DEPTH; i++) { const c = Math.floor(i / 2); out.push(await R.seedOf((await block(c ? g.height + STEP * c + 1 : g.height + 1)).hash, g.id, i)); } return out; };
+  const pairRecords = (kind: "up" | "fell", g: R.Rec, parts: string[]) => {
+    const chunks: string[][] = []; for (let i = 0; i < parts.length; i += 2) chunks.push(parts.slice(i, i + 2));
+    const rec = (k: "up" | "fell" | "down", ch: string[], height: number, n: number) => ({ id: "0x" + n.toString(16).padStart(64, "d"), text: R.endText(k, g.id, ch.map(pack).join(".")), height, time: t + height, author: alice });
+    return [...chunks.slice(0, -1).map((ch, c) => rec("down", ch, g.height + STEP * (c + 1), g.height * 100 + c)), rec(kind, chunks[chunks.length - 1], g.height + STEP * chunks.length, g.height * 100 + 99)];
+  };
+  let gp = g2(1), mp2: string[] = [], rp = play("x", "");
+  for (let n = 1; n < 120; n++) { gp = g2(n); const sd = await pairSeeds(gp); mp2 = bot(sd, 5); rp = play(sd, mp2); if (rp.over === "out" && mp2.length >= 4) break; }
+  ok(R.perOf(gp.text) === 2 && R.perOf("go") === 1 && R.perOf("go 3") === 1 && R.goFrom("go 3 2") === 3, "a new descent says it saves every two floors; older ones every floor");
+  const recs = pairRecords("up", gp, mp2);
+  const hp = await R.history([gp], recs, block);
+  ok(rp.over === "out" && hp.returns.length === 1 && hp.returns[0].depth === rp.deepest, `down ${mp2.length - 1} floors and back in ${recs.length} records instead of ${mp2.length}, and it checks out`);
+  ok(hp.returns[0].replay.segments.length === mp2.length, "its replay is still a floor at a time");
+  const old = await R.history([{ ...gp, text: "go" }], recs, block);
+  ok(old.returns.length === 0, "an older descent can't save two floors at once");
+}
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all deep checks passed");

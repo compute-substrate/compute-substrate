@@ -74,8 +74,17 @@ const look = (h: Here) => { for (const k of visible(h.run)) h.seen.add(k); };
 // my down records for a descent, in the order they landed (still-pending ones last)
 const myDowns = (go: string) => ends.filter(e => e.author?.toLowerCase() === mine && (() => { const p = R.parseEnd(e.text); return p?.kind === "down" && p.go === go.toLowerCase(); })()).sort((a, b) => (a.pending ? 1e12 : a.height) - (b.pending ? 1e12 : b.height));
 const part = () => here!.parts.length - 1;
-// waiting on the stairs: the down for this floor is written, and the next floor isn't drawn yet
-const sentDown = () => !!here && myDowns(here.go).length > part();
+// how many floors each of my saves covers, and so the first floor no save covers yet
+const covers = (go: string) => myDowns(go).map(d => R.parseEnd(d.text)?.floors.length ?? 1);
+const unsaved = () => covers(here!.go).reduce((a, b) => a + b, 0);
+// waiting on the stairs: this floor's save is written, and the next floor isn't drawn yet
+const sentDown = () => !!here && unsaved() > part();
+// the moves since the last save, a floor at a time
+const packed = () => here!.parts.slice(unsaved(), part() + 1).map(pack).join(".");
+// the save ending on floor `i`, if there is one
+const saveEnding = (go: string, i: number) => { let n = -1; for (const d of myDowns(go)) { n += R.parseEnd(d.text)?.floors.length ?? 1; if (n === i) return d; if (n > i) return null; } return null; };
+// the block the floors since the last save come from: the one after it (or after going down)
+const lastHash = async (h: Here, upTo: number) => { let at = h.g.height, n = -1; for (const d of myDowns(h.go)) { n += R.parseEnd(d.text)?.floors.length ?? 1; if (n < upTo && !d.pending) at = d.height; } return (await block(at + 1)).hash; };
 
 async function load(g: R.Rec, with_: Start): Promise<Here> {
   const st = hist ? hist.stateAt(g.height) : EMPTY;
@@ -86,28 +95,30 @@ async function load(g: R.Rec, with_: Start): Promise<Here> {
   if (run.sleep) h.log.push("The deep is sleeping. Its monsters won't stir until you're beside them.");
   if (run.food.length) h.log.push(`You brought ${run.food.length} fish, cooked at Stillwater. Press Q to eat.`);
   if (run.torches) h.log.push(`You brought ${run.torches} torch${run.torches === 1 ? "" : "es"} from the woods. Press T to light one.`);
-  const parts = saved(g.id), downs = myDowns(g.id);
+  const parts = saved(g.id), per = R.perOf(g.text);
+  let hash = (await block(g.height + 1)).hash;
   for (let i = 0; i < parts.length; i++) {
     for (const m of parts[i]) { h.log.push(...step(run, m)); look(h); }
     h.parts[i] = parts[i];
     if (i < parts.length - 1) {
-      const d = downs[i];
-      if (!d || d.pending || tip < d.height + 1 || !atStairs(run)) break;
-      const seed = await R.seedOf((await block(d.height + 1)).hash, g.id, i + 1);
+      if (!atStairs(run)) break;
+      const d = saveEnding(g.id, i);
+      if (d) { if (d.pending || tip < d.height + 1) break; hash = (await block(d.height + 1)).hash; }
+      else if (per === 1) break;
+      const seed = await R.seedOf(hash, g.id, i + 1);
       h.seeds.push(seed); h.log.push(...descend(run, seed)); h.parts.push(""); h.seen = new Set(); look(h);
     }
   }
   h.log = h.log.slice(-40);
   return h;
 }
-// the next floor, once the block after this floor's down record exists
+const downTo = (seed: string) => { here!.seeds.push(seed); here!.log.push(...descend(here!.run, seed)); here!.parts.push(""); save(); here!.seen = new Set(); look(here!); sound.down(); };
+// the next floor, once the block after this floor's save exists
 async function advance() {
   if (!here || !atStairs(here.run)) return;
-  const d = myDowns(here.go)[part()];
+  const d = saveEnding(here.go, part());
   if (!d || d.pending || tip < d.height + 1) return;
-  const seed = await R.seedOf((await block(d.height + 1)).hash, here.go, part() + 1);
-  here.seeds.push(seed); here.log.push(...descend(here.run, seed)); here.parts.push(""); save();
-  here.seen = new Set(); look(here); sound.down();
+  downTo(await R.seedOf((await block(d.height + 1)).hash, here.go, part() + 1));
 }
 
 // ── the panel in the corner: strength, light, and what you carry ──
@@ -397,7 +408,7 @@ const end = once(async (kind: "up" | "fell", again = false) => {
   if (!here) return;
   const key = again ? "go.next" : `end.${here.go}`;
   loadingFor(again ? "The way down is opening" : kind === "up" ? "Bringing it home" : "Leaving your name", key);
-  const plain = R.endText(kind, here.go, pack(here.parts[part()])), both = R.endText(kind, here.go, pack(here.parts[part()]), 1);
+  const plain = R.endText(kind, here.go, packed()), both = R.endText(kind, here.go, packed(), 1);
   const fits = new TextEncoder().encode(both).length <= 500;
   try {
     await write(kind === "up" ? R.UP : R.FELL, again && fits ? both : plain);
@@ -409,9 +420,13 @@ const end = once(async (kind: "up" | "fell", again = false) => {
 // going down the stairs: this floor's moves, written, and the next floor waits for the block after
 const goDownStairs = once(async () => {
   if (!here || !atStairs(here.run) || sentDown()) return;
+  // the first of a pair of floors: straight down, saved along with the next
+  if (part() - unsaved() + 1 < R.perOf(here.g.text) && packed().length < 200) {
+    downTo(await R.seedOf(await lastHash(here, part()), here.go, part() + 1)); render(); return;
+  }
   const key = `down.${here.go}.${part()}`;
   loadingFor(`Down to floor ${here.run.floor.depth + 1}`, key);
-  try { await write(R.DOWN, R.endText("down", here.go, pack(here.parts[part()]))); say(""); sound.down(); await refresh(); }
+  try { await write(R.DOWN, R.endText("down", here.go, packed())); say(""); sound.down(); await refresh(); }
   catch (e: any) { failed(key); await trouble(e); }
 });
 // anything the writer didn't already say: in plain words, never the raw error
