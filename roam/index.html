@@ -6,6 +6,19 @@
 <title>Roam</title>
 <meta name="description" content="An island nobody can shut down. Walk it, fight, gather, make things, and rest by the fire with whoever else is there.">
 <meta name="theme-color" content="#0b0f12">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roam">
+<meta property="og:title" content="Roam">
+<meta property="og:description" content="An island nobody can shut down. Walk it, gather, make things, and rest by the fire with whoever else is there.">
+<meta property="og:url" content="https://fathom.land/">
+<meta property="og:image" content="https://fathom.land/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Roam: a green island seen from a way off at the end of the day, a campfire in a clearing among the trees">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Roam">
+<meta name="twitter:description" content="An island nobody can shut down. Walk it, gather, make things, and rest by the fire with whoever else is there.">
+<meta name="twitter:image" content="https://fathom.land/card.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,700;1,500&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -43,6 +56,15 @@
   #bag { display: flex; gap: 12px; padding-top: 1px; }
   .it { display: inline-flex; align-items: center; gap: 4px; font: 600 13px Inter, sans-serif; } .it svg { width: 19px; height: 19px; } .it b { font-weight: 700; }
   .it[hidden] { display: none; }
+  .sk, #bag .it { pointer-events: auto; cursor: default; }
+  #sktip { display: grid; gap: 1px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--edge); max-width: 214px; } #sktip[hidden] { display: none; }
+  #sktip b { font: 700 17px var(--serif); } #sktip small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+  /* what something is: by the pointer as it passes over, and a little list on a right click or a held finger */
+  #hover, #menu { position: fixed; left: 0; top: 0; z-index: 5; background: rgba(18,23,28,.9); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.4); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #hover { pointer-events: none; padding: 5px 10px; font: 500 13px Inter, sans-serif; color: #e6dfd2; white-space: nowrap; } #hover b { color: var(--gold); font-weight: 700; } #hover[hidden], #menu[hidden] { display: none; }
+  #menu { display: grid; min-width: 150px; max-width: 260px; padding: 5px; border-radius: 13px; }
+  #menu button { display: block; padding: 9px 12px; border: 0; border-radius: 9px; background: none; color: #e6dfd2; font: 500 14px Inter, sans-serif; text-align: left; cursor: pointer; white-space: nowrap; } #menu button:hover { background: rgba(255,255,255,.08); } #menu b { color: var(--gold); font-weight: 700; }
+  #menu p { margin: 0; padding: 8px 11px; font: 500 italic 17px/1.3 var(--serif); color: #f0e8da; }
   .it.bump { animation: bump .45s cubic-bezier(.2,1.6,.4,1); }
   @keyframes bump { 30% { transform: scale(1.4); } }
   .corner { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 9px; pointer-events: auto; }
@@ -187,6 +209,7 @@
     <div id="hp"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17.5S2.5 13 2.5 7.6C2.5 5 4.5 3 7 3c1.3 0 2.4.6 3 1.6C10.600 3.6 11.700 3 13 3c2.500 0 4.500 2 4.500 4.600C17.500 13 10 17.500 10 17.500z" fill="currentColor"/></svg><div class="track"><i id="hpfill"></i></div><b id="hpn"></b></div>
     <div id="skills"></div>
     <div id="bag"></div>
+    <div id="sktip" hidden></div>
   </div>
   <div class="corner">
     <button id="isleb" type="button" aria-label="Who's on the island"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.3" cy="6.8" r="2.7" fill="currentColor"/><path d="M2.2 16.2c0-3 2.2-5 5.1-5s5.1 2 5.1 5z" fill="currentColor"/><circle cx="13.9" cy="7.5" r="2.1" fill="currentColor" opacity=".65"/><path d="M12.4 11.3c3-.6 5.4 1.3 5.4 4.9h-4.100c0-1.900-.5-3.600-1.300-4.900z" fill="currentColor" opacity=".65"/></svg><i id="count" hidden></i></button>
@@ -201,6 +224,8 @@
     <button id="save" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg>Rest and save</button>
   </div>
 </div>
+<div id="hover" hidden></div>
+<div id="menu" hidden></div>
 <div id="fallen"><span>You died</span><div id="lost"></div></div>
 <div id="loading">
   <div class="ltop"><h1 id="ltitle">Roam</h1><p id="lunder">An island nobody can shut down</p></div>

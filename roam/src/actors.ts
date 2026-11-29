@@ -41,7 +41,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const axe = axeShape(), sword = swordShape(), pickaxe = pickShape(), hand = grp(0, -0.31, 0.02, axe, sword, pickaxe); hand.rotation.x = Math.PI / 2;
   const arm = (x: number, ...held: THREE.Object3D[]) => grp(x, 0.36, 0, mesh(new THREE.CapsuleGeometry(0.052, 0.2, 3, 7), M.tunic, 0, -0.14, 0), mesh(new THREE.IcosahedronGeometry(0.052, 1), M.skin, 0, -0.31, 0), ...held);
   const armL = arm(-0.205), armR = arm(0.205, hand);
-  const swordBack = swordShape(); swordBack.position.set(0.02, 0.1, -0.17); swordBack.rotation.set(0, 0, 2.5);
+  const swordBack = swordShape(); swordBack.position.set(0.02, 0.1, -0.275); swordBack.rotation.set(0, 0, 2.5);
   const axeBelt = axeShape(); axeBelt.position.set(-0.2, 0.12, -0.04); axeBelt.rotation.set(0.25, 0, 3.0); axeBelt.scale.setScalar(0.85);
   // the head: a face, hair, and a wide hat with a feather in your colour
   const skull = mesh(new THREE.IcosahedronGeometry(0.19, 1).scale(1, 1.03, 0.97), M.skin, 0, 0.2, 0);
@@ -52,7 +52,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, -0.066, 0.2, 0.168), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, 0.066, 0.2, 0.168));
   // the cape: three lengths, each hinged to the one above
   const capeSeg = (wd: number, depth = 0): THREE.Group => { const g = grp(0, depth ? -0.19 : 0, 0, mesh(new THREE.BoxGeometry(wd, 0.2, 0.018), M.cape, 0, -0.095, 0)); if (depth < 2) g.add(capeSeg(wd + 0.05, depth + 1)); return g; };
-  const cape = capeSeg(0.36); cape.position.set(0, 0.39, -0.125);
+  const cape = capeSeg(0.36); cape.position.set(0, 0.4, -0.185);
   const capes: THREE.Group[] = []; { let c: THREE.Object3D | undefined = cape; while (c && (c as THREE.Group).isGroup) { capes.push(c as THREE.Group); c = c.children[1]; } }
   const torso = grp(0, 0.46, 0,
     mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.42, 8), M.tunic, 0, 0.2, 0), mesh(new THREE.CylinderGeometry(0.203, 0.207, 0.055, 8), M.leather, 0, 0.07, 0), mesh(new THREE.BoxGeometry(0.06, 0.06, 0.02), M.gold, 0, 0.07, 0.2),
@@ -91,7 +91,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     idleFor = d.moving || busy ? 0 : idleFor + dt;
     if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && (idleFor > 1.4 || d.settle) ? 1 : 0) - sit) * Math.min(1, dt * 5);
     const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), cheer = now - d.cheerAt < 1.1 ? Math.sin(((now - d.cheerAt) / 1.1) * Math.PI) : 0, pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
-    Object.assign(T, { legL: 0, legR: 0, aLx: 0, aLz: 0.09, aRx: 0, aRy: 0, aRz: -0.09, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.1 + Math.sin(now * 1.3) * 0.04 });
+    Object.assign(T, { legL: 0, legR: 0, aLx: 0, aLz: 0.09, aRx: 0, aRy: 0, aRz: -0.09, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.2 + Math.sin(now * 1.3) * 0.025 });
     if (d.moving) {
       phase += dt * 10.5;
       const sw = Math.sin(phase);
@@ -102,7 +102,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
       // back over the shoulder, then down hard; the stroke lands as beat reaches 1
       const p = d.beat, raise = ease((p - 0.42) / 0.46), strike = ease((p - 0.9) / 0.1), after = 1 - ease(p / 0.24);
       const a = p < 0.42 ? -0.45 + 0.55 * after : -0.45 - 2.35 * raise + 2.9 * strike;
-      T.aRx = a; T.aLx = a * 0.92; T.aRz = 0.16; T.aLz = -0.34; T.aRy = 0;
+      T.aRx = a; T.aLx = a * 0.96; T.aRz = 0.26; T.aLz = -0.52; T.aRy = 0;
       T.tx = (p < 0.42 ? 0.3 * after : -0.2 * raise + 0.5 * strike); T.ty = (p < 0.42 ? -0.2 * after : 0.28 * raise - 0.48 * strike);
       T.legL = -0.28; T.legR = 0.22; T.hx = p < 0.42 ? 0.12 * after : -0.1 * raise; T.by = -0.03 - (p < 0.42 ? 0.04 * after : 0);
     } else if (d.action === "fight") {

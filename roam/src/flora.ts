@@ -105,7 +105,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     const dry = hash2(Math.floor(x / 5) + 20, Math.floor(z / 5) + 20);
     grassC.push(GL.clone().lerp(GD, Math.max(0, Math.min(1, (wetAt(x, z) - 112) / 46))).lerp(GY, dry > 0.75 ? 0.45 : 0).offsetHSL(0, 0, (hash2(k, 2) - 0.5) * 0.07));
   }
-  const grass = new THREE.InstancedMesh(blade, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }), { wind: 1.05, bend: true, clouds: true, up: true }), grassAt.length);
+  const grass = new THREE.InstancedMesh(blade, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }), { wind: 0.24, bend: true, clouds: true, up: true }), grassAt.length);
   grassAt.forEach((m, i) => { grass.setMatrixAt(i, m); grass.setColorAt(i, grassC[i]); });
   grass.receiveShadow = true; grass.frustumCulled = false; scene.add(grass);
   const setGrass = (f: number) => { grass.count = Math.floor(grassAt.length * Math.max(0.15, Math.min(1, f))); };
@@ -245,5 +245,5 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   // which tree a tapped mesh and instance is
   const treeOf = (obj: THREE.Object3D, instance: number) => (obj.userData.ids as number[])[instance];
   const crown = (i: number) => base[i].p.clone().setY(base[i].p.y + 1.7 * base[i].s.y);
-  return { update, fell, shake, setGrass, pick, treeOf, crown, veinAt, isFelled: (i: number) => !!felled[i] };
+  return { update, fell, shake, setGrass, pick, treeOf, crown, veinAt, kind: (i: number) => kindOf[i], isFelled: (i: number) => !!felled[i] };
 }

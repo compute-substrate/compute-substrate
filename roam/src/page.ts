@@ -243,10 +243,15 @@ function pick(cx: number, cy: number): { id: number | null; tx: number; ty: numb
 }
 const pointers = new Map<number, { x: number; y: number; x0: number; y0: number; t0: number }>();
 let pinch0 = 0, dist0 = 0;
-canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = cam.dist; } });
+canvas.addEventListener("pointerdown", e => {
+  shut(); if (e.pointerType === "mouse" && e.button !== 0) return;
+  // held still on something: the same as a right click
+  const id = e.pointerId, x = e.clientX, y = e.clientY; if (e.pointerType !== "mouse") setTimeout(() => { const p = pointers.get(id); if (p && pointers.size === 1 && Math.hypot(p.x - x, p.y - y) < 9) { p.t0 = -1e9; menu(x, y); } }, 520);
+  canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = cam.dist; } });
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
-  if (!p) { if (e.pointerType === "mouse" && playing) { const a = pick(e.clientX, e.clientY); canvas.style.cursor = a && (a.id !== null || a.who || a.board !== undefined) ? "pointer" : "default"; } return; }
+  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined) ? what(a) : null; canvas.style.cursor = w ? "pointer" : "default"; hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
+  hover("", 0, 0);
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
   if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.4, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
   p.x = e.clientX; p.y = e.clientY;
@@ -255,13 +260,54 @@ canvas.addEventListener("pointerup", e => {
   const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
   if (!p || pointers.size || !playing || !s || dead) return;
   if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 9 || performance.now() - p.t0 > 600) return;
-  const a = pick(e.clientX, e.clientY); if (!a) return;
+  const a = pick(e.clientX, e.clientY); if (a) act(a);
+});
+type Picked = NonNullable<ReturnType<typeof pick>>;
+function act(a: Picked) {
   audio.tap();
   if (a.who) showWho(a.who, !!a.echo);
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
-});
+}
+// ── what a thing is, before you do anything to it: its name by the pointer as you pass over it; and on a
+// right click (or a finger held still), a little list: do it, or have a look ──
+const TREES = { oak: "oak", pine: "pine", birch: "birch", gold: "golden tree", red: "red maple" }, FOES = { slime: "A slime. Slow and soft, and not much trouble.", wolf: "A wolf. Quick, and it bites. Better met with a real blade and something on your back.", bear: "A bear. Best left alone until you're well kitted out." };
+function what(a: Picked): { verb: string; name: string; look: string } {
+  const ss = s!, w = S.theWorld();
+  if (a.who) return { verb: "See", name: pretty(a.who), look: a.echo ? `${pretty(a.who)}'s last journey, playing over.` : `${pretty(a.who)}, resting by the fire.` };
+  if (a.board !== undefined) { const n = (isle?.notes ?? []).filter(x => x.camp === a.board).length; return { verb: "Read", name: `the board at ${CAMP_NAMES[a.board]}`, look: n ? `${n === 1 ? "One note is" : `${n} notes are`} pinned to it.` : "Nothing's pinned to it yet." }; }
+  if (a.id !== null) {
+    if (a.id < ss.foes.length) { const k = ss.foes[a.id].kind; return { verb: "Fight", name: `the ${k}`, look: FOES[k] }; }
+    const t = a.id - ss.foes.length;
+    if (t < w.trees.length) return { verb: "Chop", name: `the ${TREES[flora.kind(t)]}`, look: w.trees[t].big ? "An old one. More wood in it before it falls." : "A good tree for wood." };
+    const h = t - w.trees.length;
+    if (h < w.herbs.length) return { verb: "Pick", name: "the herb", look: "An herb. Two of them make a tonic." };
+    const v = w.veins[h - w.herbs.length];
+    return { verb: "Mine", name: v.rich ? "the rich ore" : "the ore", look: v.rich ? "A rich vein. A good deal of ore before it's worked out." : "Ore, showing in the rock." };
+  }
+  const camp = w.camps.findIndex(c => c.x === a.tx && c.y + 1 === a.ty), t = a.tx >= 0 ? w.tiles[a.ty * S.W + a.tx] : -1;
+  if (camp >= 0) return { verb: "Go to", name: CAMP_NAMES[camp], look: `The fire at ${CAMP_NAMES[camp]}. Nothing follows you into its light.` };
+  return { verb: "Walk", name: "here", look: t === S.T.Sand ? "Sand. The sea's just there." : t === S.T.Forest ? "The woods." : t === S.T.Rock ? "Rock. There's no way up." : t === S.T.Water ? "The sea." : "Open grass." };
+}
+let hoverAt = 0;
+function hover(html: string, x: number, y: number) { const el = $("hover"); if (!html) { el.hidden = true; return; } if (el.innerHTML !== html) el.innerHTML = html; el.hidden = false; el.style.transform = `translate(${Math.min(x + 14, innerWidth - el.offsetWidth - 8)}px, ${y + 18}px)`; }
+function shut() { $("menu").hidden = true; }
+function menu(x: number, y: number) {
+  if (!playing || !s || dead) return;
+  const a = pick(x, y); if (!a) return;
+  const w = what(a), el = $("menu");
+  hover("", 0, 0);
+  el.innerHTML = `<button type="button" data-do="act"><b>${w.verb}</b> ${esc(w.name)}</button><button type="button" data-do="look">Look</button>`;
+  el.hidden = false; el.style.transform = `translate(${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px, ${Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))}px)`;
+  el.onclick = e => {
+    const b = (e.target as HTMLElement).closest("[data-do]") as HTMLElement | null; if (!b) return;
+    if (b.dataset.do === "act") { shut(); act(a); }
+    else { el.innerHTML = `<p>${esc(w.look)}</p>`; setTimeout(() => { if (el.querySelector("p")) shut(); }, 4200); }
+  };
+}
+canvas.addEventListener("contextmenu", e => { e.preventDefault(); if ($("menu").hidden) menu(e.clientX, e.clientY); });
+canvas.addEventListener("pointerleave", () => hover("", 0, 0));
 canvas.addEventListener("pointercancel", e => pointers.delete(e.pointerId));
 canvas.addEventListener("wheel", e => { cam.dist = Math.max(6, Math.min(22, cam.dist * (1 + e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
 
@@ -425,6 +471,7 @@ function hud() {
     setText(el.querySelector("b"), String(l)); (el.querySelector(".fg") as SVGElement).setAttribute("stroke-dashoffset", String(RING * (1 - frac)));
   }
   for (const k of BAG) setText($(`it-${k}`).querySelector("b"), String(s.you[k]));
+  if (tipFor) { if (tipUntil && performance.now() > tipUntil) tip(""); else { const h = tipOf(tipFor), el = $("sktip"); if (el.innerHTML !== h) el.innerHTML = h; } }
   $("it-tonics").hidden = !s.you.tonics;
   const camp = playing && !dead ? S.atCamp(s) : -1;
   $("save").hidden = camp < 0 || !log.length; $("campb").hidden = camp < 0;
@@ -434,6 +481,19 @@ function hud() {
   if (!$("camp").hidden && tabC !== "notes") drawCamp();
   // walking into a fire's light: its name, for a moment
   if (playing && camp !== wasAt) { if (camp >= 0) place(CAMP_NAMES[camp]); wasAt = camp; }
+}
+let tipFor = "", tipUntil = 0;
+function tipOf(k: string) {
+  if (!s) return "";
+  if (k.startsWith("sk")) { const i = +k.slice(2) as 0 | 1 | 2 | 3, xp = s.you.xp[i], l = S.levelOf(xp); return `<b>${S.SKILLS[i]} ${l}</b><small>${l >= 99 ? `${xp.toLocaleString("en")} xp` : `${(S.xpFor(l + 1) - xp).toLocaleString("en")} xp to level ${l + 1}. ${xp.toLocaleString("en")} in all`}</small>`; }
+  const name = { logs: "Logs", ore: "Ore", herbs: "Herbs", hides: "Hides", tonics: "Tonics" }[k.slice(3)] ?? "", use = { logs: "For tools, a blade, and the fire", ore: "For a blade, tools, and the best armour", herbs: "Two make a tonic", hides: "For armour", tonics: "Drunk by itself when a fight goes badly" }[k.slice(3)] ?? "";
+  return `<b>${name}</b><small>${use}</small>`;
+}
+function tip(k: string, hold = 0) { tipFor = k; tipUntil = hold ? performance.now() + hold : 0; const el = $("sktip"); el.hidden = !k; if (k) el.innerHTML = tipOf(k); }
+for (const el of [...document.querySelectorAll<HTMLElement>(".sk, #bag .it")]) {
+  el.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") tip(el.id); });
+  el.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") tip(""); });
+  el.addEventListener("click", () => tip(el.id, 3500));
 }
 const bump = (k: string) => { const el = $(`it-${k}`); el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); };
 setInterval(hud, 500);
