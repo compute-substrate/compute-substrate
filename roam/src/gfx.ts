@@ -41,7 +41,7 @@ export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
       ${o.bend ? /* glsl */`
         vec2 rA = rW.xz - uPlayer.xz; float rD = length(rA);
         float rP = smoothstep(1.0, 0.1, rD) * rH * 2.4 * step(abs(rW.y - uPlayer.y), 1.5);
-        rW.xz += normalize(rA + vec2(0.0001)) * rP; rW.y -= rP * 0.55;` : ""}
+        rW.xz += rA / max(rD, 0.0001) * rP; rW.y -= rP * 0.55;` : ""}
       vWPos = rW.xyz;
       vec4 mvPosition = viewMatrix * rW;
       gl_Position = projectionMatrix * mvPosition;`);

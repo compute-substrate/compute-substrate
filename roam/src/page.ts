@@ -74,7 +74,19 @@ const others = makeOthers(scene, { layer: $("names"), name: pretty, tap: (a, ech
 // the glow: bright things (fire, the sun on water, the old stones' light) spill a little
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q.level >= 2 ? 4 : 0 }));
 composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.7, 1.35));
+// (One pixel that isn't a number, out of any shader on any card, would be smeared by the glow into a dark
+// square half the screen across, for a frame. So what goes into the glow is looked at first, by its bits
+// (a test no compiler tidies away), and anything that isn't a number goes in as nothing.)
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.7, 1.35);
+{
+  const m = bloom.materialHighPassFilter, take = "vec4 texel = texture2D( tDiffuse, vUv );";
+  if (param.has("rawglow")) {}   // (to see what it's like without)
+  else if (m.fragmentShader.includes(take)) { m.fragmentShader = m.fragmentShader.replace(take, `${take}
+    if ( any( equal( floatBitsToUint( texel.rgb ) & uvec3( 0x7F800000u ), uvec3( 0x7F800000u ) ) ) ) texel = vec4( 0.0 );
+    texel.rgb = clamp( texel.rgb, vec3( 0.0 ), vec3( 64.0 ) );`); m.needsUpdate = true; }
+  else console.warn("the glow's first step has changed: it isn't being checked for pixels that aren't numbers");
+}
+composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 // ── winter: from the 20th of December to the 1st of January (by the blocks' own clock) snow lies on
@@ -116,6 +128,9 @@ function float(at: THREE.Vector3, html: string, cls: string, life = 1.25) {
   const el = document.createElement("div"); el.className = `float ${cls}`; el.innerHTML = html; $("floats").appendChild(el);
   floats.push({ el, at: at.clone(), born: clock, life });
 }
+// the flowers that come up when a skill levels, a colour for each: poppy red for fighting, blossom for the
+// woods, a steel blue, violet, the sea's blue, and the orange of a cooking fire
+const FLOWERS = ["#d83a3a", "#e4f4cc", "#8fb0e0", "#b57be0", "#4fb4e0", "#ff9a4a"];
 // things that happen a moment later (a tree hitting the ground)
 const later: { at: number; run: () => void }[] = [];
 
@@ -190,7 +205,7 @@ function effect(f: S.Fx) {
   // an old tree or a rich vein that wants more skill than you have: it says so, and nothing else happens
   else if (f.kind === "needs") { float(youAt().setY(youAt().y + 1.9), `<span class="needs">Needs ${f.text} ${f.n}</span>`, "gain", 2.4); audio.dodge(); }
   // something rare: a moment made of it
-  else if (f.kind === "rare") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(S.RARES[f.n ?? 0].name, "Found"); audio.level(); audio.made(); }
+  else if (f.kind === "rare") { doing.cheerAt = clock; fx.found(youAt(), clock); toast(S.RARES[f.n ?? 0].name, "Found"); audio.level(); audio.made(); }
   else if (f.kind === "spent") { fx.bits(mid(0.4), { n: 18, colors: ["#6f6a66", "#8d8880", "#4f4a47"], speed: 2.2, up: 1.6, size: 0.13, life: 0.9, spread: 0.6 }); audio.spent(); }
   else if (f.kind === "made") {
     const at = youAt().setY(youAt().y + 1);
@@ -207,11 +222,11 @@ function effect(f: S.Fx) {
   }
   else if (f.kind === "drink") { float(youAt().setY(youAt().y + 1.9), `${IC.tonic}`, "gain", 1.2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 14, colors: ["#8ff0b0", "#ffffff"], speed: 1, up: 2.2, size: 0.11, life: 0.9, gravity: 1, glow: 2 }); audio.drink(); bump("tonics"); }
   else if (f.kind === "cast") { audio.cast(); }
-  else if (f.kind === "hat") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(`Winter hat of ${f.n}`, "Fished up"); audio.level(); }
+  else if (f.kind === "hat") { doing.cheerAt = clock; fx.found(youAt(), clock); toast(`Winter hat of ${f.n}`, "Fished up"); audio.level(); }
   else if (f.kind === "fish") { const at = mid(0); at.y = 0.08; fx.bits(at, { n: 12, colors: ["#dff3ff", "#ffffff", "#9fd2ea"], speed: 1.8, up: 3, size: 0.09, life: 0.7, spread: 0.3 }); float(youAt().setY(youAt().y + 1.9), `${IC.fish}<b>+1</b>${ss.rules >= 3 ? `<small class="what">${S.FINDS.fish[f.n ?? 0][2]}</small>` : ""}`, "gain", 1.4); audio.fish(); bump("fish"); }
   else if (f.kind === "cooked") { const burnt = +(f.text ?? 0); float(youAt().setY(youAt().y + 1.9), `${IC.meal}<b>+${f.n}</b>${burnt ? `<small>${burnt} burnt</small>` : ""}`, "gain", 2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 12, colors: ["#ffb85a", "#ffe9a8"], speed: 1, up: 2.2, size: 0.1, life: 0.9, gravity: 1, glow: 2 }); audio.cooked(); bump("meals"); drawCamp(); }
   else if (f.kind === "eat") { float(youAt().setY(youAt().y + 1.9), `${IC.meal}`, "gain", 1.2); audio.eat(); bump("meals"); }
-  else if (f.kind === "level") { const got = ss.rules >= 3 ? newAt(S.SKILLS.indexOf((f.text ?? "").replace(/ \d+$/, "") as any), f.n ?? 0) : []; doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(f.text ?? "", "", got.length ? `Now: ${got.join(", ")}` : ""); audio.level(); }
+  else if (f.kind === "level") { const skill = S.SKILLS.indexOf((f.text ?? "").replace(/ \d+$/, "") as any), got = ss.rules >= 3 ? newAt(skill, f.n ?? 0) : []; doing.cheerAt = clock; fx.levelUp(youAt(), clock, FLOWERS[skill], (f.n ?? 0) % 10 === 0 || f.n === 99); toast(f.text ?? "", "", got.length ? `Now: ${got.join(", ")}` : ""); audio.level(); }
   else if (f.kind === "heal") { fx.sparks(youAt().setY(youAt().y + 0.6), { n: 10, colors: ["#b6f0a8", "#ffffff"], speed: 0.8, up: 2, size: 0.1, life: 0.9, gravity: 1, glow: 1.8 }); audio.rested(); }
   hud();
 }
@@ -310,7 +325,8 @@ canvas.addEventListener("pointerdown", e => {
   canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = cam.dist; } });
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
-  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined) ? what(a) : null; canvas.style.cursor = w ? "pointer" : "default"; hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
+  if (!p && e.pointerType === "mouse" && (!playing || dead)) { point(""); return; }
+  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined) ? what(a) : null; point(w ? w.verb : ""); hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
   hover("", 0, 0);
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
   if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.4, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
@@ -322,6 +338,26 @@ canvas.addEventListener("pointerup", e => {
   if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 9 || performance.now() - p.t0 > 600) return;
   const a = pick(e.clientX, e.clientY); if (a) act(a, e.clientX, e.clientY);
 });
+// ── the pointer: over something you can work at, it's the tool for the job (an axe over a tree, a rod
+// over the ripples), turned so its working end is where the arrow's tip would be. Drawn from the same
+// little pictures as the skills, once, at the size of a pointer and at twice that for sharp screens ──
+const TOOLS: Record<string, [string, boolean, number, number]> = {   // the picture, turned round or not, and where its point is
+  Fight: [IC.sword, true, 8, 8], Chop: [IC.axe, true, 8, 8], Mine: [IC.pick, true, 8, 11], Fish: [IC.rod, true, 9, 7], Pick: [IC.leaf, true, 8, 8], Read: [IC.eye, false, 16, 16], See: [IC.eye, false, 16, 16],
+};
+const toolCursors: Record<string, string[]> = {};   // for each, the ways of saying it, plainest first (a browser keeps the last one it understands)
+for (const [verb, [icon, turned, hx, hy]] of Object.entries(TOOLS)) {
+  const inner = icon.replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "");
+  // (cream, with a dark edge all round so it shows on grass, sand and water alike)
+  const svg = (px: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="-2.5 -2.5 25 25"><defs><filter id="e" x="-25%" y="-25%" width="150%" height="150%"><feMorphology in="SourceAlpha" operator="dilate" radius="1.25" result="d"/><feFlood flood-color="#17110a" flood-opacity=".92"/><feComposite in2="d" operator="in" result="edge"/><feMerge><feMergeNode in="edge"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g filter="url(#e)" style="color:#fff4e2"${turned ? ' transform="translate(20 0) scale(-1 1)"' : ""}>${inner}</g></svg>`;
+  const drawn = (px: number) => new Promise<string>((done, no) => { const im = new Image(); im.onload = () => { try { const c = document.createElement("canvas"); c.width = c.height = px; c.getContext("2d")!.drawImage(im, 0, 0, px, px); done(c.toDataURL("image/png")); } catch (e) { no(e); } }; im.onerror = no; im.src = `data:image/svg+xml,${encodeURIComponent(svg(px))}`; });
+  Promise.all([drawn(32), drawn(64)]).then(([one, two]) => { toolCursors[verb] = [`url("${one}") ${hx} ${hy}, pointer`, `-webkit-image-set(url("${one}") 1x, url("${two}") 2x) ${hx} ${hy}, pointer`, `image-set(url("${one}") 1x, url("${two}") 2x) ${hx} ${hy}, pointer`]; if (pointing === verb) { pointing = ""; point(verb); } }).catch(() => {});
+}
+let pointing = "";
+function point(verb: string) {
+  if (verb === pointing) return; pointing = verb;
+  canvas.style.cursor = verb ? "pointer" : "default";
+  for (const way of toolCursors[verb] ?? []) canvas.style.cursor = way;
+}
 type Picked = Thing;
 function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
   audio.tap();
@@ -875,6 +911,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, toolCursors, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
 requestAnimationFrame(frame);
 open();

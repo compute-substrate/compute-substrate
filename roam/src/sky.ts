@@ -42,10 +42,13 @@ export function makeSky(scene: THREE.Scene, shadows: number) {
         c += uSunCol * (pow(sd, 6.0) * 0.22 + pow(sd, 48.0) * 0.45 + smoothstep(0.9992, 0.9996, sd) * 8.0) * day;
         float md = max(dot(d, uMoonDir), 0.0);
         c += vec3(0.82, 0.9, 1.0) * (smoothstep(0.9988, 0.9992, md) * 3.0 + pow(md, 160.0) * 0.35) * uNight;
-        vec2 sp = d.xz / (d.y + 0.4) * 46.0; float sr = rHash(floor(sp));
+        // (stars and clouds are only above the horizon; below it the sums are done as if on it, since
+        // further down they'd divide by nothing, and what that gives isn't a number)
+        float hy = max(d.y, 0.0);
+        vec2 sp = d.xz / (hy + 0.4) * 46.0; float sr = rHash(floor(sp));
         float star = step(0.982, sr) * smoothstep(0.42, 0.0, length(fract(sp) - 0.5)) * (0.55 + 0.45 * sin(uTime * 2.3 + sr * 60.0));
         c += vec3(0.9, 0.95, 1.0) * star * uNight * smoothstep(0.02, 0.3, d.y) * 2.2;
-        vec2 cp = d.xz / (d.y + 0.22) * 1.5 + uTime * vec2(0.007, 0.0035);
+        vec2 cp = d.xz / (hy + 0.22) * 1.5 + uTime * vec2(0.007, 0.0035);
         float cover = fbm(cp);
         float cl = smoothstep(0.5, 0.78, cover) * smoothstep(0.03, 0.22, d.y);
         vec3 lit = mix(uHorizon * 1.1 + uSunCol * 0.3, vec3(1.0), 0.4) * (0.75 + 0.5 * smoothstep(0.5, 0.9, cover));

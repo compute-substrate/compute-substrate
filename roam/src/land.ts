@@ -128,12 +128,13 @@ export function makeLand(scene: THREE.Scene) {
         vec2 p = vPos.xz; float e = 0.09;
         vec3 n = normalize(vec3(waves(p - vec2(e, 0.0)) - waves(p + vec2(e, 0.0)), 2.0 * e * 5.0, waves(p - vec2(0.0, e)) - waves(p + vec2(0.0, e))));
         vec3 view = normalize(cameraPosition - vPos);
-        float fres = pow(1.0 - max(dot(n, view), 0.0), 3.0);
+        // (kept inside 0 to 1: looking straight down a wave's own slope it can come out a hair under 0, and that to a power isn't a number)
+        float fres = pow(clamp(1.0 - dot(n, view), 0.0, 1.0), 3.0);
         float day = 1.0 - uNight * 0.82;
         vec3 col = mix(uShallow, uDeep, smoothstep(0.0, 2.0, depth)) * day;
         col *= mix(1.0, 0.7, rCloud(p, uTime) * uCloud);
         col = mix(col, mix(uHorizon, uSky, 0.45), fres * 0.65);
-        vec3 hv = normalize(uSun + view);
+        vec3 hs = uSun + view; vec3 hv = hs * inversesqrt(max(dot(hs, hs), 1e-6));
         float spec = pow(max(dot(n, hv), 0.0), 220.0);
         col += uSunCol * spec * 3.5;
         // glitter along the light's path
