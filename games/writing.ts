@@ -13,6 +13,7 @@
 // It throws HANDLED when it has already said everything; the page only says "" or nothing.
 import { welcome, openInvites, claimInvite, doorwayAdd, type BrowserKey } from "../kit/src/index";
 import { notice, type Look } from "./welcome";
+import { saveCopy } from "./keepsafe";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 export const HANDLED = Object.assign(new Error("shown already"), { handled: true });
@@ -28,7 +29,7 @@ const busy = (m: string) => /already spent|in mempool|conflict|missing utxo|prev
 // waiting for coins to arrive or settle, and the move itself landing), not a line per step: `quiet`
 // is told when the writer is working on something behind it, so the page can keep that bar up.
 export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites = "csd.welcome", quiet?: (on: boolean) => void) {
-  let starting: Promise<void> | null = null;
+  let starting: Promise<boolean> | null = null;
   const sum = (us: { value: bigint | number | string }[]) => us.reduce((s, u) => s + BigInt(u.value), 0n);
   // what can be spent now, and what's tied up in moves still on their way
   const wallet = async () => {
@@ -37,10 +38,12 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
       return { now: sum(now), settling: sum(all) > sum(now) };
     } catch { return null; }
   };
+  // true when a free start was actually taken for this key
   const freeStart = async (again: boolean) => {
-    if (!again) { await welcome(net, me, invites).catch(() => null); return; }
+    if (!again && await welcome(net, me, invites).catch(() => null)) return true;
     const open = await openInvites(net, invites).catch(() => []);
-    for (const o of open.sort(() => Math.random() - 0.5)) { try { await claimInvite(net, o.code, me.address); return; } catch {} }
+    for (const o of open.sort(() => Math.random() - 0.5)) { try { await claimInvite(net, o.code, me.address); return true; } catch {} }
+    return false;
   };
   // wait until there's enough for a record (or give up after `ms`), saying `line` meanwhile
   const waitFor = async (line: string, ms: number) => {
@@ -48,17 +51,23 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
     for (const end = Date.now() + ms; Date.now() < end; await sleep(6000)) { const w = await wallet(); if (w && w.now >= NEED) return true; }
     return false;
   };
-  // the panel for having used it all up
-  const usedUp = () => new Promise<boolean>(resolve => notice({
-    look, kicker: "Before your next move", title: "You've used up what you had",
-    lead: "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little, and you've used what you had.",
-    points: [
+  // the panel for having used it all up. `none`: this key never got its free start, because none
+  // were open just then (so coming back later really can help)
+  const usedUp = (none: boolean) => new Promise<boolean>(resolve => notice({
+    look, kicker: "Before your next move", title: none ? "No free starts right now" : "You've used up what you had",
+    lead: none
+      ? "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little. Newcomers get a free start, but none are left just now."
+      : "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little, and you've used what you had.",
+    points: none ? [
+      ["Come back a little later", "People leave free starts for newcomers now and then."],
+      ["Or start in Doorway", `Open Fathom in <a href="https://doorway.place" target="_blank" rel="noopener">Doorway</a>, where you can add what you need yourself.`],
+    ] : [
       ["Nothing is lost", "Your level, your catches and your finds are all still yours. Only the next move is waiting."],
       me.doorway
         ? ["Add more in Doorway", "It takes a minute. Your move goes through by itself once it's there."]
-        : ["Come back a little later", "People leave free starts for newcomers now and then. Or open the games in Doorway, where you can add more yourself."],
+        : ["Carry on in Doorway", `The free start is once per person. Save a copy of yourself, open Fathom in <a href="https://doorway.place" target="_blank" rel="noopener">Doorway</a> and bring the copy in. There you can add more.`],
     ],
-    button: me.doorway ? "Add more" : "Okay", secondary: me.doorway ? "Not now" : undefined,
+    button: me.doorway ? "Add more" : none ? "Okay" : "Save a copy", secondary: none ? undefined : "Not now",
     onClose: resolve,
   }));
 
@@ -85,17 +94,22 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
           if (await waitFor("Waiting for what you added. Your move goes through by itself", 15 * 60_000)) continue;
           show(""); throw HANDLED;
         }
-        // a first-timer here on the web: a free start, then by itself
+        // a first-timer here on the web: a free start, then by itself. Only a start actually taken
+        // counts towards the two; when none were open, say so, and the next move tries again
+        let none = false;
         if (!me.doorway && freeTries < 2) {
           if (quiet) quiet(true); else show(working("Getting your free start ready. The first time takes a minute or two"));
           starting ??= freeStart(freeTries === 1).finally(() => { starting = null; });
-          await starting; freeTries++; try { localStorage.setItem(tried, String(freeTries)); } catch {}
-          if (await waitFor("Getting your free start ready. The first time takes a minute or two", 3 * 60_000)) continue;
-          if (freeTries < 2) continue;
+          if (await starting) {
+            freeTries++; try { localStorage.setItem(tried, String(freeTries)); } catch {}
+            if (await waitFor("Getting your free start ready. The first time takes a minute or two", 3 * 60_000)) continue;
+            if (freeTries < 2) continue;
+          } else none = freeTries === 0;
         }
         // used up, for real
         show("");
-        const add = await usedUp();
+        const add = await usedUp(none);
+        if (!me.doorway && !none && add) saveCopy(me, { game: "Fathom", file: "fathom-key.txt" });
         if (me.doorway && add) {
           doorwayAdd();
           if (await waitFor("Waiting for what you added. Your move goes through by itself", 15 * 60_000)) continue;
