@@ -77,7 +77,8 @@ export function makeCamps(scene: THREE.Scene) {
     const s1 = stand(wx, wz, pile, block); s1.rotation.y = 0.5;
     // 2: a shelter, on the tile kept for it
     const tentAt = cp.tent ? tileCentre(cp.tent[0], cp.tent[1]) : null, tx = tentAt ? tentAt.x - c.x : -3, tz = tentAt ? tentAt.y - c.y : 1;
-    const cloth = (sx: number) => { const q = new THREE.PlaneGeometry(1.5, 1.22); q.rotateX(-Math.PI / 2).rotateZ(sx * 0.93).translate(sx * 0.36, 0.5, 0); return part(q, "#b9a074", "#e3d2a6", 0, 1); };
+    // (each side of the cloth runs from the ridge down and out to the ground)
+    const cloth = (sx: number) => { const q = new THREE.PlaneGeometry(1.26, 1.5); q.rotateX(-Math.PI / 2).rotateZ(-sx * 0.94).translate(sx * 0.372, 0.5, 0); return part(q, "#b9a074", "#e3d2a6", 0, 1); };
     const tent = solid(mergeGeometries([cloth(1), cloth(-1), part(new THREE.CylinderGeometry(0.025, 0.025, 1.7, 5).rotateX(Math.PI / 2).translate(0, 0.99, 0), "#5a3a22", "#7a5636", 0, 1), ...[-0.78, 0.78].flatMap(z => [-1, 1].map(sx => part(new THREE.CylinderGeometry(0.022, 0.03, 1.25, 5).rotateZ(sx * 0.64).translate(sx * 0.36, 0.5, z), "#5a3a22", "#7a5636", 0, 1))),
       part(new THREE.BoxGeometry(0.5, 0.06, 1.2).translate(0, 0.04, 0), "#6f7fa8", "#8493b8", 0, 0.1)]), { side: THREE.DoubleSide });
     const s2 = stand(tx, tz, tent); s2.rotation.y = toFire(tx, tz) + Math.PI / 2;

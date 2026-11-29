@@ -20,7 +20,8 @@ const WHITE = new THREE.Color("#ffffff");
 //   beat: for chopping and fighting, how far through the stroke you are (1 is the moment it lands)
 //   perch: sat down already, on the ground (0) or on something as high as a log (1)
 //   settle: sit down now (resting, and not waiting to see whether you'll stay)
-export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick" | "mine"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean };
+//   downAt: when you were struck down (you go over and lie there). upAt: when you began getting up again
+export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick" | "mine"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean; downAt?: number; upAt?: number };
 // the colour someone wears: their cape, their hat band, their feather
 export const capeOf = (key: string) => hsl((hue(key, 7) % 360) / 360, 0.58, 0.44);
 // `ghost`: see-through, so it can be faded in and out, and casting no shadow (someone's echo)
@@ -118,6 +119,9 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     }
     if (sit > 0.01) { const up = (d.perch ?? 0) * 0.6; T.legL = T.legL * (1 - sit) - (1.42 - up) * sit; T.legR = T.legR * (1 - sit) - (1.5 - up) * sit; T.by -= 0.3 * sit; T.tx -= 0.12 * sit; T.aLx -= 0.45 * sit; T.aRx -= 0.5 * sit; T.hx += 0.08 * sit; T.cape += 0.5 * sit; }
     if (pick) { T.tx += 0.8 * pick; T.aRx -= 1.25 * pick; T.aLx -= 0.9 * pick; T.by -= 0.15 * pick; T.legL -= 0.3 * pick; T.legR -= 0.35 * pick; T.hx += 0.2 * pick; }
+    // struck down: over onto your side, and still; then, waking, up again
+    const flat = d.downAt !== undefined ? ease((now - d.downAt) / 0.8) : d.upAt !== undefined ? 1 - ease((now - d.upAt) / 1.3) : 0;
+    if (flat > 0.01) { sit *= 1 - flat; T.aLx = -0.5; T.aLz = 0.9; T.aRx = 0.3; T.aRz = -0.4; T.legL = 0.2 * flat; T.legR = -0.3 * flat; T.hy = 0.4; T.hx = 0.2; T.tx = 0; T.cape = 0.05; axe.visible = sword.visible = pickaxe.visible = false; }
     if (cheer) { T.aLx = -2.85; T.aRx = -2.85; T.aLz = 0.45; T.aRz = -0.45; T.by += cheer * 0.16; T.hx = -0.25; T.cape = 0.7; }
     T.bx -= hurt * 0.3; T.bz -= hurt * 0.1;
     const k = 1 - Math.exp(-dt * (d.moving ? 26 : 20));
@@ -125,7 +129,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     legL.rotation.x = J.legL; legR.rotation.x = J.legR;
     armL.rotation.set(J.aLx, 0, J.aLz); armR.rotation.set(J.aRx, J.aRy, J.aRz);
     torso.rotation.set(J.tx, J.ty, 0); head.rotation.set(J.hx, J.hy - J.ty * 0.6, 0);
-    body.position.set(0, J.by, J.bz); body.rotation.x = J.bx;
+    body.position.set(0, J.by * (1 - flat) + 0.1 * flat + Math.sin(Math.min(1, flat * 1.4) * Math.PI) * 0.12, J.bz); body.rotation.x = J.bx; body.rotation.z = flat * 1.46;
     capes.forEach((c, i) => { c.rotation.x = J.cape * (i === 0 ? 1 : 0.55) + Math.sin(now * 5 + i * 1.3) * 0.04 * (1 + J.cape * 2); });
   }
   return { root, animate, fade, dispose, wear };

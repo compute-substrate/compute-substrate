@@ -430,12 +430,12 @@ export function step(s: Session, evs: Ev[]) {
     you.tonics--; s.sip = TPS * 4; you.hp = Math.min(maxHp(you), you.hp + Math.max(6, (maxHp(you) * 45 / 100) | 0));
     s.fx.push({ t: s.tick, kind: "drink", x: s.x, y: s.y });
   }
-  // falling: you wake at the fire you last saved at, having dropped half of what you carried
+  // dying: you wake at the fire you last saved at, having dropped half of what you carried
   if (you.hp <= 0) {
-    const c = w.camps[you.camp];
+    const c = w.camps[you.camp], wx = s.x, wy = s.y;
     you.hp = maxHp(you); you.logs >>= 1; you.ore >>= 1; you.herbs >>= 1; you.hides >>= 1; s.deaths++;
     s.x = s.px = c.x * U + U / 2; s.y = s.py = (c.y + 1) * U + U / 2; s.path = []; s.task = null; s.dir = 0;
-    s.fx.push({ t: s.tick, kind: "fall", x: s.x, y: s.y, text: "You fell" });
+    s.fx.push({ t: s.tick, kind: "fall", x: wx, y: wy, text: "You died" });   // (where it happened)
   }
   if (s.fx.length > 200) s.fx.splice(0, s.fx.length - 200);
   s.tick++;

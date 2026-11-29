@@ -91,6 +91,8 @@ const later: { at: number; run: () => void }[] = [];
 // ── play ──
 let s: S.Session | null = null, seed = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
 let playing = false, saving = false, clock = 0, alpha = 0;
+// struck down: for a few seconds the world holds still, and you're drawn where it happened (the rules have already put you by your fire)
+let dead: { at: number; where: THREE.Vector3; cut: boolean } | null = null, had = [0, 0, 0, 0];
 // a first journey (nothing saved yet) can only be so long: see GRACE in chain.ts. Said twice as it nears; past it, it can't be kept
 let firstJourney = false, warned = 0;
 const FIRST = GRACE * S.TPS;
@@ -107,6 +109,7 @@ function tick() {
   const ss = s!;
   prev.clear(); for (const f of ss.foes) prev.set(f.id, [f.x, f.y]);
   const now = pending.splice(0).map(e => ({ ...e, t: ss.tick }) as S.Ev);
+  had = S.STUFF.map(k => ss.you[k]);
   S.step(ss, now); log.push(...now);
   for (const f of ss.fx.splice(0)) effect(f);
   if (ss.saved) { ss.saved = false; saveNow(); }
@@ -147,7 +150,7 @@ function effect(f: S.Fx) {
     audio.treeFall();
     later.push({ at: clock + 0.95, run: () => { const land2 = new THREE.Vector3(t.x + Math.sin(away) * 1.4, t.y + 0.2, t.z + Math.cos(away) * 1.4); fx.bits(land2, { n: 30, colors: ["#5aa25a", "#3f8446", "#c9a24a", "#8a6a44"], speed: 3, up: 2.6, size: 0.12, life: 1.1, spread: 1.4 }); fx.bits(land2, { n: 14, colors: ["#cfc3a8", "#b5a88c"], speed: 1.6, up: 0.8, size: 0.22, life: 0.9, gravity: 0.6, spread: 1.6 }); fx.shake(0.4); } });
   }
-  else if (f.kind === "fall") fallen();
+  else if (f.kind === "fall") fallen(f);
   else if (f.kind === "log") { float(youAt().setY(youAt().y + 1.9), `${IC.log}<b>+1</b>`, "gain", 1.4); audio.log(); bump("logs"); }
   else if (f.kind === "herb") { doing.pickAt = clock; float(youAt().setY(youAt().y + 1.9), `${IC.herb}<b>+${f.n ?? 1}</b>`, "gain", 1.4); fx.sparks(youAt().setY(youAt().y + 0.4), { n: 12, colors: ["#d7b2ff", "#ffffff"], speed: 1.2, up: 2.4, size: 0.11, life: 0.8, gravity: 2, glow: 2.2 }); audio.pick(); bump("herbs"); }
   else if (f.kind === "mine") { const at = mid(0.55); fx.sparks(at, { n: 7, colors: ["#ffd9a0", "#ffffff", "#ff9a3c"], speed: 2.6, up: 2.2, size: 0.1, life: 0.35, glow: 2.6 }); fx.bits(at, { n: 5, colors: ["#6f6a66", "#8d8880", "#4f4a47"], speed: 2, up: 2, size: 0.08, life: 0.6 }); audio.mine(); fx.shake(0.07); }
@@ -171,11 +174,18 @@ function effect(f: S.Fx) {
   else if (f.kind === "heal") { fx.sparks(youAt().setY(youAt().y + 0.6), { n: 10, colors: ["#b6f0a8", "#ffffff"], speed: 0.8, up: 2, size: 0.1, life: 0.9, gravity: 1, glow: 1.8 }); audio.rested(); }
   hud();
 }
-// falling in a fight: the screen goes dark for a moment, and you wake at your fire
-function fallen() {
-  audio.fell(); $("fallen").classList.add("on");
-  cam.at.copy(youAt()).setY(youAt().y + 0.8);
-  setTimeout(() => { $("fallen").classList.remove("on"); audio.woke(); }, 1700);
+// dying: you go down where you stood, the colour drains, and it says so; then you wake at your fire
+function fallen(f?: S.Fx) {
+  const ss = s!, lost = S.STUFF.map((k, i) => had[i] - ss.you[k]);
+  $("lost").innerHTML = f ? S.STUFF.map((k, i) => lost[i] > 0 ? `<span>${BAG_ICON[k]}&minus;${lost[i]}</span>` : "").join("") : "";
+  dead = { at: clock, where: f ? at3(f.x, f.y) : youAt(), cut: false }; doing.downAt = clock; doing.upAt = undefined; pending = [];
+  audio.fell(); $("fallen").classList.remove("cut"); $("fallen").classList.add("on"); canvas.classList.add("grey");
+}
+// (called every frame while you're down) a few seconds where it happened; then dark for a moment, and you wake by your fire
+function dying() {
+  const t = clock - dead!.at;
+  if (t > 3 && !dead!.cut) { dead!.cut = true; $("fallen").classList.add("cut"); }
+  if (t > 3.6) { dead = null; doing.downAt = undefined; doing.upAt = clock; cam.at.copy(youAt()).setY(youAt().y + 0.8); $("fallen").classList.remove("on", "cut"); canvas.classList.remove("grey"); audio.woke(); hud(); }
 }
 
 // ── the camera: above and behind you, turned by dragging, closer by pinching or scrolling. While a
@@ -185,10 +195,11 @@ const cam = { yaw: -0.75, pitch: 0.95, dist: 11.5, at: new THREE.Vector3(c0.x, h
 const smooth = (x: number) => x * x * (3 - 2 * x);
 let spy: number | null = null, gaze: THREE.Vector3 | null = null;   // (?debug) a creature, or a place, for the camera to watch instead of you
 function placeCamera(dt: number) {
-  if (s) { const target = gaze ? gaze.clone() : spy !== null ? at3(s.foes[spy].x, s.foes[spy].y) : youAt(alpha); cam.at.lerp(target.setY(target.y + 0.8), Math.min(1, dt * 7)); }
+  if (s) { const target = gaze ? gaze.clone() : spy !== null ? at3(s.foes[spy].x, s.foes[spy].y) : dead ? dead.where.clone() : youAt(alpha); cam.at.lerp(target.setY(target.y + 0.8), Math.min(1, dt * 7)); }
   cam.wide += Math.sign(cam.wideTo - cam.wide) * Math.min(Math.abs(cam.wideTo - cam.wide), dt / (cam.wideTo ? 1.6 : 2.6));
   if (cam.wide > 0) cam.orbit += dt * 0.055;
-  const k = smooth(cam.wide), yaw = cam.yaw + (cam.orbit - cam.yaw) * k, dist = cam.dist + (21 - cam.dist) * k;
+  // (struck down, the camera comes slowly closer)
+  const k = smooth(cam.wide), yaw = cam.yaw + (cam.orbit - cam.yaw) * k, dist = (cam.dist + (21 - cam.dist) * k) * (dead ? 1 - 0.24 * smooth(Math.min(1, (clock - dead.at) / 2.8)) : 1);
   // never inside a hill: if the ground stands between the camera and you, look from higher up
   let pitch = cam.pitch + (0.3 - cam.pitch) * k;
   for (let n = 0; n < 12; n++, pitch += 0.07) {
@@ -241,7 +252,7 @@ canvas.addEventListener("pointermove", e => {
 });
 canvas.addEventListener("pointerup", e => {
   const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
-  if (!p || pointers.size || !playing || !s) return;
+  if (!p || pointers.size || !playing || !s || dead) return;
   if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 9 || performance.now() - p.t0 > 600) return;
   const a = pick(e.clientX, e.clientY); if (!a) return;
   audio.tap();
@@ -269,13 +280,14 @@ const LORE = [
   "Wolves are quick. If a fight turns, run for a fire.",
   "The fainter figures out walking are travellers' last journeys, playing over.",
   "Herbs grow back a while after you pick them.",
-  "Fall in a fight and you wake at your last fire, lighter by half of what you carried.",
+  "Die, and you wake at your last fire with half of what you carried.",
   "The island has its own day and night. Everyone on it sees the same sky.",
   `Five fires: ${CAMP_NAMES.join(", ")}.`,
   "The standing stones were here before anyone.",
   "Fireflies come out after dark.",
-  "There's one memory card for the whole island. Everyone's save is on it, and it belongs to no one.",
-  "Nobody owns this island, so nobody can switch it off. It's here when you come back.",
+  "Most online games end the day their company shuts them down. Nobody can shut this one down.",
+  "No company keeps your save. Nobody can wipe it, or take it from you.",
+  "There's no hurry here. Come back when you like, and the fire will be lit.",
 ];
 function news(): string[] {
   if (!isle) return [];
@@ -319,7 +331,7 @@ const begin = () => new Promise<void>(res => { $("loading").classList.add("ready
 
 // ── opening: find where you left off ──
 async function open() {
-  loading("Roam", "An online island nobody owns", 5000);
+  loading("Roam", "An island nobody can shut down", 5000);
   let chain: Awaited<ReturnType<typeof roam.chain>>;
   for (;;) {
     try {
@@ -344,7 +356,7 @@ async function open() {
 async function saveNow() {
   playing = false; saving = true; pending = []; writerSaid = "";
   const ss = s!;
-  loading("Saving", "To the island's memory card", 150_000);
+  loading("Saving", "Kept where no one can delete it", 150_000);
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
     if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran past three hours without a rest, which is too long to keep. You're back at the start."; s = S.start(from, seed); log = []; started = Date.now(); warned = 0; put(liveKey(), null); syncFoes(true); throw HANDLED; }
@@ -395,7 +407,7 @@ function hud() {
   }
   for (const k of BAG) setText($(`it-${k}`).querySelector("b"), String(s.you[k]));
   $("it-tonics").hidden = !s.you.tonics;
-  const camp = playing ? S.atCamp(s) : -1;
+  const camp = playing && !dead ? S.atCamp(s) : -1;
   $("save").hidden = camp < 0 || !log.length; $("campb").hidden = camp < 0;
   // something can be made: the camp button shows it
   $("campb").classList.toggle("ready", camp >= 0 && [0, 1, 2, 3].some(k => S.canPay(s!.you, S.costOf(s!.you, k))));
@@ -550,9 +562,10 @@ const forceTod = param.has("tod") ? +param.get("tod")! : undefined;
 const being: Being = { moving: false, speed: 0, heading: 0, attackAt: 0, hurtAt: 0, deadAt: 0, hp: 1, alert: false };
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now; clock += dt; G.time.value = clock;
-  if (s && playing) {
+  if (dead) dying();
+  if (s && playing && !dead) {
     acc += dt * 1000;
-    while (acc >= 1000 / S.TPS) { tick(); acc -= 1000 / S.TPS; if (!playing) break; }
+    while (acc >= 1000 / S.TPS) { tick(); acc -= 1000 / S.TPS; if (!playing || dead) break; }
     alpha = acc / (1000 / S.TPS);
     if (now - kept > 2000) { kept = now; put(liveKey(), { seed, evs: log, tick: s.tick, at: started }); }
   }
@@ -564,7 +577,7 @@ function frame(now: number) {
   if (s) {
     syncFoes();
     // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
-    const ss = s, p = youAt(alpha), moving = playing && (ss.x !== ss.px || ss.y !== ss.py), camp = S.atCamp(ss);
+    const ss = s, p = dead ? dead.where.clone() : youAt(alpha), moving = playing && !dead && (ss.x !== ss.px || ss.y !== ss.py), camp = dead ? -1 : S.atCamp(ss);
     you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear);
     doing.moving = moving; doing.resting = camp >= 0; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
     if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
