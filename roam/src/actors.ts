@@ -19,7 +19,8 @@ const WHITE = new THREE.Color("#ffffff");
 // what you're doing this frame, worked out by the page from the rules:
 //   beat: for chopping and fighting, how far through the stroke you are (1 is the moment it lands)
 //   perch: sat down already, on the ground (0) or on something as high as a log (1)
-export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number };
+//   settle: sit down now (resting, and not waiting to see whether you'll stay)
+export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean };
 // the colour someone wears: their cape, their hat band, their feather
 export const capeOf = (key: string) => hsl((hue(key, 7) % 360) / 360, 0.58, 0.44);
 // `ghost`: see-through, so it can be faded in and out, and casting no shadow (someone's echo)
@@ -71,7 +72,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     const busy = d.action === "chop" || d.action === "fight";
     axe.visible = d.action === "chop" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
     idleFor = d.moving || busy ? 0 : idleFor + dt;
-    if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && idleFor > 1.4 ? 1 : 0) - sit) * Math.min(1, dt * 5);
+    if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && (idleFor > 1.4 || d.settle) ? 1 : 0) - sit) * Math.min(1, dt * 5);
     const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), cheer = now - d.cheerAt < 1.1 ? Math.sin(((now - d.cheerAt) / 1.1) * Math.PI) : 0, pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
     Object.assign(T, { legL: 0, legR: 0, aLx: 0, aLz: 0.09, aRx: 0, aRy: 0, aRz: -0.09, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.1 + Math.sin(now * 1.3) * 0.04 });
     if (d.moving) {
@@ -200,7 +201,9 @@ export function creature(kind: Kind, id: number) {
     face = turn(face, b.heading, Math.min(1, dt * 9)); root.rotation.y = face;
     const lunge = Math.max(0, 1 - (now - b.attackAt) / 0.38), flash = Math.max(0, 1 - (now - b.hurtAt) / 0.16), recoil = Math.max(0, 1 - (now - b.hurtAt) / 0.22);
     const dying = b.deadAt ? Math.min(1, (now - b.deadAt) / 0.9) : 0;
+    body.position.z = 0;
     draw(b, now, dt, b.deadAt ? 0 : lunge, flash, dying);
+    // a flinch back when it's hit: from where it stands each time, never adding up
     body.position.z -= recoil * 0.16 * (b.deadAt ? 0 : 1);
     for (const m of mats) { m.emissive.copy(m.userData.e).lerp(WHITE, flash * 0.75); m.transparent = m.userData.o < 1 || dying > 0.5; m.opacity = m.userData.o * (1 - ease((dying - 0.5) / 0.5)); }
     const full = b.hp >= 1 || b.deadAt > 0;

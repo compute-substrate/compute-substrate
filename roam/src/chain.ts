@@ -2,7 +2,7 @@
 // each stretch of play is drawn from a seed (the first from their address alone; each one after from
 // the block the save before it landed in), and a save counts only if playing its inputs again, from
 // where the save before left them and with its seed, ends exactly where it says. One that doesn't
-// is passed over. Nothing here knows about browsers or the network: it's given the records and a way
+// is passed over (so is one holding more play than there's been time for: see GRACE). Nothing here knows about browsers or the network: it's given the records and a way
 // to ask for a block's hash, so anyone can run it anywhere.
 import * as S from "./sim";
 import { fromRecords } from "./log";
@@ -30,30 +30,41 @@ export function groupsBy(rows: Row[]): Map<string, Group[]> {
   return out;
 }
 
-export type Walked = { you: S.Player; seed: string; journeys: Journey[]; waiting: Group | null; ms: number; through: string | null };
+// A save can't hold more play than there's been time for. The game runs at 20 ticks a second, so all the
+// ticks in a traveller's saves that count, up to and including one, can't come to more than the time
+// between the block their first save landed in and the block this one landed in, plus a few hours'
+// grace (a block's time is only roughly the time: the network lets it run up to two hours ahead). So a
+// first journey is at most the grace long, and after that nobody's saves add up faster than the clock.
+export const GRACE = 3 * 3600;   // seconds
+export type Block = { hash: string; time: number };
+// `began`: the time of the block their first save landed in (null: none has yet). `spent`: the ticks in their saves that count
+export type Walked = { you: S.Player; seed: string; journeys: Journey[]; waiting: Group | null; ms: number; through: string | null; began: number | null; spent: number };
 // Walk a traveller's chain. `after`: carry on from a point already checked (their state and the next
 // seed, after the save with that tag), so only what's new is played again. `rest`: called between
 // saves, to let whatever else is running have a turn. `play`: who plays a save's inputs again (here, unless
 // someone else is given the job).
 export type Play = (you: S.Player, seed: string, evs: S.Ev[]) => { you: S.Player; tick: number } | Promise<{ you: S.Player; tick: number }>;
-export async function walk(addr: string, groups: Group[], tip: number, hashAt: (h: number) => Promise<string>, after?: { tag: string; you: S.Player; seed: string }, rest?: () => Promise<void>, play: Play = S.replay): Promise<Walked> {
+export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: { tag: string; you: S.Player; seed: string; began: number; spent: number }, rest?: () => Promise<void>, play: Play = S.replay): Promise<Walked> {
   let you = S.NEW_PLAYER, seed = await firstSeed(addr), ms = 0, waiting: Group | null = null, through: string | null = null;
-  let start = 0;
-  if (after) { const k = groups.findIndex(g => g.tag === after.tag); if (k >= 0) { start = k + 1; you = after.you; seed = after.seed; through = after.tag; } }
+  let start = 0, began: number | null = null, spent = 0;
+  if (after) { const k = groups.findIndex(g => g.tag === after.tag); if (k >= 0) { start = k + 1; you = after.you; seed = after.seed; through = after.tag; began = after.began; spent = after.spent; } }
   const journeys: Journey[] = [];
   for (let i = start; i < groups.length; i++) {
     const g = groups[i], r = fromRecords(g.rows.map(x => x.text));
     // still on its way, or not all of it here yet: nothing after it can be played until it lands
     if (g.pending || g.height > tip) { if (r) waiting = g; break; }
+    const b = await blockAt(g.height);
+    began ??= b.time;
     if (r) {
       const t0 = performance.now(), again = await play(you, seed, r.evs);
       ms += performance.now() - t0;
-      const good = JSON.stringify(again.you) === JSON.stringify(r.you);
+      // it counts if playing it again ends where it says, and there's been time for it
+      const good = JSON.stringify(again.you) === JSON.stringify(r.you) && spent + again.tick <= (b.time - began + GRACE) * S.TPS;
       journeys.push({ tag: g.tag, height: g.height, time: g.time, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks: again.tick });
-      if (good) you = r.you;
+      if (good) { you = r.you; spent += again.tick; }
     }
-    seed = await seedAfter(await hashAt(g.height), g.tag); through = g.tag;
+    seed = await seedAfter(b.hash, g.tag); through = g.tag;
     if (rest) await rest();
   }
-  return { you, seed, journeys, waiting, ms, through };
+  return { you, seed, journeys, waiting, ms, through, began, spent };
 }

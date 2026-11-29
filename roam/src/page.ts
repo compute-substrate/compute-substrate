@@ -11,7 +11,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { connect, writingKey } from "../../kit/src/index";
 import { makeWriter, welcomeNew, HANDLED } from "../../games/writing";
 import * as S from "./sim";
-import { makeNet, totalLevel, type Island } from "./net";
+import { makeNet, totalLevel, GRACE, type Island } from "./net";
 import { G } from "./gfx";
 import { makeSky } from "./sky";
 import { makeLand, heightAt, toWorld, tileCentre, waterNear, kindAt } from "./land";
@@ -85,7 +85,10 @@ const later: { at: number; run: () => void }[] = [];
 
 // ── play ──
 let s: S.Session | null = null, seed = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
-let playing = false, clock = 0, alpha = 0;
+let playing = false, saving = false, clock = 0, alpha = 0;
+// a first journey (nothing saved yet) can only be so long: see GRACE in chain.ts. Said twice as it nears; past it, it can't be kept
+let firstJourney = false, warned = 0;
+const FIRST = GRACE * S.TPS;
 const prev = new Map<number, [number, number]>();
 const liveKey = () => `roam.live.${mine}`;
 const at3 = (sx: number, sy: number, up = 0) => { const p = toWorld(sx, sy); return new THREE.Vector3(p.x, heightAt(p.x, p.y) + up, p.y); };
@@ -102,6 +105,7 @@ function tick() {
   S.step(ss, now); log.push(...now);
   for (const f of ss.fx.splice(0)) effect(f);
   if (ss.saved) { ss.saved = false; saveNow(); }
+  if (firstJourney && warned < 2 && ss.tick > FIRST - [30, 5][warned] * 60 * S.TPS) { warned++; heard.push([warned === 1 ? "You've been out a long while. Rest at a fire soon to keep it." : "Rest at a fire now, or this journey can't be kept.", null]); }
 }
 function effect(f: S.Fx) {
   const ss = s!, w = S.theWorld(), foe = f.id !== undefined ? ss.foes[f.id] : null, model = f.id !== undefined ? foes.get(f.id) : undefined;
@@ -242,7 +246,8 @@ const LORE = [
   `Five fires: ${CAMP_NAMES.join(", ")}.`,
   "The standing stones were here before anyone.",
   "Fireflies come out after dark.",
-  "Nobody keeps this island. It's still here when you come back.",
+  "There's one memory card for the whole island. Everyone's save is on it, and it belongs to no one.",
+  "Nobody owns this island, so nobody can switch it off. It's here when you come back.",
 ];
 function news(): string[] {
   if (!isle) return [];
@@ -260,9 +265,9 @@ function news(): string[] {
 }
 let loadingOn = false, hintAt = 0, hintIx = Math.floor(Math.random() * LORE.length) * 2 - 1, barT0 = 0, barExpect = 3000;
 function status(line: string) { $("status").textContent = line; }
-function loading(title: string, expect: number) {
+function loading(title: string, under: string, expect: number) {
   loadingOn = true; $("loading").hidden = false; $("loading").classList.remove("out", "ready");
-  $("ltitle").textContent = title; status(""); barT0 = performance.now(); barExpect = expect;
+  $("ltitle").textContent = title; $("lunder").textContent = under; status(""); barT0 = performance.now(); barExpect = expect;
   ($("bar").firstElementChild as HTMLElement).style.width = "0%";
   showHint(); $("hud").classList.add("away"); goWide(); audio.hush(true);
 }
@@ -283,7 +288,7 @@ const begin = () => new Promise<void>(res => { $("loading").classList.add("ready
 
 // ── opening: find where you left off ──
 async function open() {
-  loading("Roam", 5000);
+  loading("Roam", "An online island nobody owns", 5000);
   let chain: Awaited<ReturnType<typeof roam.chain>>;
   for (;;) {
     try {
@@ -292,7 +297,7 @@ async function open() {
       break;
     } catch (e) { console.error(e); status("Can't reach the island just now. Trying again."); await wait(8000); status(""); }
   }
-  from = chain.you; seed = chain.seed;
+  from = chain.you; seed = chain.seed; firstJourney = chain.began === null;
   loadIsland();
   const live = get<{ seed: string; evs: S.Ev[]; tick: number; at: number } | null>(liveKey(), null);
   if (live && live.seed === seed) { s = S.replay(from, seed, live.evs, live.tick); log = live.evs; started = live.at; }
@@ -306,15 +311,17 @@ async function open() {
 
 // ── saving: at a fire, behind a loading screen ──
 async function saveNow() {
-  playing = false; pending = []; writerSaid = "";
+  playing = false; saving = true; pending = []; writerSaid = "";
   const ss = s!;
-  loading("Saving", 150_000);
+  loading("Saving", "To the island's memory card", 150_000);
   try {
+    // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
+    if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran past three hours without a rest, which is too long to keep. You're back at the start."; s = S.start(from, seed); log = []; started = Date.now(); warned = 0; put(liveKey(), null); syncFoes(true); throw HANDLED; }
     const r = await roam.save(write, ss.you, log, seed, noteNext);
     status(""); put(liveKey(), { seed, evs: log, tick: ss.tick, at: started, saving: r.tag });
     const l = await roam.landed(r.tag);
     from = structuredClone(ss.you); seed = l.seed; log = []; started = Date.now(); put(liveKey(), null);
-    s = S.start(from, seed); syncFoes(true); noteNext = ""; loadIsland();
+    s = S.start(from, seed); syncFoes(true); noteNext = ""; firstJourney = false; loadIsland();
     $("ltitle").textContent = "Saved"; audio.saved();
     await wait(1500);
   } catch (e: any) {
@@ -323,6 +330,7 @@ async function saveNow() {
     status(writerSaid || "Couldn't save just now. Your journey is safe here. Try again at the fire.");
     await wait(3800);
   }
+  saving = false;
   await done(); playing = true; hud();
 }
 
@@ -396,12 +404,12 @@ function tell(prev: Island, next: Island) {
   }
 }
 // said once you're back in play (not behind a loading screen), a line at a time
-const heard: [string, "people" | "notes"][] = [];
+const heard: [string, "people" | "notes" | null][] = [];
 let saidAt = 0;
 function say(now: number) {
   if (!playing || loadingOn || !heard.length || now - saidAt < 1400) return;
   const [text, to] = heard.shift()!, el = document.createElement("button");
-  saidAt = now; el.type = "button"; el.textContent = text; el.onclick = () => openIsland(to);
+  saidAt = now; el.type = "button"; el.textContent = text; if (to) el.onclick = () => openIsland(to);
   $("news").appendChild(el); setTimeout(() => el.remove(), 9000);
 }
 const lv = (p: S.Player) => [0, 1, 2].map(i => `<span>${SKILL_ICON[i]}${S.levelOf(p.xp[i])}</span>`).join("");
@@ -464,10 +472,13 @@ function frame(now: number) {
   const fireDist = camps.update(clock, st.night, cam.at);
   if (s) {
     syncFoes();
-    const ss = s, p = youAt(alpha), moving = ss.x !== ss.px || ss.y !== ss.py;
+    // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
+    const ss = s, p = youAt(alpha), moving = playing && (ss.x !== ss.px || ss.y !== ss.py), camp = S.atCamp(ss);
     you.root.position.copy(p); G.player.value.copy(p);
-    doing.moving = moving; doing.resting = S.atCamp(ss) >= 0; doing.action = "idle"; doing.beat = 1;
+    doing.moving = moving; doing.resting = camp >= 0; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
     if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
+    // stopped by a fire with nothing to do: turn to face it
+    else if (camp >= 0 && (saving || (!ss.task && !ss.path.length))) { const f = camps.at[camp], dx = f.x - p.x, dz = f.z - p.z; if (dx * dx + dz * dz > 0.2) doing.heading = Math.atan2(dx, dz); }
     let aim: Parameters<typeof fx.target>[0] = null;
     if (ss.task) {
       const [gx, gy, reach] = S.targetOf(ss, ss.task), g = at3(gx, gy), near = (gx - ss.x) ** 2 + (gy - ss.y) ** 2 <= (reach * 1.05) ** 2;
@@ -549,6 +560,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, pick, get isle() { return isle; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, pick, doing, get isle() { return isle; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
 requestAnimationFrame(frame);
 open();

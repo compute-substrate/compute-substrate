@@ -8,7 +8,8 @@
 // plays again what's new.
 import * as S from "./sim";
 import { fromRecords, toRecords, saveText } from "./log";
-import { groupsBy, walk, seedAfter, hashText, type Journey, type Play } from "./chain";
+import { groupsBy, walk, seedAfter, hashText, GRACE, type Journey, type Play } from "./chain";
+export { GRACE };
 import { readAll } from "../../games/history";
 import { blockReader } from "../../games/blocks";
 
@@ -18,7 +19,7 @@ export type Note = { by: string; camp: number; text: string; time: number; pendi
 export type Traveller = { addr: string; you: S.Player; time: number; saves: number; last: Journey | null };
 export type Island = { travellers: Traveller[]; notes: Note[] };
 export const totalLevel = (p: S.Player) => S.levelOf(p.xp[0]) + S.levelOf(p.xp[1]) + S.levelOf(p.xp[2]);
-type Seen = Record<string, { tag: string; you: S.Player; seed: string; n: number; bad?: string[]; last: { tag: string; from: S.Player; seed: string; ticks: number } | null }>;
+type Seen = Record<string, { tag: string; you: S.Player; seed: string; began: number; spent: number; n: number; bad?: string[]; last: { tag: string; from: S.Player; seed: string; ticks: number } | null }>;
 
 // everyone else's saves are played again off to one side (checker.ts, as a worker), so the game never
 // waits on them; where that can't be had, they're played here
@@ -40,7 +41,7 @@ export function makeNet(net: any, addr: string) {
   const block = blockReader(net.node), hashAt = async (h: number) => (await block(h)).hash;
   const read = async () => { const tip = (await net.api.tip()).height; (block as any).setTip?.(tip); return { tip, by: groupsBy(await readAll(net, TOPIC, tip)) }; };
   // your own chain: where you are, and the seed for what comes next
-  async function chain() { const { tip, by } = await read(); return walk(addr, by.get(addr.toLowerCase()) ?? [], tip, hashAt); }
+  async function chain() { const { tip, by } = await read(); return walk(addr, by.get(addr.toLowerCase()) ?? [], tip, block); }
   // a save, written: its records, one after another
   async function save(write: (topic: string, text: string) => Promise<void>, you: S.Player, evs: S.Ev[], seed: string, note = "") {
     const text = saveText(you, evs, note), tag = (await hashText(`${seed}|${text}`)).slice(0, 12);
@@ -59,7 +60,7 @@ export function makeNet(net: any, addr: string) {
   }
   // everyone: checked, newest first for the checking so the people most likely to be met come up soonest.
   // `part`: told what's been found so far, every few travellers, so there's something to show early
-  const slot = `roam.seen.${net.node}`, walked: Seen = {};   // what this visit has already checked, settled or not
+  const slot = `roam.seen2.${net.node}`, walked: Seen = {};   // what this visit has already checked, settled or not
   async function island(part?: (so: Island) => void): Promise<Island> {
     const { tip, by } = await read();
     let seen: Seen = {}; try { seen = JSON.parse(localStorage.getItem(slot) ?? "{}") ?? {}; } catch {}
@@ -74,7 +75,7 @@ export function makeNet(net: any, addr: string) {
     for (const [a, groups] of order) {
       const parsed = new Map(groups.map(g => [g.tag, fromRecords(g.rows.map(x => x.text))]));
       const known = walked[a] ?? seen[a], had = known && groups.some(g => g.tag === known.tag) ? known : undefined;
-      const w = await walk(a, groups, tip, hashAt, had, rest, aside), fresh = w.journeys.filter(j => j.good), n = (had?.n ?? 0) + fresh.length;
+      const w = await walk(a, groups, tip, block, had, rest, aside), fresh = w.journeys.filter(j => j.good), n = (had?.n ?? 0) + fresh.length;
       // their notes: from saves that checked out, and one of your own still on its way
       const bad = new Set([...(had?.bad ?? []), ...w.journeys.filter(j => !j.good).map(j => j.tag)]), upTo = groups.findIndex(g => g.tag === w.through);
       groups.forEach((g, i) => { const r = parsed.get(g.tag), coming = g === w.waiting && a === addr.toLowerCase(); if (r?.note && (coming || (i <= upTo && !bad.has(g.tag)))) notes.push({ by: a, camp: r.you.camp, text: r.note, time: g.time, pending: coming }); });
@@ -85,8 +86,8 @@ export function makeNet(net: any, addr: string) {
       travellers.push({ addr: a, you: w.you, time: last?.time ?? 0, saves: n, last });
       // remember it once everything walked has settled
       const through = groups.find(g => g.tag === w.through);
-      if (through) walked[a] = { tag: through.tag, you: w.you, seed: w.seed, n, bad: [...bad], last: last ? { tag: last.tag, from: last.from, seed: last.seed, ticks: last.ticks } : null };
-      if (through && through.height <= tip - SETTLED && !w.waiting) seen[a] = walked[a];
+      if (through && w.began !== null) walked[a] = { tag: through.tag, you: w.you, seed: w.seed, began: w.began, spent: w.spent, n, bad: [...bad], last: last ? { tag: last.tag, from: last.from, seed: last.seed, ticks: last.ticks } : null };
+      if (through && w.began !== null && through.height <= tip - SETTLED && !w.waiting) seen[a] = walked[a];
       if (part && travellers.length % 4 === 0) part(sorted());
     }
     try { localStorage.setItem(slot, JSON.stringify(seen)); } catch {}
