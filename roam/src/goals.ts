@@ -19,4 +19,4 @@ export const newAt = (skill: number, level: number) => LADDER[skill].filter(([l]
 export const rareShown = (rare: number, n: number) => rare || ((globalThis as any).fathomShow?.capes ? [1, 2, 4, 8, 16, 31, 9, 20][n % 8] : 0);
 const nth = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 10 < 4 && (n % 100 < 11 || n % 100 > 13) ? n % 10 : 0]}`;
 // the rare things someone carries, each with which one it was (`order`: for each, theirs was the how-manyth found; 0: not known yet)
-export const raresOf = (rare: number, order: number[] = []) => RARES.map((r, i) => rare >> i & 1 ? `${r.name}${order[i] ? `, the ${order[i] === 1 ? "first" : nth(order[i])} found` : ""}` : "").filter(Boolean);
+export const raresOf = (rare: number, order: number[] = []) => RARES.map((r, i) => rare >> i & 1 ? `${r.name}${order[i] ? ` (the ${order[i] === 1 ? "first" : nth(order[i])} found)` : ""}` : "").filter(Boolean);
