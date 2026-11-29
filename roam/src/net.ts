@@ -18,7 +18,8 @@ const SETTLED = 30;
 export type Note = { by: string; camp: number; text: string; time: number; pending: boolean };
 export type Traveller = { addr: string; you: S.Player; time: number; saves: number; last: Journey | null };
 export type Island = { travellers: Traveller[]; notes: Note[] };
-export const totalLevel = (p: S.Player) => S.levelOf(p.xp[0]) + S.levelOf(p.xp[1]) + S.levelOf(p.xp[2]);
+export const totalLevel = (p: S.Player) => p.xp.reduce((n, x) => n + S.levelOf(x), 0);
+const allXp = (p: S.Player) => p.xp.reduce((n, x) => n + x, 0);
 type Seen = Record<string, { tag: string; you: S.Player; seed: string; began: number; spent: number; n: number; bad?: string[]; last: { tag: string; from: S.Player; seed: string; ticks: number } | null }>;
 
 // everyone else's saves are played again off to one side (checker.ts, as a worker), so the game never
@@ -60,7 +61,7 @@ export function makeNet(net: any, addr: string) {
   }
   // everyone: checked, newest first for the checking so the people most likely to be met come up soonest.
   // `part`: told what's been found so far, every few travellers, so there's something to show early
-  const slot = `roam.seen2.${net.node}`, walked: Seen = {};   // what this visit has already checked, settled or not
+  const slot = `roam.seen3.${net.node}`, walked: Seen = {};   // what this visit has already checked, settled or not
   async function island(part?: (so: Island) => void): Promise<Island> {
     const { tip, by } = await read();
     let seen: Seen = {}; try { seen = JSON.parse(localStorage.getItem(slot) ?? "{}") ?? {}; } catch {}
@@ -68,7 +69,7 @@ export function makeNet(net: any, addr: string) {
     // (played here, each save is followed by a breath, so the game gets its turn; played aside, there's no need)
     const rest = () => helper ? Promise.resolve() : new Promise<void>(r => setTimeout(r, 0));
     const sorted = (): Island => ({
-      travellers: [...travellers].sort((x, y) => totalLevel(y.you) - totalLevel(x.you) || (y.you.xp[0] + y.you.xp[1] + y.you.xp[2]) - (x.you.xp[0] + x.you.xp[1] + x.you.xp[2]) || (x.addr < y.addr ? -1 : 1)),
+      travellers: [...travellers].sort((x, y) => totalLevel(y.you) - totalLevel(x.you) || allXp(y.you) - allXp(x.you) || (x.addr < y.addr ? -1 : 1)),
       notes: [...notes].sort((x, y) => (y.pending ? 1e15 : y.time) - (x.pending ? 1e15 : x.time)),
     });
     const order = [...by].sort((a, b) => b[1][b[1].length - 1].height - a[1][a[1].length - 1].height);

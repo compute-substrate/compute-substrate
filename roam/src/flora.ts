@@ -175,6 +175,25 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     if (dirty) { herbs.instanceMatrix.needsUpdate = true; blooms.instanceMatrix.needsUpdate = true; }
   }
 
+  // ── ore: a knot of dark rock at the foot of the cliff with bright metal showing in it; dull once it's
+  // been worked out, until it shows again ──
+  const veinRockG = mergeGeometries([[0, 0.2, 0, 0.42], [0.3, 0.12, 0.08, 0.3], [-0.28, 0.1, -0.05, 0.27], [0.05, 0.42, -0.12, 0.26]].map(([x, y, z, r], k) => part(new THREE.DodecahedronGeometry(r, 0).rotateY(k * 1.3).rotateX(k * 0.7).translate(x, y, z), "#4f4a47", "#7d766f", 0, 0.6, 0.1)));
+  const veinOreG = mergeGeometries([[0.12, 0.34, 0.3, 0.11], [-0.16, 0.22, 0.27, 0.085], [0.3, 0.16, 0.26, 0.07], [-0.02, 0.5, 0.14, 0.075], [-0.3, 0.14, 0.14, 0.06], [0.2, 0.52, 0.02, 0.055]].map(([x, y, z, r], k) => new THREE.OctahedronGeometry(r, 0).rotateY(k).rotateZ(k * 0.9).translate(x, y, z)));
+  const veinOreM = enhance(new THREE.MeshStandardMaterial({ color: "#ffd9a0", emissive: "#ff8a2e", emissiveIntensity: 1.25, metalness: 0.5, roughness: 0.3, flatShading: true }), { clouds: true });
+  const veinRock = new THREE.InstancedMesh(veinRockG, plain(), Math.max(1, w.veins.length)), veinOre = new THREE.InstancedMesh(veinOreG, veinOreM, Math.max(1, w.veins.length));
+  const veinM = w.veins.map(v => {
+    const c = tileCentre(v.x, v.y), x = c.x + v.fx * 0.5, z = c.y + v.fy * 0.5, k = v.rich ? 1.55 : 1.15;
+    o.position.set(x, Math.min(heightAt(x, z), heightAt(c.x + v.fx, c.y + v.fy) + 0.25) - 0.08, z); o.rotation.set(0, Math.atan2(v.fx, v.fy), 0); o.scale.setScalar(k); o.updateMatrix(); return o.matrix.clone();
+  });
+  veinM.forEach((m, i) => { veinRock.setMatrixAt(i, m); veinOre.setMatrixAt(i, m); });
+  veinRock.count = veinOre.count = w.veins.length; veinRock.castShadow = veinRock.receiveShadow = true; veinRock.name = veinOre.name = "veins"; scene.add(veinRock, veinOre);
+  const spent = new Uint8Array(w.veins.length), veinAt = (i: number) => new THREE.Vector3().setFromMatrixPosition(veinM[i]);
+  function veinState(s: S.Session) {
+    let dirty = false;
+    for (let i = 0; i < w.veins.length; i++) { const gone = s.veinBack[i] > s.tick ? 1 : 0; if (gone === spent[i]) continue; spent[i] = gone; dirty = true; veinOre.setMatrixAt(i, gone ? zero : veinM[i]); }
+    if (dirty) veinOre.instanceMatrix.needsUpdate = true;
+  }
+
   // ── the old stones: on the high rock, lines of light cut into them ──
   const stoneG = part(new THREE.CylinderGeometry(0.3, 0.44, 2.7, 6).translate(0, 1.2, 0), "#4d4a48", "#8e8a86", 0, 2.6, 0.1);
   const runeM = new THREE.MeshBasicMaterial({ color: new THREE.Color("#7fe9ff").multiplyScalar(2.2) });
@@ -200,7 +219,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
 
   const q = new THREE.Quaternion(), ax = new THREE.Vector3(), mm = new THREE.Matrix4();
   function update(t: number, s: S.Session | null) {
-    if (s) { treeState(s); herbState(s); }
+    if (s) { treeState(s); herbState(s); veinState(s); }
     bloomM.emissiveIntensity = 1.5 + Math.sin(t * 2.2) * 0.5;
     runeM.color.set("#7fe9ff").multiplyScalar(1.7 + Math.sin(t * 0.9) * 0.7);
     // shudders
@@ -222,9 +241,9 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
       if (a > 2.2) { scene.remove(f.g); falling.splice(k, 1); }
     }
   }
-  const pick = [...KINDS.map(k => meshes[k]), herbs, blooms];
+  const pick = [...KINDS.map(k => meshes[k]), herbs, blooms, veinRock, veinOre];
   // which tree a tapped mesh and instance is
   const treeOf = (obj: THREE.Object3D, instance: number) => (obj.userData.ids as number[])[instance];
   const crown = (i: number) => base[i].p.clone().setY(base[i].p.y + 1.7 * base[i].s.y);
-  return { update, fell, shake, setGrass, pick, treeOf, crown, isFelled: (i: number) => !!felled[i] };
+  return { update, fell, shake, setGrass, pick, treeOf, crown, veinAt, isFelled: (i: number) => !!felled[i] };
 }

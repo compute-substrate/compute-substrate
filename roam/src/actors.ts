@@ -20,7 +20,7 @@ const WHITE = new THREE.Color("#ffffff");
 //   beat: for chopping and fighting, how far through the stroke you are (1 is the moment it lands)
 //   perch: sat down already, on the ground (0) or on something as high as a log (1)
 //   settle: sit down now (resting, and not waiting to see whether you'll stay)
-export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean };
+export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick" | "mine"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean };
 // the colour someone wears: their cape, their hat band, their feather
 export const capeOf = (key: string) => hsl((hue(key, 7) % 360) / 360, 0.58, 0.44);
 // `ghost`: see-through, so it can be faded in and out, and casting no shadow (someone's echo)
@@ -29,14 +29,15 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const skin = [hsl(0.07, 0.5, 0.74), hsl(0.065, 0.45, 0.62), hsl(0.06, 0.4, 0.46), hsl(0.05, 0.38, 0.33)][hue(key, 3) % 4];
   const hair = [hsl(0.07, 0.45, 0.18), hsl(0.08, 0.5, 0.32), hsl(0.11, 0.6, 0.6), hsl(0, 0, 0.1), hsl(0.03, 0.6, 0.38), hsl(0, 0, 0.78)][hue(key, 5) % 6];
   const M = { tunic: std(cloth), dark: std(cloth.clone().multiplyScalar(0.7)), cape: std(capeC, { side: THREE.DoubleSide }), capeIn: std(capeC.clone().multiplyScalar(0.6)), skin: std(skin, { roughness: 0.65 }), hair: std(hair), legs: std("#3b4050"),
-    leather: std("#4a3324"), hat: std(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5]), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: std("#1d1a22", { roughness: 0.3 }) };
+    leather: std("#4a3324"), hat: std(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5]), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), blade: std("#8f9298", { metalness: 0.7, roughness: 0.3 }), tool: std("#8f9298", { metalness: 0.7, roughness: 0.34 }), hide: std("#7a5536", { roughness: 0.95 }), fur: std("#3d2a1d", { roughness: 1 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: std("#1d1a22", { roughness: 0.3 }) };
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const leg = (x: number) => grp(x, 0.46, 0, mesh(new THREE.CapsuleGeometry(0.066, 0.24, 3, 7), M.legs, 0, -0.19, 0), mesh(new THREE.BoxGeometry(0.135, 0.13, 0.21), M.leather, 0, -0.395, 0.03));
   const legL = leg(-0.088), legR = leg(0.088);
   // tools: in the hand when they're in use, on the back and the belt when they're not
-  const axeShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.56, 6), M.wood, 0, 0.19, 0), mesh(new THREE.BoxGeometry(0.035, 0.15, 0.17), M.steel, 0, 0.4, 0.085), mesh(new THREE.BoxGeometry(0.045, 0.09, 0.05), M.leather, 0, 0.4, -0.02));
-  const swordShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 6), M.leather, 0, 0.01, 0), mesh(new THREE.BoxGeometry(0.15, 0.03, 0.045), M.gold, 0, 0.09, 0), mesh(new THREE.BoxGeometry(0.045, 0.56, 0.016), M.steel, 0, 0.385, 0), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.gold, 0, -0.07, 0));
-  const axe = axeShape(), sword = swordShape(), hand = grp(0, -0.31, 0.02, axe, sword); hand.rotation.x = Math.PI / 2;
+  const axeShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.56, 6), M.wood, 0, 0.19, 0), mesh(new THREE.BoxGeometry(0.035, 0.15, 0.17), M.tool, 0, 0.4, 0.085), mesh(new THREE.BoxGeometry(0.045, 0.09, 0.05), M.leather, 0, 0.4, -0.02));
+  const swordShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 6), M.leather, 0, 0.01, 0), mesh(new THREE.BoxGeometry(0.15, 0.03, 0.045), M.gold, 0, 0.09, 0), mesh(new THREE.BoxGeometry(0.045, 0.56, 0.016), M.blade, 0, 0.385, 0), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.gold, 0, -0.07, 0));
+  const pickShape = () => { const tip = (z: number, r: number) => { const m = mesh(new THREE.ConeGeometry(0.028, 0.2, 4), M.tool, 0, 0.43, z); m.rotation.x = r; return m; }; return grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.58, 6), M.wood, 0, 0.19, 0), mesh(new THREE.BoxGeometry(0.045, 0.06, 0.16), M.tool, 0, 0.46, 0), tip(0.16, 1.95), tip(-0.16, -1.95)); };
+  const axe = axeShape(), sword = swordShape(), pickaxe = pickShape(), hand = grp(0, -0.31, 0.02, axe, sword, pickaxe); hand.rotation.x = Math.PI / 2;
   const arm = (x: number, ...held: THREE.Object3D[]) => grp(x, 0.36, 0, mesh(new THREE.CapsuleGeometry(0.052, 0.2, 3, 7), M.tunic, 0, -0.14, 0), mesh(new THREE.IcosahedronGeometry(0.052, 1), M.skin, 0, -0.31, 0), ...held);
   const armL = arm(-0.205), armR = arm(0.205, hand);
   const swordBack = swordShape(); swordBack.position.set(0.02, 0.1, -0.17); swordBack.rotation.set(0, 0, 2.5);
@@ -56,8 +57,23 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.42, 8), M.tunic, 0, 0.2, 0), mesh(new THREE.CylinderGeometry(0.203, 0.207, 0.055, 8), M.leather, 0, 0.07, 0), mesh(new THREE.BoxGeometry(0.06, 0.06, 0.02), M.gold, 0, 0.07, 0.2),
     mesh(new THREE.CylinderGeometry(0.105, 0.16, 0.07, 8), M.cape, 0, 0.415, 0), mesh(new THREE.CylinderGeometry(0.205, 0.235, 0.12, 8, 1, true), M.dark, 0, -0.04, 0),
     mesh(new THREE.BoxGeometry(0.13, 0.13, 0.07), M.leather, 0.2, 0.02, 0.02), armL, armR, head, cape, swordBack, axeBelt);
+  // armour: a vest, then a coat's skirt, then studs and shoulders, then a fur mantle, as it gets better
+  const vest = mesh(new THREE.CylinderGeometry(0.162, 0.212, 0.34, 8), M.hide, 0, 0.21, 0), skirt = mesh(new THREE.CylinderGeometry(0.214, 0.262, 0.2, 8, 1, true), M.hide, 0, -0.06, 0);
+  const studs = grp(0, 0, 0, ...[-0.09, 0, 0.09].map(x => mesh(new THREE.IcosahedronGeometry(0.022, 0), M.tool, x, 0.3, 0.17 - Math.abs(x) * 0.25)), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, -0.215, 0.39, 0), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, 0.215, 0.39, 0));
+  const mantle = mesh(new THREE.TorusGeometry(0.17, 0.075, 5, 9).rotateX(Math.PI / 2), M.fur, 0, 0.4, -0.01);
+  torso.add(vest, skirt, studs, mantle);
   body.add(legL, legR, torso);
   root.scale.setScalar(1.18);
+  // what they carry and wear, as good as it's been made: [blade, tools, armour], each 0..4
+  const METAL = ["#8f9298", "#c98146", "#b3bac4", "#e9eff6", "#bfe6ff"];
+  let worn = "";
+  function wear(g: number[]) {
+    const k = g.join(""); if (k === worn) return; worn = k;
+    M.blade.color.set(METAL[g[0]] ?? METAL[0]); M.blade.emissive.set(g[0] >= 4 ? "#3a9cff" : "#000000"); M.blade.emissiveIntensity = 0.7;
+    M.tool.color.set(METAL[g[1]] ?? METAL[0]); M.tool.emissive.set(g[1] >= 4 ? "#3a9cff" : "#000000"); M.tool.emissiveIntensity = 0.5;
+    vest.visible = g[2] >= 1; skirt.visible = g[2] >= 2; studs.visible = g[2] >= 3; mantle.visible = g[2] >= 4;
+  }
+  wear([0, 0, 0]);
   if (o.ghost) { for (const m of Object.values(M)) m.transparent = true; root.traverse(x => { x.castShadow = false; }); }
   // how much of them shows (anyone solid is simply there or not)
   const fade = (v: number) => { root.visible = v > (o.ghost ? 0.02 : 0.5); if (o.ghost) for (const m of Object.values(M)) m.opacity = v; };
@@ -69,8 +85,8 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   let phase = 0, face = 0, lastStep = 0, sit = 0, idleFor = 0;
   function animate(d: Doing, now: number, dt: number, onStep?: () => void) {
     face = turn(face, d.heading, Math.min(1, dt * 13)); root.rotation.y = face;
-    const busy = d.action === "chop" || d.action === "fight";
-    axe.visible = d.action === "chop" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
+    const busy = d.action === "chop" || d.action === "fight" || d.action === "mine";
+    axe.visible = d.action === "chop" && !d.moving; pickaxe.visible = d.action === "mine" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
     idleFor = d.moving || busy ? 0 : idleFor + dt;
     if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && (idleFor > 1.4 || d.settle) ? 1 : 0) - sit) * Math.min(1, dt * 5);
     const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), cheer = now - d.cheerAt < 1.1 ? Math.sin(((now - d.cheerAt) / 1.1) * Math.PI) : 0, pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
@@ -81,7 +97,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
       T.legL = sw * 0.9; T.legR = -sw * 0.9; T.aLx = -sw * 0.75; T.aRx = sw * 0.75; T.aLz = 0.14; T.aRz = -0.14;
       T.tx = 0.13; T.ty = sw * 0.14; T.hx = -0.06; T.by = Math.abs(Math.cos(phase)) * 0.055 - 0.015; T.cape = 0.62 + Math.sin(phase * 2) * 0.1;
       const step = Math.floor(phase / Math.PI); if (step !== lastStep) { lastStep = step; onStep?.(); }
-    } else if (d.action === "chop") {
+    } else if (d.action === "chop" || d.action === "mine") {
       // back over the shoulder, then down hard; the stroke lands as beat reaches 1
       const p = d.beat, raise = ease((p - 0.42) / 0.46), strike = ease((p - 0.9) / 0.1), after = 1 - ease(p / 0.24);
       const a = p < 0.42 ? -0.45 + 0.55 * after : -0.45 - 2.35 * raise + 2.9 * strike;
@@ -112,7 +128,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     body.position.set(0, J.by, J.bz); body.rotation.x = J.bx;
     capes.forEach((c, i) => { c.rotation.x = J.cape * (i === 0 ? 1 : 0.55) + Math.sin(now * 5 + i * 1.3) * 0.04 * (1 + J.cape * 2); });
   }
-  return { root, animate, fade, dispose };
+  return { root, animate, fade, dispose, wear };
 }
 
 // ── creatures ──

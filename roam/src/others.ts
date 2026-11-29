@@ -46,6 +46,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
       let x = all.get(t.addr);
       if (!x) { x = { t, rest: figure(t.addr, false), echo: null, seat: null, s: null, ev: 0, tag: "", first: 0, span: 0, round: PAUSE, off: hashOf(t.addr) % 86400 }; all.set(t.addr, x); journey(x); }
       x.t = t; if ((t.last?.tag ?? "") !== x.tag) journey(x);
+      x.rest.fig.wear(t.you.gear);
       const walks = walkers.has(t.addr) && !!t.last;
       if (walks && !x.echo) x.echo = figure(t.addr, true); else if (!walks && x.echo) { drop(x.echo); x.echo = null; x.s = null; }
     }
@@ -81,13 +82,13 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
         spare -= run(x, tick + 1, Math.max(spare, 4), tick + 1 - x.s.tick <= 3 ? clock : undefined);
         if (x.s.tick === tick + 1) {
           const es = x.s, p = toWorld(es.px + (es.x - es.px) * a, es.py + (es.y - es.py) * a), moving = es.x !== es.px || es.y !== es.py;
-          e.at.set(p.x, heightAt(p.x, p.y), p.y);
+          e.at.set(p.x, heightAt(p.x, p.y), p.y); e.fig.wear(es.you.gear);
           d.moving = moving; d.resting = S.atCamp(es) >= 0; d.action = "idle"; d.beat = 1;
           if (moving) d.heading = Math.atan2(es.x - es.px, es.y - es.py);
           if (es.task && !moving) {
             const [gx, gy, reach] = S.targetOf(es, es.task), g = toWorld(gx, gy);
             d.heading = Math.atan2(g.x - p.x, g.y - p.y);
-            if ((gx - es.x) ** 2 + (gy - es.y) ** 2 <= (reach * 1.05) ** 2) { d.action = es.task.kind; d.beat = es.task.kind === "chop" ? ((es.work % 36) + a) / 36 : es.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (es.cool - a) / 14)) : 1; }
+            if ((gx - es.x) ** 2 + (gy - es.y) ** 2 <= (reach * 1.05) ** 2) { d.action = es.task.kind; d.beat = es.task.kind === "chop" || es.task.kind === "mine" ? ((es.work % S.strokeOf(es.you)) + a) / S.strokeOf(es.you) : es.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (es.cool - a) / 14)) : 1; }
           }
           want = Math.min(1, (at - PAUSE) / 1.5, (round - at) / 1.5) * 0.58;
         }

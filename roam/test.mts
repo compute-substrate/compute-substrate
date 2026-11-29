@@ -83,6 +83,40 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(felled && on && held && home && s.treeBack[i] <= s.tick, "stand on a stump as long as you like: it grows back once you've walked off, never around you");
 }
 
+// the rest of the loop: ore from the rock, things made at a fire, tonics, and giving to a camp
+{
+  const s = S.start({ ...S.NEW_PLAYER, xp: [0, 0, 0, 0], gear: [0, 0, 0], gave: [0, 0, 0, 0, 0] }, seed), c = w.camps[0], px = s.x / S.U, py = s.y / S.U;
+  const vi = w.veins.map((v, i) => ({ i, d: (v.x - px) ** 2 + (v.y - py) ** 2 })).filter(v => v.d > 30).sort((a, b) => a.d - b.d)[0].i, id = S.idOf.vein(s, vi);
+  for (let k = 0; k < 40000 && s.you.ore < 8; k++) { S.step(s, s.task || s.veinBack[vi] > s.tick ? [] : [{ t: s.tick, k: "on", id }]); s.fx.length = 0; }
+  ok(w.veins.length > 30 && s.you.ore >= 8 && S.levelOf(s.you.xp[2]) > 1, `tap a vein and you walk to the rock and mine it (${w.veins.length} veins on the island; 8 ore in ${(s.tick / S.TPS / 60).toFixed(1)} minutes)`);
+  // nothing's made away from a fire, or without what it takes
+  s.you.logs = 4;
+  S.step(s, [{ t: s.tick, k: "make", what: 0 }]);
+  const away = s.you.gear[0] === 0 && S.atCamp(s) < 0;
+  S.step(s, [{ t: s.tick, k: "to", x: c.x, y: c.y + 1 }]);
+  for (let k = 0; k < 3000 && (s.path.length || S.atCamp(s) < 0); k++) S.step(s, []);
+  S.step(s, [{ t: s.tick, k: "make", what: 1 }]);   // tools want 6 logs: there are 4
+  const short = s.you.gear[1] === 0;
+  S.step(s, [{ t: s.tick, k: "make", what: 0 }]);
+  ok(away && short && s.you.gear[0] === 1 && s.you.ore === 0 && s.you.logs === 0, "a blade is made at a fire from what you carry, and only there, and only if you carry enough");
+  // herbs into a tonic; drunk by itself when a fight's going badly
+  s.you.herbs = 5; S.step(s, [{ t: s.tick, k: "make", what: 3 }, { t: s.tick, k: "make", what: 3 }, { t: s.tick, k: "make", what: 3 }]);
+  ok(s.you.tonics === 2 && s.you.herbs === 1, "two herbs make a tonic");
+  // giving: what you carry, to the camp you're at, counted by what it's worth
+  s.you.logs = 30; s.you.hides = 2;
+  S.step(s, [{ t: s.tick, k: "give", what: 0, n: 20 }, { t: s.tick, k: "give", what: 3, n: 50 }]);
+  ok(s.you.logs === 10 && s.you.hides === 0 && s.you.gave[0] === 26 && S.campStage(59) === 0 && S.campStage(60) === 1 && S.campStage(1e6) === 4, "what's given to a camp leaves your pack and is counted to that camp (no more than you carry)");
+  const far = S.start({ ...structuredClone(s.you), hp: 3 }, seed); far.x = far.px = 20 * S.U; far.y = far.py = 20 * S.U;
+  S.step(far, []);
+  ok(far.you.tonics === 1 && far.you.hp > 3, "hurt and away from a fire, you drink a tonic without being told");
+  const evs: S.Ev[] = [{ t: 3, k: "make", what: 2 }, { t: 9, k: "give", what: 1, n: 1234 }, { t: 9, k: "on", id: S.idOf.vein(s, w.veins.length - 1) }];
+  ok(JSON.stringify(decode(encode(evs))) === JSON.stringify(evs) && JSON.stringify(S.unpackPlayer(S.packPlayer(s.you))) === JSON.stringify(s.you), "making, giving and all you carry survive being written down");
+  // a better blade and armour tell in a fight: a wolf that sees off a newcomer falls to someone kitted out
+  const duel = (gear: [number, number, number], sd: string) => { const d = S.start({ ...S.NEW_PLAYER, gear, xp: [0, 0, 0, 0], gave: [0, 0, 0, 0, 0] }, sd), wolf = d.foes.find(f => f.kind === "wolf" && !d.foes.some(g => g !== f && Math.abs(g.x - f.x) + Math.abs(g.y - f.y) < 10 * S.U))!; d.you.hp = S.maxHp(d.you); d.x = d.px = wolf.x + 300; d.y = d.py = wolf.y; S.step(d, [{ t: 0, k: "on", id: wolf.id }]); for (let k = 0; k < 1500 && !wolf.dead && !d.deaths; k++) S.step(d, []); return !!wolf.dead && !d.deaths ? 1 : 0; };
+  const seeds = ["11", "22", "33", "44", "55", "66", "77", "88"].map(x => x.repeat(32)), bare = seeds.reduce((n, sd) => n + duel([0, 0, 0], sd), 0), kitted = seeds.reduce((n, sd) => n + duel([2, 0, 2], sd), 0);
+  ok(bare <= 3 && kitted === seeds.length, `a wolf mostly sees off a newcomer (${bare} of ${seeds.length} won); with an iron blade and a hide coat it loses every time`);
+}
+
 // a traveller's saves make a chain anyone can walk; notes ride along in them
 {
   // blocks two minutes apart

@@ -71,6 +71,11 @@ const IC = {
   herb: `<svg viewBox="0 0 20 20"><path d="M10 18V9" stroke="#5aa552" stroke-width="2" stroke-linecap="round"/><path d="M10 12C5 12 3 9 3 6c4 0 7 2 7 6zM10 10c0-4 3-6 7-6 0 3-2 6-7 6z" fill="#6fbf5f"/><circle cx="10" cy="5" r="2.4" fill="#c79bff"/></svg>`,
   hide: `<svg viewBox="0 0 20 20"><path d="M5 3l2 2h6l2-2 2 3-2 3 1 6-3 2-3-1-3 1-3-2 1-6-2-3z" fill="#b98f62"/></svg>`,
   pen: `<svg viewBox="0 0 20 20"><path d="M3 17l1-4.2L13.8 3l3.2 3.2L7.2 16z" fill="currentColor"/></svg>`,
+  pick: `<svg viewBox="0 0 20 20"><path d="M5 17L12 7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5.5 5.6c4-2.7 8.6-2.1 11.2 1.4-3.1-1-6.6-.6-9.6 1.2z" fill="currentColor"/></svg>`,
+  ore: `<svg viewBox="0 0 20 20"><path d="M3 13l3-7 5-2 5 3 1 6-4 4H6z" fill="#7b756f"/><path d="M8 8l2.2 1.8-1.6 2.6L7 11zM12.6 9.4l2 1.1-1 2.4z" fill="#ffb24a"/></svg>`,
+  tonic: `<svg viewBox="0 0 20 20"><path d="M8 2h4v1.5h-.7v3.2l3.6 6.3A2.8 2.8 0 0 1 12.5 17h-5a2.8 2.8 0 0 1-2.4-4l3.6-6.3V3.5H8z" fill="#d6ecdf"/><path d="M6.7 12.2h6.6l1 1.8a1.7 1.7 0 0 1-1.5 2.5H7.2A1.7 1.7 0 0 1 5.7 14z" fill="#4fbf78"/></svg>`,
+  shield: `<svg viewBox="0 0 20 20"><path d="M10 2l6 2v5c0 4-2.6 7-6 9-3.4-2-6-5-6-9V4z" fill="currentColor"/></svg>`,
+  flame: `<svg viewBox="0 0 20 20"><path d="M10 2c.5 3-3.5 4.5-3.5 8.5 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="#ffab3d"/></svg>`,
   sword: `<svg viewBox="0 0 20 20"><path d="M15.5 2.5l2 2-8 8-2.2.2.2-2.2z" fill="currentColor"/><path d="M5 11l4 4M4.5 15.5l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
   axe: `<svg viewBox="0 0 20 20"><path d="M5 17L13 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10.5 3c4-.6 7 2 7 5.6l-5.2-1.2z" fill="currentColor"/></svg>`,
   leaf: `<svg viewBox="0 0 20 20"><path d="M4 16C4 8 9.5 4 16.5 4c0 7-3.6 12.6-12.5 12z" fill="currentColor"/><path d="M4 16l7-7" stroke="#0008" stroke-width="1.2" stroke-linecap="round"/></svg>`,
@@ -90,7 +95,7 @@ let playing = false, saving = false, clock = 0, alpha = 0;
 let firstJourney = false, warned = 0;
 const FIRST = GRACE * S.TPS;
 const prev = new Map<number, [number, number]>();
-const liveKey = () => `roam.live.${mine}`;
+const liveKey = () => `roam.live2.${mine}`;
 const at3 = (sx: number, sy: number, up = 0) => { const p = toWorld(sx, sy); return new THREE.Vector3(p.x, heightAt(p.x, p.y) + up, p.y); };
 const youAt = (a = 1) => at3(s!.px + (s!.x - s!.px) * a, s!.py + (s!.y - s!.py) * a);
 const doing: Doing = { moving: false, action: "idle", beat: 1, swings: 0, pickAt: -10, hurtAt: -10, cheerAt: -10, resting: false, heading: 0 };
@@ -144,7 +149,24 @@ function effect(f: S.Fx) {
   }
   else if (f.kind === "fall") fallen();
   else if (f.kind === "log") { float(youAt().setY(youAt().y + 1.9), `${IC.log}<b>+1</b>`, "gain", 1.4); audio.log(); bump("logs"); }
-  else if (f.kind === "herb") { doing.pickAt = clock; float(youAt().setY(youAt().y + 1.9), `${IC.herb}<b>+1</b>`, "gain", 1.4); fx.sparks(youAt().setY(youAt().y + 0.4), { n: 12, colors: ["#d7b2ff", "#ffffff"], speed: 1.2, up: 2.4, size: 0.11, life: 0.8, gravity: 2, glow: 2.2 }); audio.pick(); bump("herbs"); }
+  else if (f.kind === "herb") { doing.pickAt = clock; float(youAt().setY(youAt().y + 1.9), `${IC.herb}<b>+${f.n ?? 1}</b>`, "gain", 1.4); fx.sparks(youAt().setY(youAt().y + 0.4), { n: 12, colors: ["#d7b2ff", "#ffffff"], speed: 1.2, up: 2.4, size: 0.11, life: 0.8, gravity: 2, glow: 2.2 }); audio.pick(); bump("herbs"); }
+  else if (f.kind === "mine") { const at = mid(0.55); fx.sparks(at, { n: 7, colors: ["#ffd9a0", "#ffffff", "#ff9a3c"], speed: 2.6, up: 2.2, size: 0.1, life: 0.35, glow: 2.6 }); fx.bits(at, { n: 5, colors: ["#6f6a66", "#8d8880", "#4f4a47"], speed: 2, up: 2, size: 0.08, life: 0.6 }); audio.mine(); fx.shake(0.07); }
+  else if (f.kind === "ore") { float(youAt().setY(youAt().y + 1.9), `${IC.ore}<b>+1</b>`, "gain", 1.4); audio.ore(); bump("ore"); }
+  else if (f.kind === "spent") { fx.bits(mid(0.4), { n: 18, colors: ["#6f6a66", "#8d8880", "#4f4a47"], speed: 2.2, up: 1.6, size: 0.13, life: 0.9, spread: 0.6 }); audio.spent(); }
+  else if (f.kind === "made") {
+    const at = youAt().setY(youAt().y + 1);
+    fx.sparks(at, { n: 16, colors: ["#ffe9a8", "#ffffff", "#ffb85a"], speed: 1.6, up: 2.6, size: 0.12, life: 0.9, gravity: 1.5, glow: 2.4 });
+    if (f.n === 3) { float(youAt().setY(youAt().y + 1.9), `${IC.tonic}<b>+1</b>`, "gain", 1.4); audio.brewed(); bump("tonics"); }
+    else { doing.cheerAt = clock; toast(S.GEAR[f.n ?? 0].steps[ss.you.gear[f.n ?? 0]], "Made"); audio.made(); }
+    drawCamp();
+  }
+  else if (f.kind === "gave") {
+    const c = S.atCamp(ss), fire = c >= 0 ? camps.at[c].clone().setY(camps.at[c].y + 0.5) : youAt();
+    float(fire.clone().setY(fire.y + 1.2), `${IC.flame}<b>+${f.n}</b>`, "gain", 1.6);
+    fx.sparks(fire, { n: 22, colors: ["#ffb35a", "#ffe9a8", "#ff7a2e"], speed: 1.4, up: 3.4, size: 0.12, life: 1.2, gravity: 0.6, glow: 2.6 });
+    audio.gave(); syncCamps(); drawCamp();
+  }
+  else if (f.kind === "drink") { float(youAt().setY(youAt().y + 1.9), `${IC.tonic}`, "gain", 1.2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 14, colors: ["#8ff0b0", "#ffffff"], speed: 1, up: 2.2, size: 0.11, life: 0.9, gravity: 1, glow: 2 }); audio.drink(); bump("tonics"); }
   else if (f.kind === "level") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(f.text ?? ""); audio.level(); }
   else if (f.kind === "heal") { fx.sparks(youAt().setY(youAt().y + 0.6), { n: 10, colors: ["#b6f0a8", "#ffffff"], speed: 0.8, up: 2, size: 0.1, life: 0.9, gravity: 1, glow: 1.8 }); audio.rested(); }
   hud();
@@ -197,6 +219,7 @@ function pick(cx: number, cy: number): { id: number | null; tx: number; ty: numb
     if (o?.userData.foe !== undefined) { if (!s.foes[o.userData.foe].dead) return { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); if (s.treeBack[i] <= s.tick) return { id: S.idOf.tree(s, i), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "herbs" && h.instanceId !== undefined) return { id: S.idOf.herb(s, h.instanceId), tx: 0, ty: 0 };
+    if (h.object.name === "veins" && h.instanceId !== undefined) { if (s.veinBack[h.instanceId] <= s.tick) return { id: S.idOf.vein(s, h.instanceId), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "land") {
       const tx = Math.floor(h.point.x + S.W / 2), ty = Math.floor(h.point.z + S.H / 2);
       // a tap on a camp means: go and stand by the fire
@@ -223,7 +246,7 @@ canvas.addEventListener("pointerup", e => {
   const a = pick(e.clientX, e.clientY); if (!a) return;
   audio.tap();
   if (a.who) showWho(a.who, !!a.echo);
-  else if (a.board !== undefined) openIsland("notes");
+  else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
 });
@@ -236,6 +259,11 @@ const LORE = [
   "Fires keep you safe. Nothing follows you into their light.",
   "The figures by the fires are other travellers, resting where they last saved.",
   "Old trees give more wood before they fall.",
+  "Ore shows as bright metal in the rock. Tap it to mine it.",
+  "At a fire you can make a better blade, better tools, and armour, from what you carry.",
+  "Brew tonics from herbs at a fire. You drink one by yourself when a fight goes badly.",
+  "What travellers give to a fire builds its camp: a woodpile, a shelter, lanterns, a cabin.",
+  "A camp's pennant flies the colour of whoever has given it the most.",
   "Bears roam the far edges of the island. Come back stronger.",
   "A note pinned at a fire stays there for whoever comes by.",
   "Wolves are quick. If a fight turns, run for a fire.",
@@ -256,10 +284,13 @@ function news(): string[] {
   const rests: string[] = [];
   for (const t of [...them].sort((x, y) => y.time - x.time).slice(0, 4)) {
     rests.push(`${esc(pretty(t.addr))} rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.`);
-    const l = t.last, i = l ? ([0, 1, 2] as const).find(k => S.levelOf(l.you.xp[k]) > S.levelOf(l.from.xp[k])) : undefined;
+    const l = t.last, i = l ? SKILL_IX.find(k => S.levelOf(l.you.xp[k]) > S.levelOf(l.from.xp[k])) : undefined;
     if (l && i !== undefined) rests.push(`${esc(pretty(t.addr))} reached ${S.SKILLS[i]} ${S.levelOf(l.you.xp[i])}.`);
+    const k = l ? [0, 1, 2].find(k => l.you.gear[k] > l.from.gear[k]) : undefined;
+    if (l && k !== undefined) rests.push(`${esc(pretty(t.addr))} made ${k === 1 ? "" : /^[AEIOU]/.test(S.GEAR[k].steps[l.you.gear[k]]) ? "an " : "a "}${S.GEAR[k].steps[l.you.gear[k]].replace(/^./, c => c.toLowerCase())}.`);
   }
   for (let k = 0; k < Math.max(notes.length, rests.length); k++) { if (rests[k]) out.push(rests[k]); if (notes[k]) out.push(notes[k]); }
+  CAMP_NAMES.forEach((name, c) => { if (built[c] > 0) out.push(`${name} has ${HAS[built[c]]} now, built from what travellers gave.`); });
   if (them.length > 1) out.push(`${them.length} other travellers have rested by these fires.`);
   return out;
 }
@@ -347,9 +378,10 @@ function syncFoes(reset = false) {
 
 // ── what there is to read ──
 const RING = 2 * Math.PI * 15;
-const SKILL_ICON = [IC.sword, IC.axe, IC.leaf];
-$("skills").innerHTML = [0, 1, 2].map(i => `<div class="sk" id="sk${i}"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" stroke-dasharray="${RING}" stroke-dashoffset="${RING}" transform="rotate(-90 18 18)"/></svg><span class="ic">${SKILL_ICON[i]}</span><b>1</b></div>`).join("");
-$("bag").innerHTML = (["logs", "herbs", "hides"] as const).map(k => `<span class="it" id="it-${k}">${IC[k === "logs" ? "log" : k === "herbs" ? "herb" : "hide"]}<b>0</b></span>`).join("");
+const SKILL_ICON = [IC.sword, IC.axe, IC.pick, IC.leaf], SKILL_IX = [0, 1, 2, 3] as const;
+const BAG = ["logs", "ore", "herbs", "hides", "tonics"] as const, BAG_ICON = { logs: IC.log, ore: IC.ore, herbs: IC.herb, hides: IC.hide, tonics: IC.tonic };
+$("skills").innerHTML = SKILL_IX.map(i => `<div class="sk" id="sk${i}"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" stroke-dasharray="${RING}" stroke-dashoffset="${RING}" transform="rotate(-90 18 18)"/></svg><span class="ic">${SKILL_ICON[i]}</span><b>1</b></div>`).join("");
+$("bag").innerHTML = BAG.map(k => `<span class="it" id="it-${k}">${BAG_ICON[k]}<b>0</b></span>`).join("");
 const shown: Record<string, string> = {};
 const setText = (el: Element | null, v: string) => { if (el && el.textContent !== v) el.textContent = v; };
 function hud() {
@@ -357,21 +389,26 @@ function hud() {
   const hp = Math.max(0, s.you.hp), max = S.maxHp(s.you);
   ($("hpfill") as HTMLElement).style.width = `${hp / max * 100}%`; setText($("hpn"), String(hp));
   $("hp").classList.toggle("low", hp / max < 0.35);
-  for (const i of [0, 1, 2] as const) {
+  for (const i of SKILL_IX) {
     const xp = s.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1)), frac = l >= 99 ? 1 : (xp - a) / (b - a), el = $(`sk${i}`);
     setText(el.querySelector("b"), String(l)); (el.querySelector(".fg") as SVGElement).setAttribute("stroke-dashoffset", String(RING * (1 - frac)));
   }
-  for (const k of ["logs", "herbs", "hides"] as const) setText($(`it-${k}`).querySelector("b"), String(s.you[k]));
+  for (const k of BAG) setText($(`it-${k}`).querySelector("b"), String(s.you[k]));
+  $("it-tonics").hidden = !s.you.tonics;
   const camp = playing ? S.atCamp(s) : -1;
-  $("save").hidden = camp < 0 || !log.length; $("pin").hidden = camp < 0;
+  $("save").hidden = camp < 0 || !log.length; $("campb").hidden = camp < 0;
+  // something can be made: the camp button shows it
+  $("campb").classList.toggle("ready", camp >= 0 && [0, 1, 2, 3].some(k => S.canPay(s!.you, S.costOf(s!.you, k))));
+  if (camp < 0 && !$("camp").hidden && campOpen === wasAt) $("camp").hidden = true;
+  if (!$("camp").hidden && tabC !== "notes") drawCamp();
   // walking into a fire's light: its name, for a moment
   if (playing && camp !== wasAt) { if (camp >= 0) place(CAMP_NAMES[camp]); wasAt = camp; }
 }
 const bump = (k: string) => { const el = $(`it-${k}`); el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); };
 setInterval(hud, 500);
-function toast(text: string) {
-  const m = /^(.*) (\d+)$/.exec(text), el = $("toast");
-  el.innerHTML = m ? `<small>Level up</small><b>${m[1]} <i>${m[2]}</i></b>` : `<b>${text}</b>`;
+function toast(text: string, over = "") {
+  const m = over ? null : /^(.*) (\d+)$/.exec(text), el = $("toast");
+  el.innerHTML = m ? `<small>Level up</small><b>${m[1]} <i>${m[2]}</i></b>` : `${over ? `<small>${over}</small>` : ""}<b>${text}</b>`;
   el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
 }
 function place(name: string) { const el = $("place"); el.innerHTML = `<b>${name}</b>`; el.classList.remove("on"); void el.offsetWidth; el.classList.add("on"); }
@@ -383,9 +420,10 @@ function takeIsland(next: Island, whole: boolean) {
   if (whole && isle && isleWhole) tell(isle, next);
   isle = next; isleWhole ||= whole;
   const them = next.travellers.filter(t => t.addr !== mine);
-  others.set(them); camps.setNotes(CAMP_NAMES.map((_, i) => next.notes.filter(n => n.camp === i).length));
+  others.set(them); camps.setNotes(CAMP_NAMES.map((_, i) => next.notes.filter(n => n.camp === i).length)); syncCamps();
   setText($("count"), String(them.length)); $("count").hidden = !them.length;
   if (!$("island").hidden) drawIsland();
+  if (!$("camp").hidden) drawCamp();
 }
 async function loadIsland() {
   if (isleBusy) return; isleBusy = true;
@@ -412,7 +450,58 @@ function say(now: number) {
   saidAt = now; el.type = "button"; el.textContent = text; if (to) el.onclick = () => openIsland(to);
   $("news").appendChild(el); setTimeout(() => el.remove(), 9000);
 }
-const lv = (p: S.Player) => [0, 1, 2].map(i => `<span>${SKILL_ICON[i]}${S.levelOf(p.xp[i])}</span>`).join("");
+// ── a camp: what you can make at its fire, what's been built there and by whom, and its notes ──
+const HAS = ["a fire and a log to sit on", "a woodpile", "a shelter", "lanterns", "a cabin"], DOES = ["Hits harder, and truer", "Quicker work with the axe and the pick", "Softer blows, and more heart"], MAKE_ICON = [IC.sword, IC.axe, IC.shield, IC.tonic];
+let tabC: "make" | "build" | "notes" = "make", campOpen = 0, campDrawn = "";
+const built = [-1, -1, -1, -1, -1];
+// what each camp's been given, by everyone: the others as their saves say, you as you stand
+const givers = (c: number) => { const m = new Map<string, number>(); for (const t of isle?.travellers ?? []) if (t.addr !== mine && t.you.gave[c]) m.set(t.addr, t.you.gave[c]); const me = (s?.you ?? from).gave[c]; if (me) m.set(mine, me); return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)); };
+function syncCamps() {
+  CAMP_NAMES.forEach((name, c) => {
+    const g = givers(c), stage = S.campStage(g.reduce((n, x) => n + x[1], 0));
+    camps.setBuilt(c, stage, g.length ? capeOf(g[0][0]) : null);
+    // something new stands here: say so (not on the first look)
+    if (built[c] >= 0 && stage > built[c] && playing) { place(`${name} has ${HAS[stage]}`); audio.made(); }
+    if (isleWhole || stage > built[c]) built[c] = Math.max(built[c], stage);
+  });
+}
+const cost = (c: S.Cost, p: S.Player) => S.STUFF.filter(k => c[k]).map(k => `<i class="${p[k] >= c[k]! ? "ok" : "no"}">${BAG_ICON[k]}${c[k]}</i>`).join("");
+function drawCamp() {
+  if ($("camp").hidden || !s) return;
+  const c = campOpen, p = s.you, here = playing && S.atCamp(s) === c, el = $("campbody");
+  setText($("ct-build"), CAMP_NAMES[c]);
+  for (const t of ["make", "build", "notes"] as const) $(`ct-${t}`).classList.toggle("on", tabC === t);
+  let html = "";
+  if (tabC === "make") {
+    html = [0, 1, 2, 3].map(k => {
+      const c2 = S.costOf(p, k), name = k === 3 ? "Tonic" : S.GEAR[k].steps[Math.min(S.TOP, p.gear[k] + (c2 ? 1 : 0))];
+      const under = k === 3 ? `You carry ${p.tonics} of ${S.TONIC_MOST}. Drunk by itself when a fight goes badly` : c2 ? DOES[k] : "As good as it gets";
+      return `<div class="mk"><span class="mkic">${MAKE_ICON[k]}</span><span class="nm"><b>${name}</b><small>${under}</small></span>${c2 ? `<span class="cost">${cost(c2, p)}</span><button type="button" data-make="${k}"${here && S.canPay(p, c2) ? "" : " disabled"}>${k === 3 ? "Brew" : "Make"}</button>` : ""}</div>`;
+    }).join("") + (here ? "" : `<p class="quiet">Things are made at the fire.</p>`);
+  } else if (tabC === "build") {
+    const g = givers(c), total = g.reduce((n, x) => n + x[1], 0), stage = S.campStage(total), next = S.CAMP_AT[stage + 1];
+    html = `<div class="grow"><b>${next ? `Next: ${HAS[stage + 1]}` : "All built"}</b>${next ? `<div class="meter"><i style="width:${Math.min(100, (total - S.CAMP_AT[stage]) / (next - S.CAMP_AT[stage]) * 100)}%"></i></div><small>${total} of ${next} given</small>` : `<small>${total} given</small>`}</div>`
+      + (here ? S.STUFF.map((k, i) => p[k] ? `<div class="gv"><span class="it">${BAG_ICON[k]}<b>${p[k]}</b></span><span class="gvb">${p[k] > 5 ? `<button type="button" data-give="${i}" data-n="5">Give 5</button>` : ""}<button type="button" data-give="${i}" data-n="${p[k]}">Give ${p[k] > 5 ? "all" : p[k]}</button></span></div>` : "").join("") || `<p class="quiet">Nothing in your pack to give.</p>` : "")
+      + (g.length ? `<p class="quiet flying"><i class="cape" style="background:${capeOf(g[0][0]).getStyle()}"></i>Flying ${g[0][0] === mine ? "your" : `${esc(pretty(g[0][0]))}'s`} colours</p>` + g.slice(0, 6).map(([a, n], i) => `<button type="button" class="trav gave${a === mine ? " me" : ""}" data-who="${a}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(a).getStyle()}"></i><span class="nm"><b>${esc(pretty(a))}${a === mine ? " <em>you</em>" : ""}</b></span><b class="tot">${n}</b></button>`).join("") : `<p class="quiet">Nobody has given here yet. The pennant flies the colour of whoever gives most.</p>`);
+  } else {
+    const notes = (isle?.notes ?? []).filter(n => n.camp === c);
+    html = `<button type="button" class="leave" id="leave2"${here ? "" : " disabled"}>${IC.pen}${here ? "Leave a note here" : "Leave a note at this fire"}</button>`
+      + notes.map(n => `<div class="note${n.pending ? " coming" : ""}"><p>${esc(n.text)}</p><small><button type="button" data-who="${n.by}">${esc(pretty(n.by))}</button>, ${n.pending ? "on its way" : ago(n.time)}</small></div>`).join("") + (notes.length ? "" : `<p class="quiet">No notes here yet.</p>`);
+  }
+  // (only when it's changed: a button swapped out from under a finger misses the tap)
+  if (html !== campDrawn) { campDrawn = html; el.innerHTML = html; }
+}
+function openCamp(t: typeof tabC, c: number) { if (c < 0) return; tabC = t; campOpen = c; $("island").hidden = true; $("who").hidden = true; $("camp").hidden = false; drawCamp(); }
+for (const t of ["make", "build", "notes"] as const) $(`ct-${t}`).onclick = () => { tabC = t; drawCamp(); };
+$("campbody").onclick = e => {
+  const b = (e.target as HTMLElement).closest("[data-make], [data-give], [data-who], #leave2") as HTMLElement | null; if (!b || (b as HTMLButtonElement).disabled) return;
+  if (b.id === "leave2") openNote();
+  else if (b.dataset.who) showWho(b.dataset.who);
+  else if (!playing || !s) return;
+  else if (b.dataset.make) pending.push({ t: 0, k: "make", what: +b.dataset.make });
+  else pending.push({ t: 0, k: "give", what: +b.dataset.give!, n: +b.dataset.n! });
+};
+const lv = (p: S.Player) => SKILL_IX.map(i => `<span>${SKILL_ICON[i]}${S.levelOf(p.xp[i])}</span>`).join("");
 function drawIsland() {
   $("tab-people").classList.toggle("on", tab === "people"); $("tab-notes").classList.toggle("on", tab === "notes");
   const el = $("isle"), here = !!s && playing && S.atCamp(s) >= 0;
@@ -433,15 +522,17 @@ function showWho(addr: string, echo = false) {
   ($("whodot") as HTMLElement).style.background = capeOf(addr).getStyle(); setText($("whoname"), pretty(addr));
   $("wholv").innerHTML = `<b>${totalLevel(t.you)}</b>${lv(t.you)}`;
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
+  const kit = S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : "").filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
+  setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has given ${gave} to the fires.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
-  $("island").hidden = true; $("who").hidden = false;
+  $("island").hidden = true; $("camp").hidden = true; $("who").hidden = false;
 }
-function openNote() { if (!s || !playing || S.atCamp(s) < 0) return; $("island").hidden = true; ($("notetext") as HTMLTextAreaElement).value = noteNext; $("note").hidden = false; setTimeout(() => $("notetext").focus(), 50); }
+function openNote() { if (!s || !playing || S.atCamp(s) < 0) return; $("island").hidden = true; $("camp").hidden = true; ($("notetext") as HTMLTextAreaElement).value = noteNext; $("note").hidden = false; setTimeout(() => $("notetext").focus(), 50); }
 $("isleb").onclick = () => openIsland(tab);
 $("tab-people").onclick = () => { tab = "people"; drawIsland(); }; $("tab-notes").onclick = () => { tab = "notes"; drawIsland(); };
 $("isle").onclick = e => { const b = (e.target as HTMLElement).closest("[data-who], #leave") as HTMLElement | null; if (!b) return; if (b.id === "leave") openNote(); else showWho(b.dataset.who!); };
-for (const id of ["island", "who", "note"]) $(id).addEventListener("click", e => { if (e.target === $(id) || (e.target as HTMLElement).closest("[data-close]")) $(id).hidden = true; });
-$("pin").onclick = openNote;
+for (const id of ["island", "who", "note", "camp"]) $(id).addEventListener("click", e => { if (e.target === $(id) || (e.target as HTMLElement).closest("[data-close]")) $(id).hidden = true; });
+$("campb").onclick = () => { if (s) openCamp(tabC, S.atCamp(s)); };
 $("notepin").onclick = () => { noteNext = tidyNote(($("notetext") as HTMLTextAreaElement).value); $("note").hidden = true; if (noteNext && playing && s && S.atCamp(s) >= 0) pending.push({ t: 0, k: "save" }); };
 ($("notetext") as HTMLTextAreaElement).maxLength = NOTE_MAX;
 $("save").onclick = () => { if (playing && s) pending.push({ t: 0, k: "save" }); };
@@ -474,7 +565,7 @@ function frame(now: number) {
     syncFoes();
     // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
     const ss = s, p = youAt(alpha), moving = playing && (ss.x !== ss.px || ss.y !== ss.py), camp = S.atCamp(ss);
-    you.root.position.copy(p); G.player.value.copy(p);
+    you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear);
     doing.moving = moving; doing.resting = camp >= 0; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
     if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
     // stopped by a fire with nothing to do: turn to face it
@@ -485,9 +576,9 @@ function frame(now: number) {
       if (!moving) doing.heading = Math.atan2(g.x - p.x, g.z - p.z);
       if (near && !moving) {
         doing.action = ss.task.kind;
-        doing.beat = ss.task.kind === "chop" ? ((ss.work % 36) + alpha) / 36 : ss.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (ss.cool - alpha) / 14)) : 1;
+        doing.beat = ss.task.kind === "chop" || ss.task.kind === "mine" ? ((ss.work % S.strokeOf(ss.you)) + alpha) / S.strokeOf(ss.you) : ss.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (ss.cool - alpha) / 14)) : 1;
       }
-      aim = { at: g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "chop" ? 1.25 : 0.8 };
+      aim = { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
     }
     fx.target(aim);
     you.animate(doing, clock, dt, () => { if (!playing) return; const sand = kindAt(p.x, p.z) === S.T.Sand; audio.step(sand); fx.bits(p.clone().setY(p.y + 0.05), { n: 2, colors: sand ? ["#e2cb93", "#cdb680"] : ["#9db86a", "#8a7a55"], speed: 0.5, up: 0.5, size: 0.1, life: 0.45, gravity: 1.5 }); });

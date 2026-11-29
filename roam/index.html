@@ -42,6 +42,7 @@
   .sk b { position: absolute; right: -5px; bottom: -4px; min-width: 20px; height: 20px; padding: 0 5px; display: grid; place-items: center; border-radius: 10px; background: #141a1f; border: 1px solid rgba(242,200,108,.5); color: var(--gold); font: 700 12px Inter, sans-serif; }
   #bag { display: flex; gap: 12px; padding-top: 1px; }
   .it { display: inline-flex; align-items: center; gap: 4px; font: 600 13px Inter, sans-serif; } .it svg { width: 19px; height: 19px; } .it b { font-weight: 700; }
+  .it[hidden] { display: none; }
   .it.bump { animation: bump .45s cubic-bezier(.2,1.6,.4,1); }
   @keyframes bump { 30% { transform: scale(1.4); } }
   .corner { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 9px; pointer-events: auto; }
@@ -65,8 +66,9 @@
   @keyframes place { 0% { opacity: 0; transform: translate(-50%, 8px); } 16% { opacity: 1; transform: translate(-50%, 0); } 74% { opacity: 1; } 100% { opacity: 0; } }
   #atfire { position: absolute; left: 50%; bottom: max(26px, calc(env(safe-area-inset-bottom) + 14px)); transform: translateX(-50%); display: flex; align-items: center; gap: 11px; }
   #atfire > * { pointer-events: auto; }
-  #pin { width: 50px; height: 50px; flex: none; display: grid; place-items: center; background: var(--glass); color: var(--ink); border: 1px solid var(--edge); border-radius: 50%; cursor: pointer; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 28px rgba(0,0,0,.3); }
-  #pin svg { width: 20px; height: 20px; } #pin[hidden] { display: none; }
+  #campb { width: 50px; height: 50px; flex: none; display: grid; place-items: center; background: var(--glass); color: var(--ink); border: 1px solid var(--edge); border-radius: 50%; cursor: pointer; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 28px rgba(0,0,0,.3); }
+  #campb svg { width: 21px; height: 21px; } #campb[hidden] { display: none; }
+  #campb.ready { color: var(--gold); border-color: rgba(242,200,108,.75); animation: glow 2.4s ease-in-out infinite; }
   #save { display: flex; align-items: center; gap: 9px; background: linear-gradient(180deg, #ffc061, #ee8d2a); color: #2a1606; border: 0; border-radius: 999px; padding: 14px 26px 14px 20px; font: 700 16px Inter, sans-serif; box-shadow: 0 10px 28px rgba(0,0,0,.4), 0 0 44px rgba(243,163,60,.5); cursor: pointer; animation: glow 2.4s ease-in-out infinite; white-space: nowrap; }
   #save svg { width: 20px; height: 20px; } #save[hidden] { display: none; }
   @keyframes glow { 50% { box-shadow: 0 10px 28px rgba(0,0,0,.4), 0 0 70px rgba(243,163,60,.8); } }
@@ -125,6 +127,20 @@
   .note { padding: 12px 14px 11px; border-radius: 13px; background: rgba(255,244,225,.06); } .note.coming { opacity: .6; }
   .note p { margin: 0 0 5px; font: 500 italic 20px/1.3 var(--serif); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .note small { color: var(--muted); font-size: 12px; } .note small button { background: none; border: 0; padding: 0; color: var(--ink); font: 600 12px Inter, sans-serif; cursor: pointer; }
+  /* the camp: making, building, notes */
+  .mk { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 13px; }
+  .mk + .mk { border-top: 1px solid rgba(255,244,225,.07); border-radius: 0; }
+  .mkic { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: rgba(242,200,108,.12); color: var(--gold); } .mkic svg { width: 19px; height: 19px; }
+  .mk .nm small { white-space: normal; line-height: 1.3; }
+  .cost { display: flex; gap: 8px; font: 700 13px Inter, sans-serif; } .cost i { display: inline-flex; align-items: center; gap: 3px; font-style: normal; } .cost svg { width: 16px; height: 16px; } .cost .no { color: #ff9a86; } .cost .ok { color: #cfe9c3; }
+  .mk button, .gvb button { padding: 9px 15px; border: 0; border-radius: 999px; background: linear-gradient(180deg, #ffc061, #ee8d2a); color: #2a1606; font: 700 13px Inter, sans-serif; cursor: pointer; white-space: nowrap; }
+  .mk button:disabled, .gvb button:disabled { background: rgba(255,255,255,.09); color: rgba(255,255,255,.35); cursor: default; }
+  .grow { display: grid; gap: 7px; padding: 6px 10px 12px; } .grow b { font: 700 22px var(--serif); } .grow small { color: var(--muted); font-size: 12px; }
+  .meter { height: 8px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #f3a33c, #ffe6ac); transition: width .5s; }
+  .gv { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; } .gv .it { font-size: 15px; } .gv .it svg { width: 22px; height: 22px; } .gvb { display: flex; gap: 7px; }
+  .flying { display: flex; align-items: center; gap: 9px; padding-bottom: 4px; }
+  .trav.gave { grid-template-columns: 22px 12px minmax(0, 1fr) auto; }
+  #whokit { padding: 0; margin: -6px 0 14px; font-size: 16px; } #whokit[hidden] { display: none; }
   #who h2 { display: flex; align-items: center; gap: 11px; margin-bottom: 12px; } #who .cape { width: 14px; height: 14px; flex: none; }
   #wholv { display: flex; align-items: center; gap: 14px; margin: 0 0 12px; color: #e6dfd2; font: 600 15px Inter, sans-serif; } #wholv b { font: 700 32px/1 var(--serif); color: var(--gold); margin-right: 4px; } #wholv span { display: inline-flex; align-items: center; gap: 4px; } #wholv svg { width: 16px; height: 16px; opacity: .8; }
   #whowhere { padding: 0; margin: 0 0 14px; }
@@ -147,7 +163,7 @@
   #cardclose { width: 100%; padding: 13px; border: 0; border-radius: 999px; background: var(--ink); color: #14181c; font: 700 15px Inter, sans-serif; cursor: pointer; }
   @media (max-width: 560px) { .ltop p::before, .ltop p::after { display: none; } .ltop p { letter-spacing: .26em; } }
   @media (max-width: 560px) { .trav { grid-template-columns: 20px 12px minmax(0, 1fr) 34px; row-gap: 3px; } .trav .rank, .trav .cape, .trav .tot { grid-row: 1 / span 2; } .trav .nm { grid-column: 3; } .trav .nm small { display: none; } .trav .lv { grid-column: 3; grid-row: 2; } }
-  @media (max-width: 700px) { #news { bottom: max(96px, calc(env(safe-area-inset-bottom) + 86px)); } .lv { gap: 7px; } .trav { gap: 8px; padding: 9px 8px; } #stats { padding: 9px 11px 10px; gap: 8px; border-radius: 16px; } .sk { width: 42px; height: 42px; } #skills { gap: 9px; } .corner button { width: 40px; height: 40px; } .float { font-size: 20px; } }
+  @media (max-width: 700px) { #place { top: 20%; } #toast { top: 27%; } #news { bottom: max(96px, calc(env(safe-area-inset-bottom) + 86px)); } .lv { gap: 7px; } .trav { gap: 8px; padding: 9px 8px; } #stats { padding: 9px 11px 10px; gap: 8px; border-radius: 16px; } .sk { width: 38px; height: 38px; } #skills { gap: 8px; } #bag { gap: 9px; } .mk { grid-template-columns: 34px minmax(0, 1fr) auto; } .mk .cost { grid-column: 2; grid-row: 2; } .mk button { grid-column: 3; grid-row: 1 / span 2; } .mkic { width: 34px; height: 34px; } .tabs button { font-size: 21px; padding: 4px 8px 6px; } .corner button { width: 40px; height: 40px; } .float { font-size: 20px; } }
 </style>
 </head>
 <body>
@@ -170,7 +186,7 @@
   <div id="place"></div>
   <div id="news"></div>
   <div id="atfire">
-    <button id="pin" type="button" aria-label="Leave a note" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17l1-4.200L13.800 3l3.200 3.200L7.200 16z" fill="currentColor"/></svg></button>
+    <button id="campb" type="button" aria-label="The camp: make things, give, notes" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l7.5 13h-15z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 9.5l2.800 6.500H7.200z" fill="currentColor"/></svg></button>
     <button id="save" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg>Rest and save</button>
   </div>
 </div>
@@ -189,12 +205,12 @@
     <h2>How to play</h2>
     <ul class="how">
       <li><span class="dot"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="currentColor"/><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.500" opacity=".5"/></svg></span>Tap the ground to walk there.</li>
-      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M15.500 2.500l2 2-8 8-2.200.2.2-2.200z" fill="currentColor"/><path d="M5 11l4 4M4.500 15.500l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>Tap a creature to fight it, a tree to chop it, an herb to pick it.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M15.500 2.500l2 2-8 8-2.200.2.2-2.200z" fill="currentColor"/><path d="M5 11l4 4M4.500 15.500l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>Tap a creature to fight it, a tree to chop it, ore in the rock to mine it, an herb to pick it.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Drag to look around. Pinch to come closer.</li>
-      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg></span>Fires are safe. Rest by one to heal and to save.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg></span>Fires are safe. Rest by one to heal and to save. Fall, and you lose half of what you carry.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 3l7.500 13h-15z" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/><path d="M10 9.500l2.800 6.500H7.200z" fill="currentColor"/></svg></span>At a fire, make a better blade, tools and armour, brew tonics, and give to build the camp.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 17.500S2.500 13 2.500 7.600C2.500 5 4.500 3 7 3c1.300 0 2.400.6 3 1.600C10.600 3.600 11.700 3 13 3c2.500 0 4.500 2 4.500 4.600C17.500 13 10 17.500 10 17.500z" fill="currentColor"/></svg></span>If something goes for you, you fight back by yourself.</li>
-      <li><span class="dot"><svg viewBox="0 0 20 20"><circle cx="7.3" cy="6.8" r="2.7" fill="currentColor"/><path d="M2.2 16.2c0-3 2.2-5 5.1-5s5.1 2 5.1 5z" fill="currentColor"/><circle cx="13.9" cy="7.5" r="2.1" fill="currentColor" opacity=".65"/><path d="M12.4 11.3c3-.6 5.4 1.3 5.4 4.9h-4.100c0-1.900-.5-3.600-1.300-4.900z" fill="currentColor" opacity=".65"/></svg></span>The others by the fires are travellers, resting. Tap one to see who they are.</li>
-      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M3 17l1-4.200L13.800 3l3.200 3.200L7.200 16z" fill="currentColor"/></svg></span>Tap a fire's board to read the notes there, or pin your own.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><circle cx="7.3" cy="6.8" r="2.7" fill="currentColor"/><path d="M2.2 16.2c0-3 2.2-5 5.1-5s5.1 2 5.1 5z" fill="currentColor"/><circle cx="13.9" cy="7.5" r="2.1" fill="currentColor" opacity=".65"/><path d="M12.4 11.3c3-.6 5.4 1.3 5.4 4.9h-4.100c0-1.900-.5-3.600-1.300-4.900z" fill="currentColor" opacity=".65"/></svg></span>The others by the fires are travellers, resting. Tap one to see who they are, or a fire's board for notes.</li>
     </ul>
     <div class="toggles"><label><input type="checkbox" id="tsound"> Sound</label><label><input type="checkbox" id="tmusic"> Music</label></div>
     <button id="cardclose" type="button">Got it</button>
@@ -206,11 +222,18 @@
     <div id="isle" class="list"></div>
   </div>
 </div>
+<div id="camp" class="veil" hidden>
+  <div class="sheet wide">
+    <div class="tabs"><button id="ct-make" type="button" class="on">Make</button><button id="ct-build" type="button">Camp</button><button id="ct-notes" type="button">Notes</button><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+    <div id="campbody" class="list"></div>
+  </div>
+</div>
 <div id="who" class="veil" hidden>
   <div class="sheet">
     <h2><i class="cape" id="whodot"></i><span id="whoname"></span></h2>
     <div id="wholv"></div>
     <p id="whowhere" class="quiet"></p>
+    <p id="whokit" class="quiet" hidden></p>
     <blockquote id="whonote" hidden></blockquote>
     <button class="done" type="button" data-close>Close</button>
   </div>

@@ -115,5 +115,5 @@ for (const style of ["keys", "taps"] as const) {
   console.log(`  each save: ${Math.min(...sizes)}–${Math.max(...sizes)} characters, ${Math.min(...recs)}–${Math.max(...recs)} records (${PER_RECORD} characters each)`);
   console.log(`  records for the hour: ${recs.reduce((a, b) => a + b, 0)}`);
   console.log(`  checked: ${fine} of ${saves.length} saves replay exactly, in ${(c1 - c0).toFixed(0)} ms (${((c1 - c0) / saves.length).toFixed(0)} ms a save); playing it took the bot ${(t1 - t0).toFixed(0)} ms`);
-  console.log(`  by the end: combat ${S.levelOf(you.xp[0])}, woodcutting ${S.levelOf(you.xp[1])}, gathering ${S.levelOf(you.xp[2])}; ${you.kills} creatures, ${you.logs} logs, ${you.herbs} herbs`);
+  console.log(`  by the end: combat ${S.levelOf(you.xp[0])}, woodcutting ${S.levelOf(you.xp[1])}, mining ${S.levelOf(you.xp[2])}, gathering ${S.levelOf(you.xp[3])}; ${you.kills} creatures, ${you.logs} logs, ${you.ore} ore, ${you.herbs} herbs`);
 }

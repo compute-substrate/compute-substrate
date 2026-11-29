@@ -6,6 +6,8 @@
 //   M x x y y     walk to a tile
 //   O i i         go and act on something (a creature, a tree, an herb)
 //   S             save (at a campfire)
+//   C w           make something (w: 0 blade, 1 tools, 2 armour, 3 a tonic)
+//   G w n n       give n of what you carry to the camp (w: 0 logs, 1 ore, 2 herbs, 3 hides)
 // in the 64 characters a record can hold safely.
 import type { Ev, Player } from "./sim";
 import { packPlayer, unpackPlayer } from "./sim";
@@ -23,6 +25,8 @@ export function encode(evs: Ev[]): string {
     else if (e.k === "act") out += "A";
     else if (e.k === "to") out += "M" + two(e.x) + two(e.y);
     else if (e.k === "on") out += "O" + two(e.id);
+    else if (e.k === "make") out += "C" + (e.what & 3);
+    else if (e.k === "give") out += "G" + (e.what & 3) + two(Math.min(4095, e.n));
     else out += "S";
   }
   return out;
@@ -42,6 +46,8 @@ export function decode(s: string): Ev[] | null {
       else if (k === "M") { const x = take() * 64 + take(), y = take() * 64 + take(); out.push({ t, k: "to", x, y }); }
       else if (k === "O") out.push({ t, k: "on", id: take() * 64 + take() });
       else if (k === "S") out.push({ t, k: "save" });
+      else if (k === "C") { const w = s[i++]; if (!(w >= "0" && w <= "3")) return null; out.push({ t, k: "make", what: +w }); }
+      else if (k === "G") { const w = s[i++]; if (!(w >= "0" && w <= "3")) return null; out.push({ t, k: "give", what: +w, n: take() * 64 + take() }); }
       else return null;
     }
   } catch { return null; }

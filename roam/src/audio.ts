@@ -159,6 +159,18 @@ export const audio = {
   kill() { hiss("bandpass", 900, 260, 0.9, 0.26, 0.14, { wet: 0.3 }); tone("sine", 990, 1320, 0.1, 0.05, { at: 0.05, wet: 0.6 }); tone("sine", 1480, 1760, 0.16, 0.04, { at: 0.13, wet: 0.6 }); },
   level() { [523, 659, 784, 1047, 1319].forEach((f, i) => { tone("triangle", f, f, i === 4 ? 0.9 : 0.2, 0.11, { at: i * 0.095, wet: 0.7 }); tone("sine", f * 2, f * 2.01, i === 4 ? 1.1 : 0.2, 0.04, { at: i * 0.095, wet: 0.8 }); }); tone("sine", 261, 261, 1.2, 0.09, { attack: 0.1, wet: 0.5 }); hiss("highpass", 5000, 8000, 0.5, 0.9, 0.025, { at: 0.35, wet: 0.5 }); },
   rested() { tone("sine", 523, 523, 0.3, 0.06, { wet: 0.7, attack: 0.05 }); tone("sine", 784, 784, 0.5, 0.06, { at: 0.16, wet: 0.7, attack: 0.05 }); },
+  // the pick on rock; ore coming loose; a vein worked out
+  mine() { tone("triangle", 1500, 880, 0.05, 0.17, { wet: 0.35 }); tone("sine", 2640, 2560, 0.13, 0.045, { wet: 0.55 }); tone("triangle", 150, 78, 0.08, 0.2, { wet: 0.15 }); hiss("highpass", 4200, 2600, 0.9, 0.03, 0.12); },
+  ore() { tone("triangle", 880, 880, 0.06, 0.1, { wet: 0.5 }); tone("triangle", 1175, 1175, 0.11, 0.1, { at: 0.07, wet: 0.5 }); },
+  spent() { hiss("lowpass", 700, 180, 0.7, 0.3, 0.16, { wet: 0.2 }); tone("triangle", 120, 60, 0.18, 0.14); },
+  // something made at the fire: two taps of a hammer, and it rings
+  made() { for (const at of [0, 0.17]) { tone("triangle", 1245, 1190, 0.16, 0.12, { at, wet: 0.5 }); tone("triangle", 180, 90, 0.06, 0.16, { at }); } tone("sine", 784, 784, 0.45, 0.07, { at: 0.36, wet: 0.75, attack: 0.03 }); tone("sine", 1175, 1175, 0.6, 0.06, { at: 0.46, wet: 0.75, attack: 0.03 }); },
+  // a tonic brewed
+  brewed() { hiss("bandpass", 500, 1400, 2, 0.35, 0.07, { wet: 0.3, attack: 0.08 }); tone("sine", 660, 990, 0.18, 0.06, { at: 0.22, wet: 0.6 }); },
+  // given to the fire: it takes it and flares
+  gave() { hiss("lowpass", 260, 1100, 0.6, 0.45, 0.16, { attack: 0.06, wet: 0.3 }); tone("sine", 196, 294, 0.5, 0.08, { attack: 0.08, wet: 0.6 }); hiss("highpass", 5200, 7000, 0.8, 0.3, 0.035, { at: 0.12 }); tone("sine", 587, 587, 0.5, 0.045, { at: 0.2, wet: 0.8, attack: 0.05 }); },
+  // a tonic, drunk in a hurry
+  drink() { tone("sine", 320, 190, 0.07, 0.14); tone("sine", 300, 180, 0.07, 0.12, { at: 0.11 }); tone("sine", 523, 784, 0.35, 0.06, { at: 0.2, wet: 0.7, attack: 0.04 }); },
   saved() { [392, 523, 659, 784].forEach((f, i) => tone("sine", f, f, 2.2, 0.07, { at: i * 0.07, wet: 0.9, attack: 0.25, bus: musicBus })); tone("triangle", 1568, 1568, 1.4, 0.045, { at: 0.5, wet: 1, bus: musicBus }); },
   fell() { tone("sine", 420, 96, 0.8, 0.2, { wet: 0.6 }); tone("sine", 70, 36, 0.5, 0.4, { at: 0.2 }); hiss("lowpass", 500, 120, 0.5, 0.6, 0.16, { at: 0.15 }); },
   woke() { [330, 440, 554].forEach((f, i) => tone("sine", f, f, 1.4, 0.05, { at: i * 0.18, wet: 0.9, attack: 0.3 })); },

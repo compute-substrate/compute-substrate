@@ -29,7 +29,12 @@ const isqrt = (n: number) => Math.floor(Math.sqrt(n));          // sqrt is exact
 // ── the world: the same for everyone, always ──
 export const enum T { Water, Sand, Grass, Forest, Rock }
 export type Tree = { x: number; y: number; big: boolean };
-export type World = { tiles: Uint8Array; trees: Tree[]; treeAt: Int16Array; herbs: { x: number; y: number }[]; camps: { x: number; y: number }[]; shade: Uint8Array; wet: Uint8Array };
+// a vein of ore, in the rock, worked from the open ground beside it (`fx`, `fy`: which way that is)
+export type Vein = { x: number; y: number; fx: number; fy: number; rich: boolean };
+export type World = { tiles: Uint8Array; trees: Tree[]; treeAt: Int16Array; herbs: { x: number; y: number }[]; veins: Vein[]; veinAt: Int16Array; camps: Camp[]; plot: Uint8Array; shade: Uint8Array; wet: Uint8Array };
+// a camp: its fire, and two places kept clear beside it for what travellers may build there (a shelter
+// on one tile, a cabin on four: the corner nearest the top left). Nothing walks over them.
+export type Camp = { x: number; y: number; tent: [number, number] | null; cabin: [number, number] | null };
 const WORLD_SEED = "5e1f0a7c3b9d4e2f8a6c1b0d9e7f3a52";
 let world: World | null = null;
 export function theWorld(): World {
@@ -54,7 +59,7 @@ export function theWorld(): World {
     shade[y * W + x] = Math.max(0, Math.min(255, e)); wetness[y * W + x] = m;
   }
   // campfires: near five spots, on the closest open grass
-  const camps: World["camps"] = [];
+  const camps: Camp[] = [];
   for (const [cx, cy] of [[48, 48], [26, 30], [70, 28], [28, 68], [68, 70]]) {
     let best: { x: number; y: number } | null = null, bd = 1e9;
     for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
@@ -63,9 +68,17 @@ export function theWorld(): World {
       const d = (x - cx) ** 2 + (y - cy) ** 2;
       if (open && d < bd) { bd = d; best = { x, y }; }
     }
-    if (best) camps.push(best);
+    if (best) camps.push({ ...best, tent: null, cabin: null });
   }
-  const nearCamp = (x: number, y: number) => camps.some(c => Math.abs(c.x - x) <= 2 && Math.abs(c.y - y) <= 2);
+  // round each fire, a clearing; and in it the two plots, wherever the ground allows
+  const nearCamp = (x: number, y: number) => camps.some(c => Math.abs(c.x - x) <= 4 && Math.abs(c.y - y) <= 4);
+  const plot = new Uint8Array(W * H), soft = (x: number, y: number) => (tiles[y * W + x] === T.Grass || tiles[y * W + x] === T.Forest) && !plot[y * W + x];
+  for (const c of camps) {
+    const cab = ([[-1, -4], [0, -4], [-2, -4], [1, -4], [-4, -1], [-4, 0], [3, -1], [3, 0], [-1, 3], [0, 3]] as const).find(([i, j]) => [0, 1].every(a => [0, 1].every(b => soft(c.x + i + a, c.y + j + b))));
+    if (cab) { c.cabin = [c.x + cab[0], c.y + cab[1]]; for (const a of [0, 1]) for (const b of [0, 1]) plot[(c.cabin[1] + b) * W + c.cabin[0] + a] = 1; }
+    const tn = ([[-3, 1], [-3, 0], [3, 1], [3, 0], [-3, 2], [3, 2], [-2, 3], [2, 3]] as const).find(([i, j]) => soft(c.x + i, c.y + j));
+    if (tn) { c.tent = [c.x + tn[0], c.y + tn[1]]; plot[c.tent[1] * W + c.tent[0]] = 1; }
+  }
   const trees: Tree[] = [], treeAt = new Int16Array(W * H).fill(-1), herbs: World["herbs"] = [];
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
     const t = tiles[y * W + x];
@@ -74,58 +87,97 @@ export function theWorld(): World {
     if ((t === T.Forest && p < 330) || (t === T.Grass && p < 35)) { treeAt[y * W + x] = trees.length; trees.push({ x, y, big: roll(r, 4) === 0 }); }
     else if ((t === T.Forest || t === T.Grass) && p > 985) herbs.push({ x, y });
   }
-  return world = { tiles, trees, treeAt, herbs, camps, shade, wet: wetness };
+  // ore: here and there along the foot of the rock, where there's open ground to stand on (its own
+  // dice, so the trees and herbs fall where they always did)
+  const r2 = rngOf(WORLD_SEED.split("").reverse().join("")), veins: Vein[] = [], veinAt = new Int16Array(W * H).fill(-1);
+  const walk = (x: number, y: number) => x > 0 && y > 0 && x < W - 1 && y < H - 1 && (tiles[y * W + x] === T.Grass || tiles[y * W + x] === T.Forest || tiles[y * W + x] === T.Sand) && treeAt[y * W + x] < 0;
+  for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
+    if (tiles[y * W + x] !== T.Rock) continue;
+    const side = ([[0, 1], [1, 0], [-1, 0], [0, -1]] as const).find(([i, j]) => walk(x + i, y + j));
+    if (!side || roll(r2, 100) >= 22) continue;
+    if (veins.some(v => Math.abs(v.x - x) + Math.abs(v.y - y) < 3)) continue;
+    veinAt[y * W + x] = veins.length; veins.push({ x, y, fx: side[0], fy: side[1], rich: roll(r2, 5) === 0 });
+  }
+  return world = { tiles, trees, treeAt, herbs, veins, veinAt, camps, plot, shade, wet: wetness };
 }
 
 // ── you, as written down at each save ──
-export type Player = { camp: number; hp: number; xp: [number, number, number]; logs: number; herbs: number; hides: number; kills: number };
-export const SKILLS = ["Combat", "Woodcutting", "Gathering"] as const;
-export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0], logs: 0, herbs: 0, hides: 0, kills: 0 };
+//   xp: Combat, Woodcutting, Mining, Gathering.  gear: how good your blade, tools and armour are (0..4)
+//   gave: what you've given to each camp, in all (a log 1, an herb or a piece of ore 2, a hide 3)
+export type Player = { camp: number; hp: number; xp: [number, number, number, number]; logs: number; ore: number; herbs: number; hides: number; tonics: number; gear: [number, number, number]; gave: number[]; kills: number };
+export const SKILLS = ["Combat", "Woodcutting", "Mining", "Gathering"] as const;
+export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0, 0], logs: 0, ore: 0, herbs: 0, hides: 0, tonics: 0, gear: [0, 0, 0], gave: [0, 0, 0, 0, 0], kills: 0 };
 // levels: the same curve as Fathom (and RuneScape)
 const XP_AT: number[] = (() => { const t = [0, 0]; let p = 0; for (let l = 1; l < 99; l++) { p += Math.floor(l + 300 * 2 ** (l / 7)); t.push(Math.floor(p / 4)); } return t; })();
 export const levelOf = (xp: number) => { let l = 1; while (l < 99 && xp >= XP_AT[l + 1]) l++; return l; };
 export const xpFor = (l: number) => XP_AT[l];
-export const maxHp = (p: Player) => 10 + levelOf(p.xp[0]);
-export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.herbs, p.hides, p.kills].map(n => n.toString(36)).join(".");
+export const maxHp = (p: Player) => 10 + (levelOf(p.xp[0]) >> 1) + 4 * p.gear[2];
+export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.tonics, ...p.gear, ...p.gave, p.kills].map(n => n.toString(36)).join(".");
 export function unpackPlayer(s: string): Player | null {
   const v = s.split(".").map(x => parseInt(x, 36));
-  if (v.length !== 9 || v.some(n => !Number.isSafeInteger(n) || n < 0)) return null;
-  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4]], logs: v[5], herbs: v[6], hides: v[7], kills: v[8] };
+  if (v.length !== 20 || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(11, 14).some(g => g > TOP)) return null;
+  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5]], logs: v[6], ore: v[7], herbs: v[8], hides: v[9], tonics: v[10], gear: [v[11], v[12], v[13]], gave: v.slice(14, 19), kills: v[19] };
 }
+
+// ── what's made at a fire, and what's given to one ──
+// Three things you carry get better, a step at a time, from what you've gathered: a blade (hits harder
+// and truer), tools (an axe and a pick: quicker work), armour (softer blows, more heart). And tonics,
+// from herbs: you drink one by yourself when a fight's going badly.
+export const TOP = 4, TONIC_MOST = 6;
+export const GEAR = [
+  { name: "blade", steps: ["Worn blade", "Copper blade", "Iron blade", "Steel blade", "Moonsteel blade"], cost: [{ ore: 8, logs: 4 }, { ore: 24, logs: 10 }, { ore: 60, logs: 24 }, { ore: 140, logs: 50 }] },
+  { name: "tools", steps: ["Worn tools", "Copper tools", "Iron tools", "Steel tools", "Moonsteel tools"], cost: [{ ore: 6, logs: 6 }, { ore: 20, logs: 14 }, { ore: 50, logs: 30 }, { ore: 120, logs: 60 }] },
+  { name: "armour", steps: ["Traveller's cloth", "Hide vest", "Hide coat", "Studded coat", "Bearskin mantle"], cost: [{ hides: 5 }, { hides: 14 }, { hides: 34, ore: 16 }, { hides: 80, ore: 40 }] },
+] as { name: string; steps: string[]; cost: Cost[] }[];
+export type Cost = { logs?: number; ore?: number; herbs?: number; hides?: number };
+export const TONIC: Cost = { herbs: 2 };
+export const STUFF = ["logs", "ore", "herbs", "hides"] as const;
+export const WORTH = [1, 2, 2, 3];   // what one of each is worth to a camp
+// what making something costs now (null: it's as good as it gets, or you can't carry more)
+export const costOf = (p: Player, what: number): Cost | null => what === 3 ? (p.tonics < TONIC_MOST ? TONIC : null) : p.gear[what] < TOP ? GEAR[what].cost[p.gear[what]] : null;
+export const canPay = (p: Player, c: Cost | null) => !!c && STUFF.every(k => p[k] >= (c[k] ?? 0));
+// how long a stroke of the axe or the pick takes (ticks): better tools, quicker work
+export const strokeOf = (p: Player) => 36 - 5 * p.gear[1];
+// a camp grows as what's been given to it (by everyone) adds up
+export const CAMP_AT = [0, 60, 250, 800, 2500];
+export const campStage = (given: number) => { let k = 0; while (k < CAMP_AT.length - 1 && given >= CAMP_AT[k + 1]) k++; return k; };
 
 // ── inputs: all the sim ever hears from you ──
 // a direction held (0 none, 1..8 N, NE, E, SE, S, SW, W, NW), a place to walk to, something to go
-// and act on (a creature, a tree, an herb), act on what's in front, or save (at a campfire)
-export type Ev = { t: number } & ({ k: "dir"; d: number } | { k: "to"; x: number; y: number } | { k: "on"; id: number } | { k: "act" } | { k: "save" });
+// and act on (a creature, a tree, an herb, a vein), act on what's in front, save (at a campfire),
+// make something (0 blade, 1 tools, 2 armour, 3 a tonic) or give some of what you carry to the
+// camp you're at (0 logs, 1 ore, 2 herbs, 3 hides)
+export type Ev = { t: number } & ({ k: "dir"; d: number } | { k: "to"; x: number; y: number } | { k: "on"; id: number } | { k: "act" } | { k: "save" } | { k: "make"; what: number } | { k: "give"; what: number; n: number });
 
 // ── a session: from one save to the next ──
 export type Kind = "slime" | "wolf" | "bear";
 export const KINDS: Record<Kind, { hp: number; hit: number; speed: number; reach: number; xp: number; hide: number; sense: number }> = {
   slime: { hp: 6, hit: 2, speed: 14, reach: 190, xp: 24, hide: 0, sense: 4 },
-  wolf: { hp: 14, hit: 4, speed: 30, reach: 210, xp: 60, hide: 1, sense: 6 },
-  bear: { hp: 32, hit: 7, speed: 22, reach: 240, xp: 160, hide: 2, sense: 5 },
+  wolf: { hp: 18, hit: 5, speed: 30, reach: 210, xp: 70, hide: 1, sense: 6 },
+  bear: { hp: 64, hit: 11, speed: 22, reach: 240, xp: 260, hide: 3, sense: 5 },
 };
 export type Foe = { id: number; kind: Kind; x: number; y: number; hp: number; home: [number, number]; dir: number; wait: number; cool: number; dead: number };
 // what just happened, for whoever's drawing it (`id`: the creature it's about)
-export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal"; x: number; y: number; n?: number; text?: string; id?: number };
-export type Task = { kind: "fight" | "chop" | "pick"; id: number } | null;
+export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal" | "mine" | "ore" | "spent" | "made" | "gave" | "drink"; x: number; y: number; n?: number; text?: string; id?: number };
+export type Task = { kind: "fight" | "chop" | "pick" | "mine"; id: number } | null;
 export type Session = {
   tick: number; rng: Rng; you: Player; x: number; y: number; px: number; py: number; face: number; dir: number;
   path: [number, number][]; task: Task; cool: number; work: number; regen: number; stuck: number;
-  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; fx: Fx[]; saved: boolean; deaths: number;
+  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; sip: number; fx: Fx[]; saved: boolean; deaths: number;
 };
-// the ids `on` names: creatures first, then trees, then herbs
-export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.foes.length + i, herb: (s: Session, i: number) => s.foes.length + theWorld().trees.length + i };
+// the ids `on` names: creatures first, then trees, then herbs, then veins
+export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.foes.length + i, herb: (s: Session, i: number) => s.foes.length + theWorld().trees.length + i, vein: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + i };
 
 const SPEED = 40, SPEED_D = 28, BODY = 70, REACH = 300;
 export function start(you: Player, seed: string): Session {
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
   const s: Session = {
     tick: 0, rng, you: structuredClone(you), x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
-    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), fx: [], saved: false, deaths: 0,
+    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), sip: 0, fx: [], saved: false, deaths: 0,
   };
   s.px = s.x; s.py = s.y;
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
+  for (let i = 0; i < w.veins.length; i++) s.oreLeft[i] = (w.veins[i].rich ? 9 : 4) + roll(rng, 3);
   // creatures: scattered away from the fires, fiercer further out
   for (let n = 0; n < 56; n++) {
     let x = 0, y = 0;
@@ -145,7 +197,7 @@ const tileOf = (v: number) => Math.floor(v / U);
 function open(tx: number, ty: number) {
   if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
   const w = theWorld(), t = w.tiles[ty * W + tx];
-  return t !== T.Water && t !== T.Rock && w.treeAt[ty * W + tx] < 0;
+  return t !== T.Water && t !== T.Rock && w.treeAt[ty * W + tx] < 0 && !w.plot[ty * W + tx];
 }
 const solid = (s: Session, tx: number, ty: number) => {
   if (!open(tx, ty)) {
@@ -194,7 +246,7 @@ export function pathTo(s: Session, gx: number, gy: number): [number, number][] {
   return [];
 }
 
-function gain(s: Session, skill: 0 | 1 | 2, xp: number) {
+function gain(s: Session, skill: 0 | 1 | 2 | 3, xp: number) {
   const before = levelOf(s.you.xp[skill]);
   s.you.xp[skill] += xp;
   const after = levelOf(s.you.xp[skill]);
@@ -219,6 +271,7 @@ function taskOf(s: Session, id: number): Task {
   if (id < s.foes.length) return s.foes[id].dead ? null : { kind: "fight", id };
   if (id < s.foes.length + w.trees.length) return { kind: "chop", id: id - s.foes.length };
   if (id < s.foes.length + w.trees.length + w.herbs.length) return { kind: "pick", id: id - s.foes.length - w.trees.length };
+  if (id < s.foes.length + w.trees.length + w.herbs.length + w.veins.length) return { kind: "mine", id: id - s.foes.length - w.trees.length - w.herbs.length };
   return null;
 }
 // where a task is, and how close you have to be to do it
@@ -226,6 +279,7 @@ export function targetOf(s: Session, t: NonNullable<Task>): [number, number, num
   const w = theWorld();
   if (t.kind === "fight") return [s.foes[t.id].x, s.foes[t.id].y, KINDS[s.foes[t.id].kind].reach];
   if (t.kind === "chop") return [w.trees[t.id].x * U + U / 2, w.trees[t.id].y * U + U / 2, 380];
+  if (t.kind === "mine") return [w.veins[t.id].x * U + U / 2, w.veins[t.id].y * U + U / 2, 380];
   return [w.herbs[t.id].x * U + U / 2, w.herbs[t.id].y * U + U / 2, 260];
 }
 // the way to a task, around whatever's between (none if you're already there, or there's no way)
@@ -247,6 +301,19 @@ export function step(s: Session, evs: Ev[]) {
     else if (e.k === "on") { s.dir = 0; s.task = taskOf(s, e.id); s.work = 0; s.stuck = 0; s.path = wayTo(s, s.task); }
     else if (e.k === "act") { s.task = inFront(s); s.path = []; s.work = 0; }
     else if (e.k === "save") { const c = atCamp(s); if (c >= 0) { you.camp = c; s.saved = true; } }
+    else if (e.k === "make") {
+      // at a fire, and only if you carry what it takes
+      const c = costOf(you, e.what);
+      if (atCamp(s) >= 0 && e.what >= 0 && e.what <= 3 && canPay(you, c)) {
+        for (const k of STUFF) you[k] -= c![k] ?? 0;
+        if (e.what === 3) { you.tonics++; gain(s, 3, 12); } else { const before = maxHp(you); you.gear[e.what]++; you.hp += maxHp(you) - before; }
+        s.fx.push({ t: s.tick, kind: "made", x: s.x, y: s.y, n: e.what });
+      }
+    }
+    else if (e.k === "give") {
+      const c = atCamp(s), k = STUFF[e.what], n = k ? Math.min(e.n, 4095, you[k]) : 0;   // (4095: the most one give can say)
+      if (c >= 0 && k && n > 0) { you[k] -= n; you.gave[c] += n * WORTH[e.what]; s.fx.push({ t: s.tick, kind: "gave", x: s.x, y: s.y, n: n * WORTH[e.what] }); }
+    }
   }
   // on the way to something: stop walking once it's in reach, and if it moves, look for the way again
   if (s.task && !s.dir) {
@@ -282,8 +349,8 @@ export function step(s: Session, evs: Ev[]) {
         s.cool = 14;
         const lvl = levelOf(you.xp[0]);
         s.fx.push({ t: s.tick, kind: "swing", x: s.x, y: s.y, n: s.face });
-        if (roll(s.rng, 100) < 62 + Math.min(30, lvl)) {
-          const dmg = 1 + roll(s.rng, 3 + Math.floor(lvl / 4));
+        if (roll(s.rng, 100) < 62 + Math.min(30, (lvl >> 1) + 4 * you.gear[0])) {
+          const dmg = 1 + you.gear[0] + roll(s.rng, 3 + Math.floor(lvl / 5) + 2 * you.gear[0]);
           f.hp -= dmg; gain(s, 0, dmg * 4);
           s.fx.push({ t: s.tick, kind: "hit", x: f.x, y: f.y, n: dmg, id: f.id });
           if (f.hp <= 0) {
@@ -294,7 +361,7 @@ export function step(s: Session, evs: Ev[]) {
       }
     } else if (t.kind === "chop") {
       if (s.treeBack[t.id] > s.tick) s.task = null;
-      else if (++s.work % 36 === 0) {
+      else if (++s.work % strokeOf(you) === 0) {
         s.fx.push({ t: s.tick, kind: "chop", x: w.trees[t.id].x * U + U / 2, y: w.trees[t.id].y * U + U / 2 });
         const lvl = levelOf(you.xp[1]);
         if (roll(s.rng, 100) < 18 + (lvl >> 1)) {
@@ -306,10 +373,23 @@ export function step(s: Session, evs: Ev[]) {
           }
         }
       }
+    } else if (t.kind === "mine") {
+      if (s.veinBack[t.id] > s.tick) s.task = null;
+      else if (++s.work % strokeOf(you) === 0) {
+        const v = w.veins[t.id];
+        s.fx.push({ t: s.tick, kind: "mine", x: v.x * U + U / 2 + v.fx * 110, y: v.y * U + U / 2 + v.fy * 110 });
+        if (roll(s.rng, 100) < 20 + (levelOf(you.xp[2]) >> 1)) {
+          you.ore++; gain(s, 2, v.rich ? 34 : 20);
+          s.fx.push({ t: s.tick, kind: "ore", x: s.x, y: s.y });
+          if (--s.oreLeft[t.id] <= 0) { s.veinBack[t.id] = s.tick + TPS * 150; s.oreLeft[t.id] = (v.rich ? 9 : 4) + roll(s.rng, 3); s.task = null; s.fx.push({ t: s.tick, kind: "spent", x: v.x * U + U / 2, y: v.y * U + U / 2 }); }
+        }
+      }
     } else {
       if (s.herbBack[t.id] <= s.tick) {
-        s.herbBack[t.id] = s.tick + TPS * 120; you.herbs++; gain(s, 2, 18 + roll(s.rng, 10));
-        s.fx.push({ t: s.tick, kind: "herb", x: s.x, y: s.y, text: "+1 herb" });
+        // the better you know them, the likelier there's a second worth taking
+        const n = 1 + (roll(s.rng, 100) < Math.min(60, levelOf(you.xp[3])) ? 1 : 0);
+        s.herbBack[t.id] = s.tick + TPS * 120; you.herbs += n; gain(s, 3, 18 + roll(s.rng, 10));
+        s.fx.push({ t: s.tick, kind: "herb", x: s.x, y: s.y, n });
       }
       s.task = null;
     }
@@ -329,7 +409,7 @@ export function step(s: Session, evs: Ev[]) {
       else if (f.cool <= 0) {
         f.cool = 22;
         if (roll(s.rng, 100) < 55) {
-          const dmg = 1 + roll(s.rng, k.hit);
+          const dmg = Math.max(1, 1 + roll(s.rng, k.hit) - you.gear[2]);
           you.hp -= dmg; s.fx.push({ t: s.tick, kind: "hurt", x: s.x, y: s.y, n: dmg, id: f.id });
         } else s.fx.push({ t: s.tick, kind: "dodge", x: s.x, y: s.y, id: f.id });
         // you fight back by yourself, unless you're busy with another fight or walking away
@@ -344,10 +424,16 @@ export function step(s: Session, evs: Ev[]) {
   // you heal slowly, and fully by a fire
   if (atCamp(s) >= 0) { if (you.hp < maxHp(you) && s.tick % 10 === 0) { you.hp++; if (you.hp === maxHp(you)) s.fx.push({ t: s.tick, kind: "heal", x: s.x, y: s.y }); } }
   else if (++s.regen >= TPS * 6) { s.regen = 0; if (you.hp < maxHp(you)) you.hp++; }
+  // a fight going badly: you drink a tonic, if you've one (and haven't just had one)
+  if (s.sip > 0) s.sip--;
+  if (you.hp > 0 && you.tonics > 0 && !s.sip && atCamp(s) < 0 && you.hp * 100 <= maxHp(you) * 35) {
+    you.tonics--; s.sip = TPS * 4; you.hp = Math.min(maxHp(you), you.hp + Math.max(6, (maxHp(you) * 45 / 100) | 0));
+    s.fx.push({ t: s.tick, kind: "drink", x: s.x, y: s.y });
+  }
   // falling: you wake at the fire you last saved at, having dropped half of what you carried
   if (you.hp <= 0) {
     const c = w.camps[you.camp];
-    you.hp = maxHp(you); you.logs >>= 1; you.herbs >>= 1; you.hides >>= 1; s.deaths++;
+    you.hp = maxHp(you); you.logs >>= 1; you.ore >>= 1; you.herbs >>= 1; you.hides >>= 1; s.deaths++;
     s.x = s.px = c.x * U + U / 2; s.y = s.py = (c.y + 1) * U + U / 2; s.path = []; s.task = null; s.dir = 0;
     s.fx.push({ t: s.tick, kind: "fall", x: s.x, y: s.y, text: "You fell" });
   }

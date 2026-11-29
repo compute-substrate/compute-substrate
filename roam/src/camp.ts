@@ -1,10 +1,13 @@
 // The camps: a ring of stones round a fire, a log to sit on, a bedroll, and a pennant on a pole so a
 // camp can be seen from a way off. The fire flickers, throws embers and a thread of smoke, and lights
-// the ground around it, more as the day goes.
+// the ground around it, more as the day goes. A camp grows with what travellers give it: a woodpile,
+// then a shelter, then lanterns, then a cabin on the plot staked out for one. Its pennant flies the
+// colour of whoever's given it most.
 import * as THREE from "three";
 import * as S from "./sim";
 import { enhance, paint, hash2 } from "./gfx";
 import { heightAt, tileCentre } from "./land";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // where someone resting at a camp sits, from the fire: [x, z, how high]. Two on the log, the rest on the ground.
 export const SEATS: [number, number, number][] = [[-0.5, -1.12, 0.2], [0.22, -1.06, 0.2], [1.35, 0.85, 0], [-1.05, 1.35, 0], [1.7, -0.1, 0], [0.9, 1.75, 0]];
@@ -19,8 +22,8 @@ export function makeCamps(scene: THREE.Scene) {
   const clothM = new THREE.MeshStandardMaterial({ color: "#b5533c", roughness: 0.9, flatShading: true, side: THREE.DoubleSide }), bedM = new THREE.MeshStandardMaterial({ color: "#6f7fa8", roughness: 1, flatShading: true });
   const time = { value: 0 };
   // the pennant waves from its pole: further from the pole, more
-  const flagM = new THREE.MeshStandardMaterial({ color: "#e0683c", roughness: 0.8, side: THREE.DoubleSide, emissive: "#3a1408" });
-  flagM.onBeforeCompile = sh => { sh.uniforms.uT = time; sh.vertexShader = "uniform float uT;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n transformed.z += sin(position.x * 7.0 - uT * 6.0) * 0.07 * position.x * 2.2; transformed.y += sin(position.x * 5.0 - uT * 4.0) * 0.03 * position.x;"); };
+  const flagMat = () => { const flagM = new THREE.MeshStandardMaterial({ color: "#e0683c", roughness: 0.8, side: THREE.DoubleSide, emissive: "#3a1408" });
+  flagM.onBeforeCompile = sh => { sh.uniforms.uT = time; sh.vertexShader = "uniform float uT;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n transformed.z += sin(position.x * 7.0 - uT * 6.0) * 0.07 * position.x * 2.2; transformed.y += sin(position.x * 5.0 - uT * 4.0) * 0.03 * position.x;"); }; return flagM; };
   const flame = (c: string, k: number) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   const rock = new THREE.DodecahedronGeometry(0.13, 0);
   const camps = w.camps.map((cp, ci) => {
@@ -41,7 +44,7 @@ export function makeCamps(scene: THREE.Scene) {
     // the pennant
     const pole = new THREE.Mesh(paint(new THREE.CylinderGeometry(0.025, 0.035, 2.5, 5).translate(0, 1.25, 0), "#4a3220", "#7a5636", 0, 2.5), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })); on(pole, 1.05, -0.9);
     const fg = new THREE.BufferGeometry(); fg.setAttribute("position", new THREE.Float32BufferAttribute([0, 0.22, 0, 0, -0.22, 0, 0.35, 0.13, 0, 0.35, -0.13, 0, 0.75, 0, 0], 3)); fg.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4]); fg.computeVertexNormals();
-    const flag = new THREE.Mesh(fg, flagM); flag.position.set(1.07, pole.position.y + 2.2, -0.9); flag.rotation.y = -0.6; g.add(flag);
+    const flagM = flagMat(), flag = new THREE.Mesh(fg, flagM); flag.position.set(1.07, pole.position.y + 2.2, -0.9); flag.rotation.y = -0.6; g.add(flag);
     // a pool of light on the ground, brightest at the fire and gone by its edge
     const pool = new THREE.CircleGeometry(3.4, 32).rotateX(-Math.PI / 2), pp = pool.attributes.position, pc = new Float32Array(pp.count * 3);
     for (let k = 0; k < pp.count; k++) { const v = Math.max(0, 1 - Math.hypot(pp.getX(k), pp.getZ(k)) / 3.4) ** 1.6; pc.set([v, v * 0.52, v * 0.2], k * 3); }
@@ -57,8 +60,48 @@ export function makeCamps(scene: THREE.Scene) {
     g.add(board);
     const glow = new THREE.Mesh(pool, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
     glow.position.y = 0.05; g.add(glow);
+    // ── what's been built here, a stage at a time ──
+    const part = (geo: THREE.BufferGeometry, low: string, high: string, y0: number, y1: number) => paint(geo.index ? geo.toNonIndexed() : geo, low, high, y0, y1, 0.07);
+    const solid = (geo: THREE.BufferGeometry, o: THREE.MeshStandardMaterialParameters = {}) => { const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true, ...o })); m.castShadow = m.receiveShadow = true; return m; };
+    const stand = (x: number, z: number, ...kids: THREE.Object3D[]) => { const k = new THREE.Group(); k.position.set(x, heightAt(c.x + x, c.y + z) - y, z); k.add(...kids); g.add(k); return k; };
+    const toFire = (x: number, z: number) => Math.atan2(-x, -z);
+    const put = <M extends THREE.Object3D>(m: M, x: number, py: number, z: number, ry = 0) => { m.position.set(x, py, z); m.rotation.y = ry; return m; };
+    // (each goes on the first of a few spots that's open, level ground: some camps have rock at their elbow)
+    const openAt = (x: number, z: number) => { const tx = Math.floor(c.x + x + S.W / 2), ty = Math.floor(c.y + z + S.H / 2), t = w.tiles[ty * S.W + tx]; return (t === S.T.Grass || t === S.T.Forest) && !w.plot[ty * S.W + tx] && w.treeAt[ty * S.W + tx] < 0 && Math.abs(heightAt(c.x + x, c.y + z) - y) < 0.9; };
+    // 1: a woodpile, and a block with an axe left in it
+    const logG = (len: number) => new THREE.CylinderGeometry(0.09, 0.095, len, 6).rotateZ(Math.PI / 2);
+    const pile = solid(mergeGeometries([[-0.2, 0.09, 0], [0, 0.09, 0], [0.2, 0.09, 0], [-0.1, 0.26, 0], [0.1, 0.26, 0], [0, 0.43, 0]].map(([px, py], k) => part(logG(0.9 + (k % 3) * 0.06).rotateY(Math.PI / 2).translate(px, py, (k % 2) * 0.03), "#5a3a22", "#9a6b3e", 0, 0.5))));
+    const block = solid(mergeGeometries([part(new THREE.CylinderGeometry(0.2, 0.23, 0.3, 8).translate(0, 0.15, 0), "#5a3a22", "#b98a52", 0, 0.3), part(new THREE.CylinderGeometry(0.016, 0.02, 0.5, 5).rotateZ(-0.9).translate(0.16, 0.48, 0), "#6b4a2c", "#8a6238", 0.3, 0.7), part(new THREE.BoxGeometry(0.035, 0.16, 0.14).rotateZ(-0.9).translate(0.0, 0.34, 0), "#b9bfc7", "#d9dee4", 0.2, 0.5)]));
+    block.position.set(0.75, 0, 0.35);
+    const [wx, wz] = ([[2.75, -1.7], [-2.9, -1.3], [2.5, 2.7], [-2.3, 3.0], [0.6, 3.3]] as [number, number][]).find(([x, z]) => openAt(x, z) && openAt(x + 0.7, z + 0.3)) ?? [2.75, -1.7];
+    const s1 = stand(wx, wz, pile, block); s1.rotation.y = 0.5;
+    // 2: a shelter, on the tile kept for it
+    const tentAt = cp.tent ? tileCentre(cp.tent[0], cp.tent[1]) : null, tx = tentAt ? tentAt.x - c.x : -3, tz = tentAt ? tentAt.y - c.y : 1;
+    const cloth = (sx: number) => { const q = new THREE.PlaneGeometry(1.5, 1.22); q.rotateX(-Math.PI / 2).rotateZ(sx * 0.93).translate(sx * 0.36, 0.5, 0); return part(q, "#b9a074", "#e3d2a6", 0, 1); };
+    const tent = solid(mergeGeometries([cloth(1), cloth(-1), part(new THREE.CylinderGeometry(0.025, 0.025, 1.7, 5).rotateX(Math.PI / 2).translate(0, 0.99, 0), "#5a3a22", "#7a5636", 0, 1), ...[-0.78, 0.78].flatMap(z => [-1, 1].map(sx => part(new THREE.CylinderGeometry(0.022, 0.03, 1.25, 5).rotateZ(sx * 0.64).translate(sx * 0.36, 0.5, z), "#5a3a22", "#7a5636", 0, 1))),
+      part(new THREE.BoxGeometry(0.5, 0.06, 1.2).translate(0, 0.04, 0), "#6f7fa8", "#8493b8", 0, 0.1)]), { side: THREE.DoubleSide });
+    const s2 = stand(tx, tz, tent); s2.rotation.y = toFire(tx, tz) + Math.PI / 2;
+    // 3: lanterns on posts, lit
+    const lampM = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc46a").multiplyScalar(2.6) });
+    const lamp = (x: number, z: number) => stand(x, z, solid(mergeGeometries([part(new THREE.CylinderGeometry(0.035, 0.05, 1.7, 5).translate(0, 0.85, 0), "#3f2c1c", "#6b4a2c", 0, 1.7), part(new THREE.BoxGeometry(0.34, 0.035, 0.035).translate(0.15, 1.66, 0), "#3f2c1c", "#3f2c1c", 0, 1), part(new THREE.BoxGeometry(0.15, 0.03, 0.15).translate(0.28, 1.5, 0), "#2a2a2e", "#2a2a2e", 0, 1), part(new THREE.BoxGeometry(0.15, 0.03, 0.15).translate(0.28, 1.28, 0), "#2a2a2e", "#2a2a2e", 0, 1)])), put(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.19, 0.11), lampM), 0.28, 1.39, 0));
+    const s3 = ([[2.9, 2.1], [-3.0, 2.7], [3.1, -3.0], [-3.2, -2.4], [0.2, 3.7], [3.8, 0.2], [-3.8, 0.4], [1.6, -3.7]] as [number, number][]).filter(([x, z]) => openAt(x, z)).slice(0, 4).map(([x, z]) => lamp(x, z));
+    s3.forEach((l, k) => { l.rotation.y = k * 1.7; });
+    // 4: a cabin, on its plot (staked out until then)
+    const cabAt = cp.cabin ? { x: cp.cabin[0] + 1 - S.W / 2 - c.x, z: cp.cabin[1] + 1 - S.H / 2 - c.y } : { x: 0, z: -4 };
+    const stakes = solid(mergeGeometries([...[[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]].map(([px, pz]) => part(new THREE.CylinderGeometry(0.03, 0.04, 0.5, 5).translate(px, 0.25, pz), "#6b4a2c", "#c9a36a", 0, 0.5)), ...[0, 1, 2, 3].map(k => part(new THREE.BoxGeometry(1.8, 0.015, 0.015).translate(0, 0.4, 0.9).rotateY(k * Math.PI / 2), "#d8cfb8", "#d8cfb8", 0, 1))]));
+    const windowM = new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffb85a").multiplyScalar(2.2) });
+    const cabin = new THREE.Group();
+    cabin.add(solid(mergeGeometries([
+      part(new THREE.BoxGeometry(1.86, 0.3, 1.66).translate(0, 0.0, 0), "#6e6a64", "#8a857d", -0.15, 0.15),
+      ...[0, 1, 2, 3, 4].map(k => part(new THREE.BoxGeometry(1.8 + (k % 2) * 0.08, 0.2, 1.6 - (k % 2) * 0.08).translate(0, 0.25 + k * 0.2, 0), k % 2 ? "#6b4526" : "#7a5230", k % 2 ? "#8a6238" : "#9a6f42", 0, 1.3)),
+      part(new THREE.ConeGeometry(1.52, 0.85, 4).rotateY(Math.PI / 4).scale(1, 1, 0.9).translate(0, 1.67, 0), "#4a3526", "#6b4a34", 1.25, 2.1),
+      part(new THREE.BoxGeometry(0.4, 0.72, 0.06).translate(-0.35, 0.56, 0.82), "#3a2616", "#4a3220", 0, 1), part(new THREE.BoxGeometry(0.26, 0.6, 0.26).translate(0.55, 1.75, -0.3), "#6e6a64", "#8a857d", 1.4, 2.1),
+    ])), put(new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.3), windowM), 0.42, 0.72, 0.815), put(new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), windowM), 0.91, 0.72, 0, Math.PI / 2));
+    const s4 = stand(cabAt.x, cabAt.z, stakes, cabin); cabin.rotation.y = Math.round(toFire(cabAt.x, cabAt.z) / (Math.PI / 2)) * (Math.PI / 2);
     scene.add(g);
-    return { g, flames, glow, board, papers, at: new THREE.Vector3(c.x, y, c.y) };
+    const stage = (n: number) => { s1.visible = n >= 1; s2.visible = n >= 2; for (const l of s3) l.visible = n >= 3; stakes.visible = !!cp.cabin && n < 4; cabin.visible = !!cp.cabin && n >= 4; };
+    stage(0);
+    return { g, flames, glow, board, papers, flagM, stage, at: new THREE.Vector3(c.x, y, c.y) };
   });
   // one light, at whichever fire is nearest: a light at every fire costs more than it shows
   const light = new THREE.PointLight("#ff9a4a", 8, 11, 1.5); scene.add(light);
@@ -97,5 +140,8 @@ export function makeCamps(scene: THREE.Scene) {
   }
   // how many notes are pinned at each camp (up to six papers show)
   const setNotes = (counts: number[]) => camps.forEach((cp, i) => cp.papers.forEach((p, k) => { p.visible = k < (counts[i] ?? 0); }));
-  return { update, setNotes, boards: camps.map(cp => cp.board), at: camps.map(cp => cp.at) };
+  // how far each camp's been built (0..4), and whose colour its pennant flies (null: its own)
+  const FLAG = new THREE.Color("#e0683c");
+  const setBuilt = (i: number, n: number, colour: THREE.Color | null) => { camps[i]?.stage(n); camps[i]?.flagM.color.copy(colour ?? FLAG); camps[i]?.flagM.emissive.copy(colour ?? FLAG).multiplyScalar(0.22); };
+  return { update, setNotes, setBuilt, boards: camps.map(cp => cp.board), at: camps.map(cp => cp.at) };
 }
