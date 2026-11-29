@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Roam</title>
+<meta name="description" content="A prototype: a real-time game that saves to the network at campfires, with no server.">
+<style>
+  :root { --bg: #0e1418; --card: #151f25; --line: #26343c; --ink: #eef1ec; --muted: #93a3a6; --gold: #e8c26a; --ember: #f3a33c; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 18px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  header h1 { margin: 0; font: 700 26px Georgia, serif; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+  .stage { position: relative; height: min(72vh, 680px); min-height: 380px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #16384f; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #world { width: 100%; height: 100%; display: block; cursor: pointer; }
+  #hud { position: absolute; left: 10px; top: 10px; display: grid; gap: 6px; pointer-events: none; padding: 9px 10px; background: rgba(12,16,20,.72); border: 1px solid rgba(255,255,255,.08); border-radius: 10px; backdrop-filter: blur(4px); min-width: 186px; }
+  .hp { position: relative; height: 14px; background: #3a1d1a; border-radius: 4px; overflow: hidden; }
+  .hp i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(#e8604a, #b8382a); transition: width .2s; }
+  .hp span { position: absolute; inset: 0; text-align: center; font: 600 10px/14px -apple-system, sans-serif; color: #fff; text-shadow: 0 1px 1px #000; }
+  .skills { display: grid; gap: 4px; }
+  .skill { display: grid; grid-template-columns: 24px 1fr; grid-template-rows: auto 3px; column-gap: 7px; align-items: center; font-size: 12px; }
+  .skill b { grid-row: span 2; font: 700 15px Georgia, serif; color: var(--gold); text-align: center; }
+  .skill span { color: #d8dcd6; }
+  .skill i { display: block; height: 3px; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; } .skill u { display: block; height: 100%; background: var(--gold); }
+  .pack { display: flex; gap: 10px; font-size: 12px; color: #c9cec6; } .pack b { color: #fff; }
+  .corner { position: absolute; right: 10px; top: 10px; display: flex; gap: 8px; }
+  .corner button { background: rgba(12,16,20,.72); color: #d8dcd6; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; padding: 6px 10px; font: 13px -apple-system, sans-serif; cursor: pointer; }
+  #save { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--ember); color: #1d1208; border: 0; border-radius: 10px; padding: 12px 22px; font: 700 15px -apple-system, sans-serif; box-shadow: 0 6px 18px rgba(0,0,0,.4), 0 0 30px rgba(243,163,60,.35); cursor: pointer; }
+  #unsaved { position: absolute; left: 10px; bottom: 10px; font-size: 12px; color: #c9cec6; background: rgba(12,16,20,.6); padding: 4px 8px; border-radius: 6px; pointer-events: none; max-width: calc(100% - 20px); }
+  #loading { position: absolute; inset: 0; display: grid; place-content: center; gap: 14px; text-align: center; padding: 24px; background: radial-gradient(circle at 50% 45%, #1c2a33, #0a0f12 70%); z-index: 5; }
+  #loading[hidden], #save[hidden] { display: none; }
+  #loading h2 { margin: 0; font: 700 28px Georgia, serif; letter-spacing: .02em; }
+  #loading p { margin: 0 auto; color: var(--muted); max-width: 46ch; font-size: 14px; min-height: 3em; }
+  #loadbar { width: min(320px, 70vw); height: 6px; margin: 0 auto; background: rgba(255,255,255,.08); border-radius: 3px; overflow: hidden; }
+  #loadbar i { display: block; width: 0; height: 100%; background: linear-gradient(90deg, #f3a33c, #ffd27a); }
+  .below { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; margin-top: 16px; }
+  .below h3 { margin: 0 0 6px; font: 600 11px Georgia, serif; letter-spacing: .18em; text-transform: uppercase; color: var(--gold); }
+  .below p, .below li { font-size: 14px; color: #c9cec6; }
+  .below ul { margin: 0; padding-left: 18px; } .muted { color: var(--muted); }
+  #reset { background: none; border: 0; color: var(--muted); text-decoration: underline; font: 13px -apple-system, sans-serif; padding: 0; cursor: pointer; margin-top: 8px; }
+  kbd { font: 12px ui-monospace, monospace; background: #222c33; border: 1px solid #34424b; border-radius: 4px; padding: 0 5px; }
+  @media (max-width: 700px) { .below { grid-template-columns: 1fr; } #hud { min-width: 0; padding: 7px 8px; } .skill { font-size: 11px; } header h1 { font-size: 22px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Roam</h1><p>A prototype: play in real time, save at a campfire. No server.</p></header>
+  <div class="stage">
+    <canvas id="world" aria-label="The world"></canvas>
+    <div id="hud"></div>
+    <div class="corner"><button id="sound" type="button">Sound on</button></div>
+    <div id="unsaved"></div>
+    <button id="save" type="button" hidden>Rest and save</button>
+    <div id="loading" hidden><h2 id="loadtitle">Loading</h2><div id="loadbar"><i></i></div><p id="loadline"></p></div>
+  </div>
+  <div class="below">
+    <section>
+      <h3>How to play</h3>
+      <p>Move with <kbd>WASD</kbd> or the arrow keys, and act on what's in front of you with <kbd>Space</kbd>. Or just tap: tap the ground to walk there, tap a creature to fight it, a tree to chop it, an herb to pick it. Fires are safe. Rest by one to heal, and save there.</p>
+      <p>Saving writes down what you did since your last save and where you ended up. Anyone can play it again to check it, which is how this works with no server. Opening the game checks every save that way. What you haven't saved stays in this browser until you do.</p>
+    </section>
+    <section>
+      <h3>Written so far</h3>
+      <ul id="saves"></ul>
+      <p class="muted">Here the records stay in this browser, and saving takes seconds. On the network it's the same records, and a couple of minutes.</p>
+      <button id="reset" type="button">Start over</button>
+    </section>
+  </div>
+</div>
+<script type="module" src="page.js"></script>
+</body>
+</html>

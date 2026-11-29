@@ -1,0 +1,72 @@
+// What a save writes: your inputs since the last save, as compact as they go, and where you ended
+// up. Each input is the ticks since the one before (5 bits a character, more characters when it's
+// longer) and what it was:
+//   0..8          a direction held (0: let go)
+//   A             act on what's in front
+//   M x x y y     walk to a tile
+//   O i i         go and act on something (a creature, a tree, an herb)
+//   S             save (at a campfire)
+// in the 64 characters a record can hold safely.
+import type { Ev, Player } from "./sim";
+import { packPlayer, unpackPlayer } from "./sim";
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const val = (c: string) => B64.indexOf(c);
+function varint(n: number) { let s = ""; do { const lo = n & 31; n >>>= 5; s += B64[lo | (n ? 32 : 0)]; } while (n); return s; }
+const two = (n: number) => B64[(n >> 6) & 63] + B64[n & 63];
+
+export function encode(evs: Ev[]): string {
+  let out = "", last = 0;
+  for (const e of evs) {
+    out += varint(e.t - last); last = e.t;
+    if (e.k === "dir") out += String(e.d);
+    else if (e.k === "act") out += "A";
+    else if (e.k === "to") out += "M" + two(e.x) + two(e.y);
+    else if (e.k === "on") out += "O" + two(e.id);
+    else out += "S";
+  }
+  return out;
+}
+export function decode(s: string): Ev[] | null {
+  const out: Ev[] = [];
+  let i = 0, t = 0;
+  const take = () => { const v = val(s[i++] ?? "?"); if (v < 0) throw 0; return v; };
+  try {
+    while (i < s.length) {
+      let n = 0, sh = 0, c: number;
+      do { c = take(); n += (c & 31) * 2 ** sh; sh += 5; } while (c & 32 && sh < 35);
+      t += n;
+      const k = s[i++];
+      if (k >= "0" && k <= "8") out.push({ t, k: "dir", d: +k });
+      else if (k === "A") out.push({ t, k: "act" });
+      else if (k === "M") { const x = take() * 64 + take(), y = take() * 64 + take(); out.push({ t, k: "to", x, y }); }
+      else if (k === "O") out.push({ t, k: "on", id: take() * 64 + take() });
+      else if (k === "S") out.push({ t, k: "save" });
+      else return null;
+    }
+  } catch { return null; }
+  return out;
+}
+
+// A save, as records. A record holds 512 bytes; a save that needs more takes more records, each
+// "roam <save> <i>/<n> <part>", the first part starting with where you ended up:
+//   <player>~<inputs>
+export const PER_RECORD = 440;
+export const saveText = (you: Player, evs: Ev[]) => `${packPlayer(you)}~${encode(evs)}`;
+export function toRecords(tag: string, text: string): string[] {
+  const parts: string[] = [];
+  for (let i = 0; i < text.length; i += PER_RECORD) parts.push(text.slice(i, i + PER_RECORD));
+  if (!parts.length) parts.push("");
+  return parts.map((p, i) => `roam ${tag} ${i + 1}/${parts.length} ${p}`);
+}
+export function fromRecords(texts: string[]): { tag: string; you: Player; evs: Ev[] } | null {
+  const parts = texts.map(t => /^roam (\w{1,16}) (\d+)\/(\d+) ([A-Za-z0-9_~.-]*)$/.exec(t)).filter(Boolean) as RegExpExecArray[];
+  if (!parts.length) return null;
+  const n = +parts[0][3], tag = parts[0][1];
+  const got = new Map<number, string>();
+  for (const m of parts) if (m[1] === tag && +m[3] === n) got.set(+m[2], m[4]);
+  if (got.size !== n) return null;
+  const text = [...Array(n)].map((_, i) => got.get(i + 1) ?? "").join("");
+  const [p, e] = text.split("~"), you = p ? unpackPlayer(p) : null, evs = e !== undefined ? decode(e) : null;
+  return you && evs ? { tag, you, evs } : null;
+}
