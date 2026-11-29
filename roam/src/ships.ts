@@ -37,7 +37,8 @@ export function makeShips(scene: THREE.Scene) {
   hull(brig, 11, 3, 2.3);
   for (const [z, tall] of [[2.3, 12.5], [-2, 11.5]]) {
     mast(brig, z, tall);
-    add(brig, new THREE.PlaneGeometry(5.6, 3.7), sailM, 0, 5.1, z + 0.25); add(brig, new THREE.PlaneGeometry(4.6, 3.1), sail2M, 0, 8.9, z + 0.25); add(brig, new THREE.PlaneGeometry(3.4, 2), sailM, 0, 11.7 - (12.5 - tall), z + 0.25);
+    // (the yards braced round a little, as they are with the wind on the beam: so the sails show from the side, which is how a passing ship is mostly seen)
+    for (const [wide, high, y, m] of [[5.6, 3.7, 5.1, sailM], [4.6, 3.1, 8.9, sail2M], [3.4, 2, 11.7 - (12.5 - tall), sailM]] as [number, number, number, THREE.Material][]) add(brig, new THREE.PlaneGeometry(wide, high), m, 0, y, z + 0.25).rotation.y = 0.62;
   }
   add(brig, tri([0, 3, 7.4], [0, 10.5, 2.5], [0, 3.2, 2.7]), sail2M);
   add(brig, new THREE.SphereGeometry(0.34, 8, 6), lampM, 0, 3.9, -5.2).name = "lamp";
