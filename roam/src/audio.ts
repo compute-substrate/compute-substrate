@@ -1,0 +1,166 @@
+// Sound, all of it made here (no files): the air of the place, which changes with where you are and the
+// time of day (wind always, surf near the shore, birds in the day, crickets and an owl at night, a fire's
+// crackle near a camp); a little music that never repeats quite the same way; and a sound for
+// everything you do. Browsers only allow sound after a first tap, so nothing plays until then.
+let ctx: AudioContext | null = null;
+let master: GainNode, fxBus: GainNode, airBus: GainNode, musicBus: GainNode, wet: GainNode;
+const stored = (k: string) => { try { return localStorage.getItem(k) !== "off"; } catch { return true; } };
+let soundOn = stored("roam.sound"), musicOn = stored("roam.music");
+const now = () => ctx!.currentTime;
+let white: AudioBuffer;
+
+function boot() {
+  if (ctx) return;
+  try { ctx = new AudioContext(); } catch { return; }
+  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 3.5; comp.connect(ctx.destination);
+  master = ctx.createGain(); master.gain.value = soundOn ? 0.9 : 0; master.connect(comp);
+  fxBus = ctx.createGain(); fxBus.gain.value = 0.9; fxBus.connect(master);
+  airBus = ctx.createGain(); airBus.gain.value = 1; airBus.connect(master);
+  musicBus = ctx.createGain(); musicBus.gain.value = musicOn ? 0.5 : 0; musicBus.connect(master);
+  // a hall to send things into: noise dying away
+  const len = Math.floor(ctx.sampleRate * 2.6), imp = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = imp.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2.6; }
+  const hall = ctx.createConvolver(); hall.buffer = imp; wet = ctx.createGain(); wet.gain.value = 0.5; wet.connect(hall); hall.connect(master);
+  white = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate); const d = white.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  startAir(); setInterval(conduct, 180);
+}
+for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, () => { boot(); if (ctx?.state === "suspended") ctx.resume(); }, { capture: true });
+
+type Opt = { at?: number; wet?: number; pan?: number; attack?: number; bus?: GainNode };
+const out = (g: AudioNode, o: Opt) => {
+  let n: AudioNode = g;
+  if (o.pan && "createStereoPanner" in ctx!) { const p = ctx!.createStereoPanner(); p.pan.value = o.pan; n.connect(p); n = p; }
+  n.connect(o.bus ?? fxBus); if (o.wet) { const s = ctx!.createGain(); s.gain.value = o.wet; n.connect(s); s.connect(wet); }
+};
+function tone(type: OscillatorType, f0: number, f1: number, dur: number, vol: number, o: Opt = {}) {
+  if (!ctx) return;
+  const t = now() + (o.at ?? 0), osc = ctx.createOscillator(), g = ctx.createGain(), a = o.attack ?? 0.006;
+  osc.type = type; osc.frequency.setValueAtTime(f0, t); osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dur);
+  osc.connect(g); out(g, o); osc.start(t); osc.stop(t + a + dur + 0.05);
+}
+function hiss(kind: BiquadFilterType, f0: number, f1: number, q: number, dur: number, vol: number, o: Opt = {}) {
+  if (!ctx) return;
+  const t = now() + (o.at ?? 0), src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), a = o.attack ?? 0.004;
+  src.buffer = white; src.loop = true; src.loopStart = Math.random(); f.type = kind; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dur);
+  src.connect(f); f.connect(g); out(g, o); src.start(t, Math.random() * 1.5); src.stop(t + a + dur + 0.05);
+}
+// a rough voice: a saw through a low filter, trembling
+function growl(f0: number, f1: number, dur: number, vol: number, cut: number, rate: number, o: Opt = {}) {
+  if (!ctx) return;
+  const t = now() + (o.at ?? 0), osc = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain(), trem = ctx.createOscillator(), depth = ctx.createGain();
+  osc.type = "sawtooth"; osc.frequency.setValueAtTime(f0, t); osc.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  f.type = "lowpass"; f.frequency.value = cut; f.Q.value = 2;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  trem.frequency.value = rate; depth.gain.value = vol * 0.5; trem.connect(depth); depth.connect(g.gain);
+  osc.connect(f); f.connect(g); out(g, { ...o, wet: o.wet ?? 0.15 }); osc.start(t); trem.start(t); osc.stop(t + dur + 0.05); trem.stop(t + dur + 0.05);
+}
+
+// ── the air of the place ──
+const air = { shore: 0, woods: 0, fire: 0, night: 0, fight: 0 };
+let seaG: GainNode, windG: GainNode, fireG: GainNode, cricketG: GainNode;
+function startAir() {
+  const loop = (kind: BiquadFilterType, freq: number, q: number, lfoRate: number, lfoDepth: number) => {
+    const src = ctx!.createBufferSource(), f = ctx!.createBiquadFilter(), g = ctx!.createGain(), swell = ctx!.createGain(), lfo = ctx!.createOscillator(), d = ctx!.createGain();
+    src.buffer = white; src.loop = true; f.type = kind; f.frequency.value = freq; f.Q.value = q; g.gain.value = 0;
+    swell.gain.value = 1 - lfoDepth / 2; lfo.frequency.value = lfoRate; d.gain.value = lfoDepth / 2; lfo.connect(d); d.connect(swell.gain);
+    src.connect(f); f.connect(swell); swell.connect(g); g.connect(airBus); src.start(0, Math.random()); lfo.start();
+    return { g, f };
+  };
+  const wind = loop("bandpass", 420, 0.5, 0.09, 0.45); windG = wind.g; windG.gain.value = 0.05;
+  const drift = ctx!.createOscillator(), dd = ctx!.createGain(); drift.frequency.value = 0.05; dd.gain.value = 160; drift.connect(dd); dd.connect(wind.f.frequency); drift.start();
+  seaG = loop("lowpass", 520, 0.3, 0.13, 0.6).g;
+  fireG = loop("lowpass", 190, 0.4, 2.1, 0.25).g;
+  // crickets: two high notes, each chopped fast, the pair coming and going
+  cricketG = ctx!.createGain(); cricketG.gain.value = 0; cricketG.connect(airBus);
+  for (const [f, r] of [[4150, 17], [4480, 21]]) { const o = ctx!.createOscillator(), g = ctx!.createGain(), chop = ctx!.createOscillator(), cg = ctx!.createGain(); o.frequency.value = f; g.gain.value = 0.5; chop.type = "square"; chop.frequency.value = r; cg.gain.value = 0.5; chop.connect(cg); cg.connect(g.gain); o.connect(g); g.connect(cricketG); o.start(); chop.start(); }
+}
+let nextBird = 0, nextPop = 0, nextOwl = 0;
+function birdsong() {
+  const pan = Math.random() * 1.6 - 0.8, vol = 0.018 + Math.random() * 0.022, kind = Math.floor(Math.random() * 4), base = 2200 + Math.random() * 1600;
+  if (kind === 0) for (let i = 0, n = 3 + Math.floor(Math.random() * 4); i < n; i++) tone("sine", base, base * 1.35, 0.055, vol, { at: i * 0.095, pan, wet: 0.5, bus: airBus });
+  else if (kind === 1) for (let i = 0; i < 2; i++) { tone("sine", base * 0.9, base * 0.62, 0.16, vol, { at: i * 0.5, pan, wet: 0.5, bus: airBus }); tone("sine", base * 0.62, base * 0.6, 0.2, vol * 0.8, { at: i * 0.5 + 0.2, pan, wet: 0.5, bus: airBus }); }
+  else if (kind === 2) for (let i = 0; i < 7; i++) tone("sine", base * (1 + (i % 2) * 0.18), base * (1.12 - (i % 2) * 0.1), 0.045, vol * 0.8, { at: i * 0.06, pan, wet: 0.5, bus: airBus });
+  else { tone("sine", base * 0.7, base * 1.2, 0.22, vol, { pan, wet: 0.6, bus: airBus }); tone("sine", base * 1.2, base * 0.9, 0.18, vol, { at: 0.26, pan, wet: 0.6, bus: airBus }); }
+}
+
+// ── music: slow chords under a few plucked notes, different every time ──
+const hz = (semi: number) => 220 * 2 ** (semi / 12);
+// chords as semitones above A3: by day a bright round, by night a darker one
+const DAYS = [[5, 9, 12, 16], [0, 4, 7, 12], [2, 5, 9, 14], [-2, 5, 10, 14]], NIGHTS = [[0, 3, 7, 10], [-4, 3, 8, 12], [-2, 2, 5, 10], [-5, 2, 7, 10]];
+const SCALE = [0, 2, 5, 7, 9, 12, 14, 17, 19, 21];
+let nextChord = 0, chordIx = 0, nextNote = 0, noteIx = 4, restUntil = 0, nextDrum = 0;
+function pad(notes: number[], dur: number) {
+  const t = now();
+  for (const n of notes) for (const det of [-5, 6]) {
+    const o = ctx!.createOscillator(), f = ctx!.createBiquadFilter(), g = ctx!.createGain();
+    o.type = "triangle"; o.frequency.value = hz(n - 12); o.detune.value = det; f.type = "lowpass"; f.frequency.value = 900;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.028, t + 3); g.gain.setValueAtTime(0.028, t + dur - 2.5); g.gain.linearRampToValueAtTime(0.0001, t + dur + 1.5);
+    o.connect(f); f.connect(g); g.connect(musicBus); const s = ctx!.createGain(); s.gain.value = 0.7; g.connect(s); s.connect(wet); o.start(t); o.stop(t + dur + 1.6);
+  }
+}
+function pluck(semi: number, vol: number) {
+  tone("triangle", hz(semi), hz(semi), 1.5, vol, { wet: 0.9, bus: musicBus, attack: 0.008 });
+  tone("sine", hz(semi + 12), hz(semi + 12), 0.9, vol * 0.4, { wet: 0.9, bus: musicBus, attack: 0.008 });
+}
+function conduct() {
+  if (!ctx || ctx.state !== "running") return;
+  const t = now(), night = air.night > 0.5;
+  // the air
+  const set = (g: GainNode, v: number) => g.gain.setTargetAtTime(v, t, 0.8);
+  set(seaG, air.shore * 0.11); set(fireG, air.fire * 0.07); set(cricketG, air.night * (1 - air.fire * 0.5) * 0.009); set(windG, 0.04 + (1 - air.woods) * 0.025);
+  if (t > nextBird) { nextBird = t + (night ? 9 + Math.random() * 14 : 1.2 + Math.random() * (5 - air.woods * 3)); if (!night || Math.random() < 0.15) birdsong(); }
+  if (air.fire > 0.05 && t > nextPop) { nextPop = t + 0.05 + Math.random() * 0.45; hiss("highpass", 1800 + Math.random() * 2500, 900, 1, 0.02 + Math.random() * 0.03, air.fire * (0.03 + Math.random() * 0.07), { bus: airBus }); }
+  if (night && t > nextOwl) { nextOwl = t + 22 + Math.random() * 30; if (Math.random() < 0.6) { tone("sine", 340, 330, 0.28, 0.03, { wet: 0.8, bus: airBus, attack: 0.05, pan: 0.5 }); tone("sine", 315, 300, 0.5, 0.035, { at: 0.42, wet: 0.8, bus: airBus, attack: 0.06, pan: 0.5 }); } else growlFar(); }
+  // the music
+  if (!musicOn) return;
+  if (t > nextChord) { const set = night ? NIGHTS : DAYS; chordIx = (chordIx + (Math.random() < 0.8 ? 1 : 2)) % set.length; pad(set[chordIx], 10); nextChord = t + 10; }
+  if (t > nextNote && t > restUntil) {
+    const chord = (night ? NIGHTS : DAYS)[chordIx], inChord = SCALE.filter(s => chord.some(c => (c - s) % 12 === 0 || (s - c) % 12 === 0));
+    noteIx = Math.max(0, Math.min(SCALE.length - 1, noteIx + Math.round((Math.random() - 0.5) * 4)));
+    const pick = Math.random() < 0.6 && inChord.length ? inChord[Math.floor(Math.random() * inChord.length)] : SCALE[noteIx];
+    pluck(pick + (night ? 0 : 12), 0.05 + Math.random() * 0.03);
+    nextNote = t + [0.45, 0.9, 0.9, 1.35, 1.8][Math.floor(Math.random() * 5)] * (night ? 1.4 : 1);
+    if (Math.random() < 0.16) restUntil = t + 4 + Math.random() * 7;
+  }
+  // a fight: a drum under it all
+  if (air.fight > 0.5 && t > nextDrum) { nextDrum = t + 0.6; tone("sine", 82, 46, 0.22, 0.2, { bus: musicBus }); if (Math.random() < 0.5) tone("sine", 82, 46, 0.14, 0.11, { at: 0.3, bus: musicBus }); }
+}
+// a wolf, a long way off
+function growlFar() { tone("sine", 300, 520, 0.7, 0.03, { wet: 1, bus: airBus, attack: 0.2, pan: -0.6 }); tone("sine", 520, 430, 1.4, 0.03, { at: 0.7, wet: 1, bus: airBus, attack: 0.05, pan: -0.6 }); }
+
+let stepAlt = false;
+export const audio = {
+  get on() { return soundOn; }, get music() { return musicOn; },
+  setOn(v: boolean) { soundOn = v; try { localStorage.setItem("roam.sound", v ? "on" : "off"); } catch {} if (ctx) master.gain.setTargetAtTime(v ? 0.9 : 0, now(), 0.05); },
+  setMusic(v: boolean) { musicOn = v; try { localStorage.setItem("roam.music", v ? "on" : "off"); } catch {} if (ctx) musicBus.gain.setTargetAtTime(v ? 0.5 : 0, now(), 0.3); },
+  // where you are and what's going on, each 0 to 1: the air follows
+  place(p: Partial<typeof air>) { Object.assign(air, p); },
+  // hush everything but the music while a loading screen is up
+  hush(v: boolean) { if (ctx) { airBus.gain.setTargetAtTime(v ? 0.25 : 1, now(), 0.4); fxBus.gain.setTargetAtTime(v ? 0 : 0.9, now(), 0.1); } },
+
+  tap() { tone("sine", 900, 640, 0.035, 0.035); },
+  step(sand: boolean) { stepAlt = !stepAlt; hiss(sand ? "lowpass" : "bandpass", sand ? 700 : (stepAlt ? 1100 : 900), sand ? 300 : 500, 0.7, 0.07, sand ? 0.05 : 0.04); tone("sine", stepAlt ? 78 : 70, 45, 0.05, 0.05); },
+  swing() { hiss("bandpass", 500, 2400, 1.6, 0.09, 0.1); hiss("bandpass", 2400, 700, 1.6, 0.1, 0.08, { at: 0.08 }); },
+  hit() { tone("triangle", 170, 62, 0.09, 0.3); hiss("bandpass", 2100, 900, 1, 0.045, 0.2); tone("sine", 1750, 1350, 0.07, 0.035, { wet: 0.3 }); },
+  hurt() { tone("sine", 120, 48, 0.16, 0.38); hiss("lowpass", 700, 200, 0.6, 0.12, 0.22); },
+  dodge() { hiss("bandpass", 1500, 600, 2, 0.1, 0.05); },
+  chop() { tone("triangle", 190, 72, 0.1, 0.28, { wet: 0.2 }); hiss("bandpass", 1300, 500, 1.2, 0.055, 0.22, { wet: 0.2 }); hiss("highpass", 3200, 2000, 0.8, 0.02, 0.1); },
+  treeFall() { growl(95, 58, 0.55, 0.1, 500, 9); hiss("lowpass", 1000, 180, 0.5, 0.7, 0.34, { at: 0.75, wet: 0.35 }); tone("sine", 64, 34, 0.45, 0.42, { at: 0.75 }); hiss("highpass", 2600, 1800, 0.7, 0.6, 0.07, { at: 0.5 }); },
+  log() { tone("triangle", 330, 210, 0.05, 0.13); tone("triangle", 520, 400, 0.045, 0.1, { at: 0.07 }); },
+  pick() { tone("triangle", 660, 890, 0.09, 0.09, { wet: 0.5 }); tone("sine", 1320, 1340, 0.14, 0.05, { at: 0.06, wet: 0.6 }); hiss("highpass", 3000, 2200, 1, 0.07, 0.035); },
+  loot() { tone("triangle", 587, 587, 0.09, 0.09, { wet: 0.4 }); tone("triangle", 880, 880, 0.14, 0.09, { at: 0.09, wet: 0.4 }); },
+  foe(kind: string, what: "attack" | "die") {
+    if (kind === "slime") { if (what === "attack") { tone("sine", 240, 92, 0.13, 0.16); hiss("lowpass", 600, 200, 1.5, 0.1, 0.1); } else { tone("sine", 280, 900, 0.07, 0.14); hiss("bandpass", 900, 300, 1.2, 0.2, 0.14, { at: 0.03 }); tone("sine", 160, 60, 0.18, 0.1, { at: 0.05 }); } }
+    else if (kind === "wolf") { if (what === "attack") { growl(150, 95, 0.2, 0.16, 800, 34); hiss("highpass", 2500, 1500, 1, 0.03, 0.08, { at: 0.12 }); } else { tone("sine", 720, 300, 0.36, 0.07, { wet: 0.4 }); growl(120, 70, 0.3, 0.08, 500, 20); } }
+    else { if (what === "attack") { growl(86, 56, 0.55, 0.26, 520, 23); hiss("lowpass", 450, 200, 0.5, 0.5, 0.14); } else { growl(92, 40, 0.8, 0.22, 420, 14); tone("sine", 60, 32, 0.4, 0.3, { at: 0.5 }); } }
+  },
+  kill() { hiss("bandpass", 900, 260, 0.9, 0.26, 0.14, { wet: 0.3 }); tone("sine", 990, 1320, 0.1, 0.05, { at: 0.05, wet: 0.6 }); tone("sine", 1480, 1760, 0.16, 0.04, { at: 0.13, wet: 0.6 }); },
+  level() { [523, 659, 784, 1047, 1319].forEach((f, i) => { tone("triangle", f, f, i === 4 ? 0.9 : 0.2, 0.11, { at: i * 0.095, wet: 0.7 }); tone("sine", f * 2, f * 2.01, i === 4 ? 1.1 : 0.2, 0.04, { at: i * 0.095, wet: 0.8 }); }); tone("sine", 261, 261, 1.2, 0.09, { attack: 0.1, wet: 0.5 }); hiss("highpass", 5000, 8000, 0.5, 0.9, 0.025, { at: 0.35, wet: 0.5 }); },
+  rested() { tone("sine", 523, 523, 0.3, 0.06, { wet: 0.7, attack: 0.05 }); tone("sine", 784, 784, 0.5, 0.06, { at: 0.16, wet: 0.7, attack: 0.05 }); },
+  saved() { [392, 523, 659, 784].forEach((f, i) => tone("sine", f, f, 2.2, 0.07, { at: i * 0.07, wet: 0.9, attack: 0.25, bus: musicBus })); tone("triangle", 1568, 1568, 1.4, 0.045, { at: 0.5, wet: 1, bus: musicBus }); },
+  fell() { tone("sine", 420, 96, 0.8, 0.2, { wet: 0.6 }); tone("sine", 70, 36, 0.5, 0.4, { at: 0.2 }); hiss("lowpass", 500, 120, 0.5, 0.6, 0.16, { at: 0.15 }); },
+  woke() { [330, 440, 554].forEach((f, i) => tone("sine", f, f, 1.4, 0.05, { at: i * 0.18, wet: 0.9, attack: 0.3 })); },
+  begin() { [294, 440, 587, 740].forEach((f, i) => tone("sine", f, f, 2.6, 0.06, { at: i * 0.12, wet: 1, attack: 0.4, bus: musicBus })); hiss("bandpass", 300, 1400, 0.6, 1.6, 0.05, { wet: 0.5, attack: 0.6 }); },
+};

@@ -1,85 +1,88 @@
-// Roam: a world in 3D that you play by tapping, saved to the network at campfires. Saving writes your
-// taps since the last save, and where you ended up, as records; the next stretch of play is drawn
-// from the block that save lands in. Opening the game reads your saves and checks every one by
-// playing it again. No server keeps any of it.
+// Roam: an island you play by tapping, saved at campfires. This is the page that puts it together:
+// the picture (sky, land, plants, camps, creatures, you), the sound, the camera, your taps, and the
+// little there is to read. Your progress is kept on the network; nothing here says how, on purpose.
 import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { connect, writingKey } from "../../kit/src/index";
 import { makeWriter, welcomeNew, HANDLED } from "../../games/writing";
-import { sound } from "../../games/sound";
 import * as S from "./sim";
-import { saveText, PER_RECORD } from "./log";
-import { makeNet, type Chain } from "./net";
-import { build, heightAt, toWorld, tileCentre, seeThrough } from "./world3d";
-import { person, creature, type Doing } from "./actors";
+import { makeNet } from "./net";
+import { G } from "./gfx";
+import { makeSky } from "./sky";
+import { makeLand, heightAt, toWorld, tileCentre, waterNear, kindAt } from "./land";
+import { makeFlora } from "./flora";
+import { makeCamps } from "./camp";
+import { makeLife } from "./life";
+import { makeFx } from "./fx";
+import { person, creature, type Doing, type Being } from "./actors";
+import { audio } from "./audio";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
-const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const get = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const put = (k: string, v: any) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+const param = new URLSearchParams(location.search);
 const phone = matchMedia("(max-width: 700px), (pointer: coarse)").matches;
 
 // ── the network ──
-const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined });
+const net = connect({ node: param.get("node") ?? undefined });
 const me = await writingKey("roam"), mine = me.address.toLowerCase();
 const LOOK = { bg: "#121a20", edge: "#2a3a44", ink: "#eef1ec", muted: "#9aa8ac", accent: "#f3a33c", accentInk: "#1d1208", accentEdge: "#c77c22" };
 let writerSaid = "";
-const write = makeWriter(net, me, html => { writerSaid = html.replace(/<[^>]+>/g, ""); if (writerSaid && loadingOn) status(writerSaid); }, LOOK, ["csd.welcome"], () => {});
+const write = makeWriter(net, me, html => { writerSaid = html.replace(/<[^>]+>/g, ""); if (loadingOn) status(writerSaid); }, LOOK, ["csd.welcome"], () => {});
 const roam = makeNet(net, mine);
 welcomeNew(net, me).catch(() => {});
 
-// ── the scene ──
+// ── the picture ──
+// how much to draw: phones start a step down, and anything that can't keep up steps down by itself
+const Q = { level: param.has("q") ? +param.get("q")! : phone ? 1 : 2, locked: param.has("q"), pr: 1, bloom: true, steps: 0 };
+Q.pr = Math.min(devicePixelRatio || 1, Q.level >= 2 ? 2 : Q.level === 1 ? 1.5 : 1); Q.bloom = Q.level >= 1;
 const canvas = $("world") as HTMLCanvasElement;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !phone, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, phone ? 1.5 : 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+renderer.setPixelRatio(Q.pr);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 500);
-const world = build(scene, { grass: phone ? 22000 : 60000, shadows: phone ? 1024 : 2048 });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.2, 900);
+const sky = makeSky(scene, Q.level >= 2 ? 2048 : 1024), land = makeLand(scene), flora = makeFlora(scene, { grass: Q.level >= 2 ? 85000 : Q.level === 1 ? 38000 : 16000 });
+const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene);
 const you = person(mine); scene.add(you.root);
-const foes = new Map<number, ReturnType<typeof creature> & { deadAt: number; hurtAt: number; attackAt: number; heading: number }>();
-// a ring on the ground where you tapped, and under what you're pointing at
-const ringG = new THREE.RingGeometry(0.32, 0.42, 32).rotateX(-Math.PI / 2);
-const marker = new THREE.Mesh(ringG, new THREE.MeshBasicMaterial({ color: "#fff2c8", transparent: true, opacity: 0, depthWrite: false })); scene.add(marker);
-const hoverRing = new THREE.Mesh(ringG, new THREE.MeshBasicMaterial({ color: "#ffe9a8", transparent: true, opacity: 0, depthWrite: false })); scene.add(hoverRing);
-let markerAt = -10;
+// the glow: bright things (fire, the sun on water, the old stones' light) spill a little
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q.level >= 2 ? 4 : 0 }));
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.7, 1.35));
+composer.addPass(new OutputPass());
 
-// ── particles: chips, sparks, leaves, dust ──
-const PN = 400, pPos = new Float32Array(PN * 3), pCol = new Float32Array(PN * 3), pVel = new Float32Array(PN * 3), pLife = new Float32Array(PN);
-const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
-const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.09, vertexColors: true, transparent: true, depthWrite: false }));
-particles.frustumCulled = false; scene.add(particles);
-let pNext = 0;
-function burst(at: THREE.Vector3, n: number, colors: string[], speed = 2.2, up = 2.5) {
-  for (let i = 0; i < n; i++) {
-    const k = pNext++ % PN, c = new THREE.Color(colors[i % colors.length]);
-    pPos.set([at.x, at.y, at.z], k * 3); pCol.set([c.r, c.g, c.b], k * 3);
-    pVel.set([(Math.random() - 0.5) * speed, up * (0.5 + Math.random()), (Math.random() - 0.5) * speed], k * 3); pLife[k] = 0.7 + Math.random() * 0.5;
-  }
-}
-function stepParticles(dt: number) {
-  for (let k = 0; k < PN; k++) {
-    if (pLife[k] <= 0) { pPos[k * 3 + 1] = -100; continue; }
-    pLife[k] -= dt; pVel[k * 3 + 1] -= 7 * dt;
-    pPos[k * 3] += pVel[k * 3] * dt; pPos[k * 3 + 1] += pVel[k * 3 + 1] * dt; pPos[k * 3 + 2] += pVel[k * 3 + 2] * dt;
-  }
-  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
-}
-// words that rise over someone and fade
+// ── words and pictures that rise over someone and fade ──
+const IC = {
+  log: `<svg viewBox="0 0 20 20"><rect x="2" y="6" width="14" height="8" rx="4" fill="#9a6b3c"/><ellipse cx="16" cy="10" rx="2.6" ry="4" fill="#e2bf86"/><ellipse cx="16" cy="10" rx="1.1" ry="1.8" fill="#b98a52"/></svg>`,
+  herb: `<svg viewBox="0 0 20 20"><path d="M10 18V9" stroke="#5aa552" stroke-width="2" stroke-linecap="round"/><path d="M10 12C5 12 3 9 3 6c4 0 7 2 7 6zM10 10c0-4 3-6 7-6 0 3-2 6-7 6z" fill="#6fbf5f"/><circle cx="10" cy="5" r="2.4" fill="#c79bff"/></svg>`,
+  hide: `<svg viewBox="0 0 20 20"><path d="M5 3l2 2h6l2-2 2 3-2 3 1 6-3 2-3-1-3 1-3-2 1-6-2-3z" fill="#b98f62"/></svg>`,
+  sword: `<svg viewBox="0 0 20 20"><path d="M15.5 2.5l2 2-8 8-2.2.2.2-2.2z" fill="currentColor"/><path d="M5 11l4 4M4.5 15.5l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
+  axe: `<svg viewBox="0 0 20 20"><path d="M5 17L13 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10.5 3c4-.6 7 2 7 5.6l-5.2-1.2z" fill="currentColor"/></svg>`,
+  leaf: `<svg viewBox="0 0 20 20"><path d="M4 16C4 8 9.5 4 16.5 4c0 7-3.6 12.6-12.5 12z" fill="currentColor"/><path d="M4 16l7-7" stroke="#0008" stroke-width="1.2" stroke-linecap="round"/></svg>`,
+};
 const floats: { el: HTMLElement; at: THREE.Vector3; born: number; life: number }[] = [];
-function float(at: THREE.Vector3, text: string, cls: string, life = 1.3) {
-  const el = document.createElement("div"); el.className = `float ${cls}`; el.textContent = text; $("floats").appendChild(el);
+function float(at: THREE.Vector3, html: string, cls: string, life = 1.25) {
+  const el = document.createElement("div"); el.className = `float ${cls}`; el.innerHTML = html; $("floats").appendChild(el);
   floats.push({ el, at: at.clone(), born: clock, life });
 }
+// things that happen a moment later (a tree hitting the ground)
+const later: { at: number; run: () => void }[] = [];
 
 // ── play ──
 let s: S.Session | null = null, seed = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
-let playing = false, chain: Chain | null = null, clock = 0;
+let playing = false, clock = 0, alpha = 0;
 const prev = new Map<number, [number, number]>();
 const liveKey = () => `roam.live.${mine}`;
-const youAt = (a = 1) => { const p = toWorld(s!.px + (s!.x - s!.px) * a, s!.py + (s!.y - s!.py) * a); return new THREE.Vector3(p.x, heightAt(p.x, p.y), p.y); };
-const doing: Doing = { moving: false, action: "idle", swingAt: -10, hurtAt: -10, deadAt: 0, heading: 0 };
+const at3 = (sx: number, sy: number, up = 0) => { const p = toWorld(sx, sy); return new THREE.Vector3(p.x, heightAt(p.x, p.y) + up, p.y); };
+const youAt = (a = 1) => at3(s!.px + (s!.x - s!.px) * a, s!.py + (s!.y - s!.py) * a);
+const doing: Doing = { moving: false, action: "idle", beat: 1, swings: 0, pickAt: -10, hurtAt: -10, cheerAt: -10, resting: false, heading: 0 };
+type Foe = ReturnType<typeof creature> & { deadAt: number; hurtAt: number; attackAt: number; heading: number };
+const foes = new Map<number, Foe>();
+let hurtFlash = 0;
 
 function tick() {
   const ss = s!;
@@ -90,44 +93,79 @@ function tick() {
   if (ss.saved) { ss.saved = false; saveNow(); }
 }
 function effect(f: S.Fx) {
-  const p = toWorld(f.x, f.y), at = new THREE.Vector3(p.x, heightAt(p.x, p.y) + 1.2, p.y);
-  const foeAt = () => { let best: number | null = null, bd = 1e9; for (const o of s!.foes) { const d = (o.x - f.x) ** 2 + (o.y - f.y) ** 2; if (d < bd) { bd = d; best = o.id; } } return best; };
-  if (f.kind === "swing") { doing.swingAt = clock; sound.swing(false); }
-  else if (f.kind === "hit") { float(at, String(f.n), "hit"); burst(at, 8, ["#ffffff", "#ffd27a"], 2.5, 2); const id = foeAt(); if (id !== null) foes.get(id) && (foes.get(id)!.hurtAt = clock); sound.swing(true); }
-  else if (f.kind === "miss") { float(at, "miss", "miss", 0.9); }
-  else if (f.kind === "hurt") {
-    float(at, `-${f.n}`, "hurt"); doing.hurtAt = clock; sound.hurt();
-    // whoever's closest did it
-    let best: number | null = null, bd = 1e12; for (const o of s!.foes) { if (o.dead) continue; const d = (o.x - s!.x) ** 2 + (o.y - s!.y) ** 2; if (d < bd) { bd = d; best = o.id; } }
-    if (best !== null && foes.get(best)) foes.get(best)!.attackAt = clock;
+  const ss = s!, w = S.theWorld(), foe = f.id !== undefined ? ss.foes[f.id] : null, model = f.id !== undefined ? foes.get(f.id) : undefined;
+  const mid = (up: number) => at3(f.x, f.y, up);
+  if (f.kind === "swing") { doing.swings++; fx.slash(youAt(), doing.heading, doing.swings % 2 ? 1 : -1, clock); audio.swing(); }
+  else if (f.kind === "hit") {
+    const at = mid((model?.tall ?? 1) * 0.55);
+    float(at.clone().setY(at.y + 0.5), String(f.n), (f.n ?? 0) >= 4 ? "hit big" : "hit"); fx.impact(at, clock); fx.sparks(at, { n: 9, colors: ["#fff6da", "#ffd27a"], speed: 3, up: 2.2, size: 0.13, life: 0.4, glow: 2.4 });
+    if (model) model.hurtAt = clock; audio.hit(); fx.shake(0.14);
   }
-  else if (f.kind === "kill") { burst(at, 20, ["#ffffff", "#d8d0c0", "#a8a090"], 3.5, 3); if (f.text) float(at, f.text, "loot"); sound.swing(true, true); }
-  else if (f.kind === "chop") { doing.swingAt = clock; burst(new THREE.Vector3(at.x, at.y - 0.6, at.z), 7, ["#c9a26b", "#8a6a44", "#e0c08a"], 2.4, 2.2); sound.chop(); }
-  else if (f.kind === "fall") {
-    if (f.text) { float(youAt().setY(youAt().y + 2), f.text, "fallen", 2.2); return; }
-    const w = S.theWorld(), tx = Math.floor(f.x / S.U), ty = Math.floor(f.y / S.U), i = w.treeAt[ty * S.W + tx];
-    if (i >= 0) world.fell(i, clock);
-    burst(new THREE.Vector3(at.x, at.y + 0.6, at.z), 26, ["#3f8446", "#5aa25a", "#c9a26b", "#2f6b3a"], 4, 2.5);
+  else if (f.kind === "miss") float(mid(1.3), "miss", "miss", 0.8);
+  else if (f.kind === "hurt" || f.kind === "dodge") {
+    if (model) model.attackAt = clock;
+    if (foe) audio.foe(foe.kind, "attack");
+    if (f.kind === "hurt") { float(youAt().setY(youAt().y + 1.9), `-${f.n}`, "hurt"); doing.hurtAt = clock; hurtFlash = 1; fx.shake(0.22 + (f.n ?? 1) * 0.04); fx.bits(youAt().setY(youAt().y + 1), { n: 6, colors: ["#d8402c", "#ff8a6a"], speed: 2, up: 2, size: 0.08, life: 0.5 }); audio.hurt(); }
+    else audio.dodge();
   }
-  else if (f.kind === "log" || f.kind === "herb") { float(at, f.text!, f.kind); sound.loot("common"); if (f.kind === "herb") doing.swingAt = clock; }
-  else if (f.kind === "level") { float(at.setY(at.y + 0.6), `${f.text}!`, "level", 2.4); sound.level(); levelRing(); }
-  else if (f.kind === "heal") float(at, "Rested", "rest", 1.6);
+  else if (f.kind === "kill") {
+    const at = mid(0.5), c = foe?.kind === "slime" ? ["#7fe06a", "#c8f5b8", "#3f9a4a"] : foe?.kind === "bear" ? ["#8b6645", "#d8c6b0", "#ffffff"] : ["#a8adb6", "#e6e8ec", "#ffffff"];
+    fx.bits(at, { n: 26, colors: c, speed: 3.2, up: 3.4, size: 0.13, life: 0.9, spread: 0.5 }); fx.sparks(at, { n: 14, colors: ["#ffffff", "#ffe9a8"], speed: 2, up: 3, size: 0.12, life: 0.7, glow: 2 }); fx.ring(at3(f.x, f.y), clock, "#ffe9a8", 0.3, 1.8, 0.5);
+    if (f.text) float(at.clone().setY(at.y + 0.9), `${IC.hide}<b>+${f.text.replace(/\D/g, "")}</b>`, "gain", 1.5);
+    if (foe) audio.foe(foe.kind, "die"); audio.kill(); fx.shake(0.2); bump("hides");
+  }
+  else if (f.kind === "chop") {
+    const i = w.treeAt[Math.floor(f.y / S.U) * S.W + Math.floor(f.x / S.U)], t = mid(0.75), p = youAt().setY(t.y);
+    if (i >= 0) flora.shake(i, clock);
+    fx.bits(t.clone().lerp(p, 0.3), { n: 8, colors: ["#d8b47c", "#9a6f44", "#efd3a0"], speed: 2.6, up: 2.4, size: 0.085, life: 0.6 });
+    if (i >= 0) fx.bits(flora.crown(i), { n: 4, colors: ["#5aa25a", "#3f8446", "#c9a24a"], speed: 0.9, up: 0.3, size: 0.11, life: 1.6, gravity: 1.6, spread: 1 });
+    audio.chop(); fx.shake(0.06);
+  }
+  else if (f.kind === "fall" && !f.text) {
+    const i = w.treeAt[Math.floor(f.y / S.U) * S.W + Math.floor(f.x / S.U)], t = mid(0), p = youAt(), away = Math.atan2(t.x - p.x, t.z - p.z);
+    if (i >= 0) flora.fell(i, clock, away);
+    audio.treeFall();
+    later.push({ at: clock + 0.95, run: () => { const land2 = new THREE.Vector3(t.x + Math.sin(away) * 1.4, t.y + 0.2, t.z + Math.cos(away) * 1.4); fx.bits(land2, { n: 30, colors: ["#5aa25a", "#3f8446", "#c9a24a", "#8a6a44"], speed: 3, up: 2.6, size: 0.12, life: 1.1, spread: 1.4 }); fx.bits(land2, { n: 14, colors: ["#cfc3a8", "#b5a88c"], speed: 1.6, up: 0.8, size: 0.22, life: 0.9, gravity: 0.6, spread: 1.6 }); fx.shake(0.4); } });
+  }
+  else if (f.kind === "fall") fallen();
+  else if (f.kind === "log") { float(youAt().setY(youAt().y + 1.9), `${IC.log}<b>+1</b>`, "gain", 1.4); audio.log(); bump("logs"); }
+  else if (f.kind === "herb") { doing.pickAt = clock; float(youAt().setY(youAt().y + 1.9), `${IC.herb}<b>+1</b>`, "gain", 1.4); fx.sparks(youAt().setY(youAt().y + 0.4), { n: 12, colors: ["#d7b2ff", "#ffffff"], speed: 1.2, up: 2.4, size: 0.11, life: 0.8, gravity: 2, glow: 2.2 }); audio.pick(); bump("herbs"); }
+  else if (f.kind === "level") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(f.text ?? ""); audio.level(); }
+  else if (f.kind === "heal") { fx.sparks(youAt().setY(youAt().y + 0.6), { n: 10, colors: ["#b6f0a8", "#ffffff"], speed: 0.8, up: 2, size: 0.1, life: 0.9, gravity: 1, glow: 1.8 }); audio.rested(); }
   hud();
 }
-// a ring of light when you level up
-const lvRing = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.05, 8, 48).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#9fe7ff", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-scene.add(lvRing); let lvAt = -10;
-const levelRing = () => { lvAt = clock; };
-
-// ── the camera: behind and above you, turned by dragging, closer by pinching or scrolling ──
-const cam = { yaw: -0.75, pitch: 0.95, dist: phone ? 11.5 : 11.5, at: new THREE.Vector3(), orbit: 0 };
-function placeCamera(dt: number, cinematic: boolean) {
-  const target = s ? youAt(alpha) : new THREE.Vector3();
-  cam.at.lerp(target.setY(target.y + 0.8), Math.min(1, dt * (cinematic ? 2 : 6)));
-  const yaw = cinematic ? cam.yaw + (cam.orbit += dt * 0.07) : cam.yaw, pitch = cinematic ? 0.42 : cam.pitch, dist = cinematic ? 16 : cam.dist;
-  camera.position.set(cam.at.x + Math.sin(yaw) * Math.cos(pitch) * dist, cam.at.y + Math.sin(pitch) * dist, cam.at.z + Math.cos(yaw) * Math.cos(pitch) * dist);
-  camera.lookAt(cam.at);
+// falling in a fight: the screen goes dark for a moment, and you wake at your fire
+function fallen() {
+  audio.fell(); $("fallen").classList.add("on");
+  cam.at.copy(youAt()).setY(youAt().y + 0.8);
+  setTimeout(() => { $("fallen").classList.remove("on"); audio.woke(); }, 1700);
 }
+
+// ── the camera: above and behind you, turned by dragging, closer by pinching or scrolling. While a
+// loading screen is up it drifts wide round where you are, and swoops back in when it's done ──
+const camp0 = S.theWorld().camps[0], c0 = tileCentre(camp0.x, camp0.y);
+const cam = { yaw: -0.75, pitch: 0.95, dist: 11.5, at: new THREE.Vector3(c0.x, heightAt(c0.x, c0.y) + 0.8, c0.y), wide: 1, wideTo: 1, orbit: -0.75, lift: 0 };
+const smooth = (x: number) => x * x * (3 - 2 * x);
+let spy: number | null = null;   // (?debug) a creature for the camera to watch instead of you
+function placeCamera(dt: number) {
+  if (s) { const target = spy !== null ? at3(s.foes[spy].x, s.foes[spy].y) : youAt(alpha); cam.at.lerp(target.setY(target.y + 0.8), Math.min(1, dt * 7)); }
+  cam.wide += Math.sign(cam.wideTo - cam.wide) * Math.min(Math.abs(cam.wideTo - cam.wide), dt / (cam.wideTo ? 1.6 : 2.6));
+  if (cam.wide > 0) cam.orbit += dt * 0.055;
+  const k = smooth(cam.wide), yaw = cam.yaw + (cam.orbit - cam.yaw) * k, dist = cam.dist + (21 - cam.dist) * k;
+  // never inside a hill: if the ground stands between the camera and you, look from higher up
+  let pitch = cam.pitch + (0.3 - cam.pitch) * k;
+  for (let n = 0; n < 12; n++, pitch += 0.07) {
+    let clear = true;
+    for (let i = 1; i <= 6 && clear; i++) { const f = i / 6, d = dist * f; if (heightAt(cam.at.x + Math.sin(yaw) * Math.cos(pitch) * d, cam.at.z + Math.cos(yaw) * Math.cos(pitch) * d) + 0.6 > cam.at.y + Math.sin(pitch) * d + k * 1.5 * f) clear = false; }
+    if (clear || pitch > 1.4) break;
+  }
+  cam.lift += (pitch - (cam.pitch + (0.3 - cam.pitch) * k) - cam.lift) * Math.min(1, dt * 5);
+  pitch = cam.pitch + (0.3 - cam.pitch) * k + cam.lift;
+  camera.position.set(cam.at.x + Math.sin(yaw) * Math.cos(pitch) * dist, cam.at.y + Math.sin(pitch) * dist + k * 1.5, cam.at.z + Math.cos(yaw) * Math.cos(pitch) * dist).add(fx.offset);
+  camera.lookAt(cam.at.x, cam.at.y + k * 2.2, cam.at.z);
+}
+const goWide = () => { cam.orbit = cam.yaw; cam.wideTo = 1; };
+const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -135,16 +173,16 @@ function pick(cx: number, cy: number): { id: number | null; tx: number; ty: numb
   if (!s) return null;
   const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObjects([...[...foes.values()].map(f => f.root), ...world.trees, ...world.herbs, world.terrain], true);
+  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...flora.pick, land.terrain], true);
   for (const h of hits) {
     let o: THREE.Object3D | null = h.object;
-    while (o && !o.userData.foe && o.parent) o = o.parent;
-    if (o?.userData.foe !== undefined && !s.foes[o.userData.foe].dead) return { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 };
-    if (h.object.name === "trees" && h.instanceId !== undefined && s.treeBack[h.instanceId] <= s.tick) return { id: S.idOf.tree(s, h.instanceId), tx: 0, ty: 0 };
+    while (o && o.userData.foe === undefined && o.parent) o = o.parent;
+    if (o?.userData.foe !== undefined) { if (!s.foes[o.userData.foe].dead) return { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 }; continue; }
+    if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); if (s.treeBack[i] <= s.tick) return { id: S.idOf.tree(s, i), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "herbs" && h.instanceId !== undefined) return { id: S.idOf.herb(s, h.instanceId), tx: 0, ty: 0 };
     if (h.object.name === "land") {
       const tx = Math.floor(h.point.x + S.W / 2), ty = Math.floor(h.point.z + S.H / 2);
-      // a tap on a fire means: go and stand by it
+      // a tap on a camp means: go and stand by the fire
       const camp = S.theWorld().camps.find(c => Math.abs(c.x - tx) <= 1 && Math.abs(c.y - ty) <= 1);
       return camp ? { id: null, tx: camp.x, ty: camp.y + 1 } : { id: null, tx, ty };
     }
@@ -156,228 +194,255 @@ let pinch0 = 0, dist0 = 0;
 canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = cam.dist; } });
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
-  if (!p) { if (e.pointerType === "mouse" && playing) hover(e.clientX, e.clientY); return; }
-  if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(24, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
-  cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.35, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004));
+  if (!p) { if (e.pointerType === "mouse" && playing) canvas.style.cursor = pick(e.clientX, e.clientY)?.id != null ? "pointer" : "default"; return; }
+  if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
+  if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.4, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
   p.x = e.clientX; p.y = e.clientY;
 });
 canvas.addEventListener("pointerup", e => {
   const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
-  if (!p || pointers.size || !playing) return;
+  if (!p || pointers.size || !playing || !s) return;
   if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 9 || performance.now() - p.t0 > 600) return;
   const a = pick(e.clientX, e.clientY); if (!a) return;
-  if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
-  else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) {
-    pending.push({ t: 0, k: "to", x: a.tx, y: a.ty });
-    const c = tileCentre(a.tx, a.ty); marker.position.set(c.x, heightAt(c.x, c.y) + 0.06, c.y); markerAt = clock;
-  }
+  audio.tap();
+  if (a.id !== null) { pending.push({ t: 0, k: "on", id: a.id }); tipDone(a.id < s.foes.length ? "fight" : a.id < s.foes.length + S.theWorld().trees.length ? "chop" : "herb"); }
+  else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); tipDone("walk"); }
 });
 canvas.addEventListener("pointercancel", e => pointers.delete(e.pointerId));
-canvas.addEventListener("wheel", e => { cam.dist = Math.max(6, Math.min(24, cam.dist * (1 + e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
-let hovered: number | null = null;
-function hover(x: number, y: number) { const a = pick(x, y); hovered = a?.id ?? null; canvas.style.cursor = hovered !== null ? "pointer" : "default"; }
+canvas.addEventListener("wheel", e => { cam.dist = Math.max(6, Math.min(22, cam.dist * (1 + e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
 
-// ── the loading screen: the world behind, slowly turning; a bar; hints while you wait ──
+// ── the loading screen: the island turning slowly behind a title, a bar, and a hint to read ──
 const HINTS = [
   "Fires keep you safe. Nothing follows you into their light.",
-  "Rest by a fire to heal.",
-  "Big trees give more logs before they fall.",
-  "Bears roam the far edges of the island. Come back when you're stronger.",
-  "Wolves are quick. If a fight goes badly, run for a fire.",
+  "Rest by a fire to heal, and to save.",
+  "Old trees give more wood before they fall.",
+  "Bears roam the far edges of the island. Come back stronger.",
+  "Wolves are quick. If a fight turns, run for a fire.",
   "Herbs grow back a while after you pick them.",
-  "Fall in a fight and you wake at your last fire, having dropped half of what you carried.",
+  "Fall in a fight and you wake at your last fire, lighter by half of what you carried.",
   "Tap a creature to fight it, a tree to chop it, an herb to pick it.",
-  "Drag to look around. Pinch or scroll to come closer.",
-  "Saving writes your moves since the last save to a public record that nobody owns.",
-  "Anyone can check a save by playing it again. It takes a few thousandths of a second.",
-  "No server keeps this world. Close the page and it's still here, the same for everyone.",
-  "After each save the creatures and their dice come from a block nobody could know in advance.",
-  "The longer you play between saves, the more there is to write down.",
+  "Drag to look around. Pinch to come closer.",
+  "The island has its own day and night. Everyone on it sees the same sky.",
+  "The standing stones were here before anyone.",
+  "Fireflies come out after dark.",
+  "Nobody keeps this island. It's still here when you come back.",
+  "If something goes for you, you fight back by yourself.",
 ];
 let loadingOn = false, hintAt = 0, hintIx = Math.floor(Math.random() * HINTS.length), barT0 = 0, barExpect = 3000;
 function status(line: string) { $("status").textContent = line; }
-function loading(title: string, line: string, expect = 3000) {
-  loadingOn = true; $("loading").hidden = false; $("loading").classList.remove("out");
-  $("ltitle").textContent = title; status(line); barT0 = performance.now(); barExpect = expect;
+function loading(title: string, expect: number) {
+  loadingOn = true; $("loading").hidden = false; $("loading").classList.remove("out", "ready");
+  $("ltitle").textContent = title; status(""); barT0 = performance.now(); barExpect = expect;
   ($("bar").firstElementChild as HTMLElement).style.width = "0%";
-  showHint(); $("hud").classList.add("away");
+  showHint(); $("hud").classList.add("away"); goWide(); audio.hush(true);
 }
-function showHint() { hintAt = performance.now(); hintIx = (hintIx + 1) % HINTS.length; const h = $("hint"); h.classList.remove("in"); setTimeout(() => { h.textContent = HINTS[hintIx]; h.classList.add("in"); }, 350); }
+function showHint() { hintAt = performance.now(); hintIx = (hintIx + 1) % HINTS.length; const h = $("hint"); h.classList.remove("in"); setTimeout(() => { h.textContent = HINTS[hintIx]; h.classList.add("in"); }, 400); }
 async function done() {
   ($("bar").firstElementChild as HTMLElement).style.width = "100%";
-  await new Promise(r => setTimeout(r, 400));
-  $("loading").classList.add("out"); $("hud").classList.remove("away");
-  await new Promise(r => setTimeout(r, 900));
+  await wait(350);
+  $("loading").classList.add("out"); $("hud").classList.remove("away"); comeIn(); audio.hush(false);
+  await wait(1100);
   $("loading").hidden = true; loadingOn = false;
 }
+// the first time in: wait for a tap, so the sound can start with the swoop down
+const begin = () => new Promise<void>(res => { $("loading").classList.add("ready"); const go = () => { removeEventListener("pointerup", go); removeEventListener("keydown", go); audio.begin(); res(); }; addEventListener("pointerup", go); addEventListener("keydown", go); });
 
-// ── opening: read your saves, check every one, carry on where you left off ──
+// ── opening: find where you left off ──
 async function open() {
-  loading("Roam", "Finding your way back", 6000);
+  loading("Roam", 5000);
+  let chain: Awaited<ReturnType<typeof roam.chain>>;
   for (;;) {
     try {
-      chain = await roam.chain((n, of) => status(`Checking your saves: ${n} of ${of}`));
-      if (chain.waiting) { status("Your last save is still settling into the network"); await roam.landed(chain.waiting.tag); continue; }
+      chain = await roam.chain();
+      if (chain.waiting) { await roam.landed(chain.waiting.tag); continue; }
       break;
-    } catch (e) { console.error(e); status("Can't reach the network just now. Trying again"); await new Promise(r => setTimeout(r, 8000)); }
+    } catch (e) { console.error(e); status("Can't reach the island just now. Trying again."); await wait(8000); status(""); }
   }
-  const good = chain.saves.filter(x => x.good).length, mins = Math.round(chain.ticks / S.TPS / 60);
-  status(chain.saves.length ? `Checked ${good === 1 ? "your save" : `all ${good} saves`} (${mins < 1 ? "under a minute" : `${mins} minute${mins === 1 ? "" : "s"}`} of play) by playing ${good === 1 ? "it" : "them"} again, in ${chain.checkedMs < 10 ? chain.checkedMs.toFixed(1) : Math.round(chain.checkedMs)} ms` : "A new world");
   from = chain.you; seed = chain.seed;
   const live = get<{ seed: string; evs: S.Ev[]; tick: number; at: number } | null>(liveKey(), null);
   if (live && live.seed === seed) { s = S.replay(from, seed, live.evs, live.tick); log = live.evs; started = live.at; }
   else { s = S.start(from, seed); log = []; started = Date.now(); }
-  syncFoes(true);
-  await new Promise(r => setTimeout(r, 2200));
+  syncFoes(true); cam.at.copy(youAt()).setY(youAt().y + 0.8);
+  await wait(1200);
+  await begin();
   await done();
-  playing = true; hud(); showSaves();
+  playing = true; hud(); tip();
 }
 
-// ── saving: a loading screen while it's written down and lands ──
+// ── saving: at a fire, behind a loading screen ──
 async function saveNow() {
-  playing = false; pending = [];
-  const ss = s!, mins = Math.max(1, Math.round(ss.tick / S.TPS / 60));
-  loading("Saving", "Writing down your journey", 150_000);
+  playing = false; pending = []; writerSaid = "";
+  const ss = s!;
+  loading("Saving", 150_000);
   try {
-    const r = await roam.save(write, ss.you, log, seed, (i, n) => status(n > 1 ? `Writing your save: part ${i} of ${n}` : `Writing your save: ${mins} minute${mins === 1 ? "" : "s"} of play`));
-    status("Waiting for the network to take it in. This takes a minute or two");
-    put(liveKey(), { seed, evs: log, tick: ss.tick, at: started, saving: r.tag });
+    const r = await roam.save(write, ss.you, log, seed);
+    status(""); put(liveKey(), { seed, evs: log, tick: ss.tick, at: started, saving: r.tag });
     const l = await roam.landed(r.tag);
     from = structuredClone(ss.you); seed = l.seed; log = []; started = Date.now(); put(liveKey(), null);
-    status("Saved. The world wakes again");
-    s = S.start(from, seed); syncFoes(true);
-    chain = await roam.chain().catch(() => chain);
-    await new Promise(r => setTimeout(r, 1200));
+    s = S.start(from, seed); syncFoes(true); tipDone("save");
+    $("ltitle").textContent = "Saved"; audio.saved();
+    await wait(1500);
   } catch (e: any) {
-    // nothing was written (out of what it costs, or the network didn't answer): carry on playing
+    // it didn't go through: carry on playing, and try again at the fire
     if (e !== HANDLED) console.error(e);
-    status(writerSaid || "That didn't go through. Nothing was spent. Your journey is still here; try again by the fire.");
-    await new Promise(r => setTimeout(r, 3500));
+    status(writerSaid || "Couldn't save just now. Your journey is safe here. Try again at the fire.");
+    await wait(3800);
   }
-  await done(); playing = true; hud(); showSaves();
+  await done(); playing = true; hud();
 }
 
-// ── creatures: one model each, kept in step with the sim ──
+// ── creatures: a model each, kept in step with the rules ──
 function syncFoes(reset = false) {
-  if (reset) { for (const f of foes.values()) scene.remove(f.root); foes.clear(); }
+  if (reset) { for (const f of foes.values()) scene.remove(f.root, f.bar); foes.clear(); }
   for (const f of s!.foes) {
     let m = foes.get(f.id);
-    if (!m) { m = Object.assign(creature(f.kind), { deadAt: 0, hurtAt: -10, attackAt: -10, heading: 0 }); m.root.userData.foe = f.id; m.root.traverse(o => { o.userData.foe ??= f.id; }); foes.set(f.id, m); scene.add(m.root); }
+    if (!m) { m = Object.assign(creature((param.get("as") as S.Kind) ?? f.kind, f.id), { deadAt: 0, hurtAt: -10, attackAt: -10, heading: (f.id * 2.4) % 6.28 }); m.root.userData.foe = f.id; foes.set(f.id, m); scene.add(m.root, m.bar); }
     if (f.dead && !m.deadAt) m.deadAt = clock;
     if (!f.dead && m.deadAt) m.deadAt = 0;
   }
 }
 
-// ── what's on screen besides the world ──
-let lastHud = "";
+// ── what there is to read ──
+const RING = 2 * Math.PI * 15;
+const SKILL_ICON = [IC.sword, IC.axe, IC.leaf];
+$("skills").innerHTML = [0, 1, 2].map(i => `<div class="sk" id="sk${i}"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" stroke-dasharray="${RING}" stroke-dashoffset="${RING}" transform="rotate(-90 18 18)"/></svg><span class="ic">${SKILL_ICON[i]}</span><b>1</b></div>`).join("");
+$("bag").innerHTML = (["logs", "herbs", "hides"] as const).map(k => `<span class="it" id="it-${k}">${IC[k === "logs" ? "log" : k === "herbs" ? "herb" : "hide"]}<b>0</b></span>`).join("");
+const shown: Record<string, string> = {};
+const setText = (el: Element | null, v: string) => { if (el && el.textContent !== v) el.textContent = v; };
 function hud() {
   if (!s) return;
-  const skill = (i: 0 | 1 | 2, icon: string) => {
-    const xp = s!.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1));
-    return `<div class="skill" title="${S.SKILLS[i]}"><span class="ic">${icon}</span><b>${l}</b><i><u style="width:${l >= 99 ? 100 : Math.floor((xp - a) / (b - a) * 100)}%"></u></i></div>`;
-  };
-  const SW = `<svg viewBox="0 0 16 16"><path d="M3 13l7-7M10 3l3 3-2 2-3-3zM2 12l2 2" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>`;
-  const AX = `<svg viewBox="0 0 16 16"><path d="M4 14L11 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M9 2c3 0 5 2 5 5l-4-1z" fill="currentColor"/></svg>`;
-  const LF = `<svg viewBox="0 0 16 16"><path d="M3 13C3 6 8 3 14 3c0 6-3 11-10 10zM3 13l6-6" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>`;
-  const html = `<div class="hp"><i style="width:${Math.max(0, s.you.hp / S.maxHp(s.you) * 100)}%"></i><span>${s.you.hp} / ${S.maxHp(s.you)}</span></div>
-    <div class="skills">${skill(0, SW)}${skill(1, AX)}${skill(2, LF)}</div>
-    <div class="pack"><span><b>${s.you.logs}</b> logs</span><span><b>${s.you.herbs}</b> herbs</span><span><b>${s.you.hides}</b> hides</span></div>`;
-  if (html !== lastHud) { $("hudbox").innerHTML = html; lastHud = html; }
-  const mins = Math.floor((Date.now() - started) / 60000), chars = saveText(s.you, log).length;
-  $("unsaved").textContent = log.length ? `Not saved for ${mins < 1 ? "under a minute" : `${mins} min`}` : "";
-  $("unsaved").title = `${chars} characters, ${Math.ceil(chars / PER_RECORD)} record${Math.ceil(chars / PER_RECORD) === 1 ? "" : "s"}`;
+  const hp = Math.max(0, s.you.hp), max = S.maxHp(s.you);
+  ($("hpfill") as HTMLElement).style.width = `${hp / max * 100}%`; setText($("hpn"), String(hp));
+  $("hp").classList.toggle("low", hp / max < 0.35);
+  for (const i of [0, 1, 2] as const) {
+    const xp = s.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1)), frac = l >= 99 ? 1 : (xp - a) / (b - a), el = $(`sk${i}`);
+    setText(el.querySelector("b"), String(l)); (el.querySelector(".fg") as SVGElement).setAttribute("stroke-dashoffset", String(RING * (1 - frac)));
+  }
+  for (const k of ["logs", "herbs", "hides"] as const) setText($(`it-${k}`).querySelector("b"), String(s.you[k]));
   $("save").hidden = !playing || S.atCamp(s) < 0 || !log.length;
 }
-setInterval(hud, 1000);
-function showSaves() {
-  const list = chain?.saves ?? [];
-  $("saves").innerHTML = list.length ? list.slice(-12).reverse().map((sv, i) => `<li><b>Save ${list.length - i}</b> ${sv.records} record${sv.records === 1 ? "" : "s"}, ${sv.chars} characters${sv.good ? "" : " <em>(didn't check out, passed over)</em>"}</li>`).join("") : `<li class="muted">Nothing saved yet. Find a campfire.</li>`;
-  $("who").textContent = me.doorway ? "You're playing with your Doorway key." : "You're playing with a key kept in this browser.";
+const bump = (k: string) => { const el = $(`it-${k}`); el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); };
+setInterval(hud, 500);
+function toast(text: string) {
+  const m = /^(.*) (\d+)$/.exec(text), el = $("toast");
+  el.innerHTML = m ? `<small>Level up</small><b>${m[1]} <i>${m[2]}</i></b>` : `<b>${text}</b>`;
+  el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
 }
+// the first few things to do, said once each
+const TIPS: [string, string][] = [["walk", "Tap the ground to walk there"], ["chop", "Tap a tree to chop it"], ["fight", "Tap a creature to fight it"], ["save", "Rest at a fire to save"]];
+let tipsDone = get<string[]>("roam.tips", []);
+function tip() { const next = TIPS.find(([k]) => !tipsDone.includes(k)), el = $("tip"); el.classList.toggle("on", !!next && playing); if (next) el.textContent = next[1]; }
+function tipDone(k: string) { if (tipsDone.includes(k) || !TIPS.some(t => t[0] === k)) return; tipsDone = [...tipsDone, k]; put("roam.tips", tipsDone); $("tip").classList.remove("on"); setTimeout(tip, 900); }
 $("save").onclick = () => { if (playing && s) pending.push({ t: 0, k: "save" }); };
-$("menu").onclick = () => { $("panel").hidden = !$("panel").hidden; };
-$("close").onclick = () => { $("panel").hidden = true; };
-sound.button($("sound") as HTMLButtonElement);
-sound.sea();
+const drawToggles = () => { $("sound").classList.toggle("off", !audio.on); ($("tsound") as HTMLInputElement).checked = audio.on; ($("tmusic") as HTMLInputElement).checked = audio.music; };
+$("sound").onclick = () => { audio.setOn(!audio.on); drawToggles(); };
+$("help").onclick = () => { $("card").hidden = !$("card").hidden; };
+$("card").onclick = e => { if (e.target === $("card") || (e.target as HTMLElement).id === "cardclose") $("card").hidden = true; };
+$("tsound").onchange = () => { audio.setOn(($("tsound") as HTMLInputElement).checked); drawToggles(); };
+$("tmusic").onchange = () => { audio.setMusic(($("tmusic") as HTMLInputElement).checked); drawToggles(); };
+drawToggles();
 
 // ── the loop: the world at 20 ticks a second, drawn as often as the screen allows ──
-let last = performance.now(), acc = 0, kept = 0, alpha = 0;
+let last = performance.now(), acc = 0, kept = 0, placed = 0, slow = 0, frames = 0;
+const forceTod = param.has("tod") ? +param.get("tod")! : undefined;
+const being: Being = { moving: false, speed: 0, heading: 0, attackAt: 0, hurtAt: 0, deadAt: 0, hp: 1, alert: false };
 function frame(now: number) {
-  const dt = Math.min(0.1, (now - last) / 1000); last = now; clock += dt;
+  const dt = Math.min(0.1, (now - last) / 1000); last = now; clock += dt; G.time.value = clock;
   if (s && playing) {
     acc += dt * 1000;
-    while (acc >= 1000 / S.TPS) { tick(); acc -= 1000 / S.TPS; }
+    while (acc >= 1000 / S.TPS) { tick(); acc -= 1000 / S.TPS; if (!playing) break; }
     alpha = acc / (1000 / S.TPS);
     if (now - kept > 2000) { kept = now; put(liveKey(), { seed, evs: log, tick: s.tick, at: started }); }
   }
+  for (let i = later.length - 1; i >= 0; i--) if (clock >= later[i].at) { later[i].run(); later.splice(i, 1); }
+  const st = sky.update(cam.at, Date.now(), forceTod);
+  renderer.toneMappingExposure = st.exposure;
+  land.update(st); flora.update(clock, s); life.update(clock, st, cam.at);
+  const fireDist = camps.update(clock, st.night, cam.at);
   if (s) {
     syncFoes();
-    // you
-    const p = youAt(alpha), moving = s.x !== s.px || s.y !== s.py;
-    you.root.position.copy(p);
-    doing.moving = moving;
-    doing.action = s.task?.kind ?? "idle";
-    if (moving) doing.heading = Math.atan2(s.x - s.px, s.y - s.py);
-    else if (s.task) {
-      const w = S.theWorld(), t = s.task;
-      const g = t.kind === "fight" ? toWorld(s.foes[t.id].x, s.foes[t.id].y) : t.kind === "chop" ? tileCentre(w.trees[t.id].x, w.trees[t.id].y) : tileCentre(w.herbs[t.id].x, w.herbs[t.id].y);
-      doing.heading = Math.atan2(g.x - p.x, g.y - p.z);
+    const ss = s, p = youAt(alpha), moving = ss.x !== ss.px || ss.y !== ss.py;
+    you.root.position.copy(p); G.player.value.copy(p);
+    doing.moving = moving; doing.resting = S.atCamp(ss) >= 0; doing.action = "idle"; doing.beat = 1;
+    if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
+    let aim: Parameters<typeof fx.target>[0] = null;
+    if (ss.task) {
+      const [gx, gy, reach] = S.targetOf(ss, ss.task), g = at3(gx, gy), near = (gx - ss.x) ** 2 + (gy - ss.y) ** 2 <= (reach * 1.05) ** 2;
+      if (!moving) doing.heading = Math.atan2(g.x - p.x, g.z - p.z);
+      if (near && !moving) {
+        doing.action = ss.task.kind;
+        doing.beat = ss.task.kind === "chop" ? ((ss.work % 36) + alpha) / 36 : ss.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (ss.cool - alpha) / 14)) : 1;
+      }
+      aim = { at: g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "chop" ? 1.25 : 0.8 };
     }
-    you.animate(doing, clock, dt);
+    fx.target(aim);
+    you.animate(doing, clock, dt, () => { if (!playing) return; const sand = kindAt(p.x, p.z) === S.T.Sand; audio.step(sand); fx.bits(p.clone().setY(p.y + 0.05), { n: 2, colors: sand ? ["#e2cb93", "#cdb680"] : ["#9db86a", "#8a7a55"], speed: 0.5, up: 0.5, size: 0.1, life: 0.45, gravity: 1.5 }); });
     // them
-    for (const f of s.foes) {
-      const m = foes.get(f.id)!, pr = prev.get(f.id) ?? [f.x, f.y];
-      const q = toWorld(pr[0] + (f.x - pr[0]) * alpha, pr[1] + (f.y - pr[1]) * alpha);
-      const far = Math.abs(q.x - p.x) + Math.abs(q.y - p.z) > 40;
-      m.root.visible = !far && (!m.deadAt || clock - m.deadAt < 2.2);
+    const safe = doing.resting; let fighting = 0;
+    for (const f of ss.foes) {
+      const m = foes.get(f.id)!, pr = prev.get(f.id) ?? [f.x, f.y], q = toWorld(pr[0] + (f.x - pr[0]) * alpha, pr[1] + (f.y - pr[1]) * alpha);
+      const dx = p.x - q.x, dz = p.z - q.y, far = Math.abs(dx) + Math.abs(dz);
+      m.root.visible = far < 44 && (!m.deadAt || clock - m.deadAt < 1.6); m.bar.visible = false;
       if (!m.root.visible) continue;
-      m.root.position.set(q.x, heightAt(q.x, q.y), q.y);
-      const mv = pr[0] !== f.x || pr[1] !== f.y;
-      if (mv) m.heading = Math.atan2(f.x - pr[0], f.y - pr[1]);
-      else if (Math.abs(q.x - p.x) + Math.abs(q.y - p.z) < 3) m.heading = Math.atan2(p.x - q.x, p.z - q.y);
-      m.animate({ moving: mv, action: "idle", swingAt: 0, hurtAt: m.hurtAt, deadAt: m.deadAt, heading: m.heading }, clock, dt, m.attackAt);
+      const y = heightAt(q.x, q.y), mv = pr[0] !== f.x || pr[1] !== f.y, k = S.KINDS[f.kind];
+      m.root.position.set(q.x, y, q.y);
+      being.alert = !f.dead && !safe && (far < k.sense || (ss.task?.kind === "fight" && ss.task.id === f.id));
+      if (mv) m.heading = Math.atan2(f.x - pr[0], f.y - pr[1]); else if (being.alert || far < 2.5) m.heading = Math.atan2(dx, dz);
+      being.moving = mv && !f.dead; being.speed = Math.hypot(f.x - pr[0], f.y - pr[1]) / S.U * S.TPS; being.heading = m.heading; being.attackAt = m.attackAt; being.hurtAt = m.hurtAt; being.deadAt = m.deadAt; being.hp = f.hp / k.hp;
+      m.animate(being, clock, dt);
+      if (m.bar.visible) { m.bar.position.set(q.x, y + m.tall + 0.45, q.y); m.bar.quaternion.copy(camera.quaternion); }
+      if (being.alert && far < 4) fighting = 1;
     }
-    // rings
-    const mk = clock - markerAt; (marker.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - mk * 1.2); marker.scale.setScalar(1 + mk * 0.6);
-    const hv = hovered !== null ? targetPos(hovered) : null;
-    (hoverRing.material as THREE.MeshBasicMaterial).opacity = hv ? 0.55 + Math.sin(clock * 5) * 0.15 : 0; if (hv) hoverRing.position.copy(hv);
-    const lv = clock - lvAt; lvRing.position.copy(p).setY(p.y + 0.1 + lv * 1.2); lvRing.scale.setScalar(1 + lv * 2); (lvRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - lv * 0.7);
-  }
-  stepParticles(dt);
-  world.update(clock, s, cam.at);
-  placeCamera(dt, loadingOn);
+    // the air around you, a couple of times a second
+    if (now - placed > 500) {
+      placed = now; const { tx, ty } = { tx: Math.floor(p.x + S.W / 2), ty: Math.floor(p.z + S.H / 2) }, w = S.theWorld();
+      let trees = 0; for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const x = tx + i, y = ty + j; if (x >= 0 && y >= 0 && x < S.W && y < S.H && w.treeAt[y * S.W + x] >= 0) trees++; }
+      audio.place({ shore: Math.max(0, 1 - waterNear(p.x, p.z) / 9), woods: Math.min(1, trees / 10), fire: Math.max(0, 1 - fireDist / 7), night: st.night, fight: fighting });
+    }
+  } else audio.place({ night: st.night });
+  hurtFlash = Math.max(0, hurtFlash - dt * 2.2);
+  if (s) $("hurt").style.opacity = String(Math.min(1, hurtFlash * 0.75 + (s.you.hp / S.maxHp(s.you) < 0.35 ? 0.3 + Math.sin(clock * 5) * 0.12 : 0)));
+  // size
+  const cw = canvas.clientWidth, ch = canvas.clientHeight, pr = renderer.getPixelRatio();
+  if (canvas.width !== Math.round(cw * pr) || canvas.height !== Math.round(ch * pr)) { renderer.setSize(cw, ch, false); composer.setPixelRatio(pr); composer.setSize(cw, ch); camera.aspect = cw / ch; camera.fov = cw < ch ? 48 : 40; camera.updateProjectionMatrix(); }
+  placeCamera(dt);
+  camera.updateMatrixWorld();
+  fx.update(dt, clock, camera, ch * pr);
   // the words over people
-  const w2 = canvas.clientWidth, h2 = canvas.clientHeight;
   for (let i = floats.length - 1; i >= 0; i--) {
     const f = floats[i], age = (clock - f.born) / f.life;
     if (age > 1) { f.el.remove(); floats.splice(i, 1); continue; }
-    const v = f.at.clone().setY(f.at.y + age * 0.9).project(camera);
-    f.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * w2}px, ${(-v.y * 0.5 + 0.5) * h2}px) translate(-50%, -50%) scale(${age < 0.15 ? 0.6 + age * 2.7 : 1})`;
-    f.el.style.opacity = String(Math.min(1, (1 - age) * 2.5));
+    const v = f.at.clone().setY(f.at.y + age * 0.9).project(camera), pop = age < 0.12 ? 0.5 + age * 5.5 : age < 0.2 ? 1.16 - (age - 0.12) * 2 : 1;
+    f.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * cw}px, ${(-v.y * 0.5 + 0.5) * ch}px) translate(-50%, -50%) scale(${pop})`;
+    f.el.style.opacity = String(Math.min(1, (1 - age) * 3));
   }
   if (loadingOn) {
-    const k = (performance.now() - barT0) / barExpect;
-    ($("bar").firstElementChild as HTMLElement).style.width = `${Math.min(96, (1 - Math.exp(-k * 1.7)) * 100)}%`;
-    if (performance.now() - hintAt > 7000) showHint();
+    ($("bar").firstElementChild as HTMLElement).style.width = `${Math.min(96, (1 - Math.exp(-(performance.now() - barT0) / barExpect * 1.7)) * 100)}%`;
+    if (performance.now() - hintAt > 7500) showHint();
   }
-  // size
-  const cw = canvas.clientWidth, ch = canvas.clientHeight;
-  if (canvas.width !== Math.round(cw * renderer.getPixelRatio()) || canvas.height !== Math.round(ch * renderer.getPixelRatio())) { renderer.setSize(cw, ch, false); camera.aspect = cw / ch; camera.updateProjectionMatrix(); }
-  // where you are on screen, for the treetops in front of you to open up
-  if (s && !loadingOn) {
-    const pr = renderer.getPixelRatio(), v = you.root.position.clone().setY(you.root.position.y + 0.9), vv = v.clone().project(camera);
-    seeThrough.at.value.set((vv.x * 0.5 + 0.5) * cw * pr, (vv.y * 0.5 + 0.5) * ch * pr);
-    seeThrough.depth.value = -v.applyMatrix4(camera.matrixWorldInverse).z; seeThrough.r.value = Math.min(cw, ch) * pr * 0.16;
-  } else seeThrough.r.value = 0;
-  renderer.render(scene, camera);
+  // treetops between the camera and you open up
+  if (s && cam.wide < 0.5) {
+    const v = (spy !== null ? cam.at.clone().setY(cam.at.y - 0.8) : you.root.position.clone()), vv = v.setY(v.y + 0.9).clone().project(camera);
+    G.seeAt.value.set((vv.x * 0.5 + 0.5) * cw * pr, (vv.y * 0.5 + 0.5) * ch * pr);
+    G.seeDepth.value = -v.applyMatrix4(camera.matrixWorldInverse).z; G.seeR.value = Math.min(cw, ch) * pr * 0.17 * (1 - cam.wide * 2);
+  } else G.seeR.value = 0;
+  if (Q.bloom) composer.render(dt); else renderer.render(scene, camera);
+  // can't keep up? draw a little less, a step at a time
+  if (!Q.locked && playing && !document.hidden) {
+    slow += dt; frames++;
+    if (frames >= 150) { if (slow / frames > 0.031) lighten(); slow = 0; frames = 0; }
+  }
   requestAnimationFrame(frame);
 }
-function targetPos(id: number): THREE.Vector3 | null {
-  const w = S.theWorld();
-  if (id < s!.foes.length) { const f = s!.foes[id]; if (f.dead) return null; const q = toWorld(f.x, f.y); return new THREE.Vector3(q.x, heightAt(q.x, q.y) + 0.05, q.y); }
-  const t = id - s!.foes.length;
-  if (t < w.trees.length) { const c = tileCentre(w.trees[t].x, w.trees[t].y); return new THREE.Vector3(c.x, heightAt(c.x, c.y) + 0.05, c.y); }
-  const h = w.herbs[t - w.trees.length]; const c = tileCentre(h.x, h.y); return new THREE.Vector3(c.x, heightAt(c.x, c.y) + 0.05, c.y);
+function lighten() {
+  const step = Q.steps++;
+  if (step === 0 && Q.pr > 1) { Q.pr = Math.max(1, Q.pr - 0.5); renderer.setPixelRatio(Q.pr); }
+  else if (step <= 1) flora.setGrass(0.5);
+  else if (step === 2) Q.bloom = false;
+  else if (step === 3) { sky.sun.castShadow = false; flora.setGrass(0.3); }
+  else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
+// for looking closely while building it (?debug)
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, push: (e: S.Ev) => pending.push(e) };
 requestAnimationFrame(frame);
 open();

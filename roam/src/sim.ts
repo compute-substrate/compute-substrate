@@ -106,11 +106,12 @@ export const KINDS: Record<Kind, { hp: number; hit: number; speed: number; reach
   bear: { hp: 32, hit: 7, speed: 22, reach: 240, xp: 160, hide: 2, sense: 5 },
 };
 export type Foe = { id: number; kind: Kind; x: number; y: number; hp: number; home: [number, number]; dir: number; wait: number; cool: number; dead: number };
-export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal"; x: number; y: number; n?: number; text?: string };
+// what just happened, for whoever's drawing it (`id`: the creature it's about)
+export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal"; x: number; y: number; n?: number; text?: string; id?: number };
 export type Task = { kind: "fight" | "chop" | "pick"; id: number } | null;
 export type Session = {
   tick: number; rng: Rng; you: Player; x: number; y: number; px: number; py: number; face: number; dir: number;
-  path: [number, number][]; task: Task; cool: number; work: number; regen: number;
+  path: [number, number][]; task: Task; cool: number; work: number; regen: number; stuck: number;
   foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; fx: Fx[]; saved: boolean; deaths: number;
 };
 // the ids `on` names: creatures first, then trees, then herbs
@@ -121,7 +122,7 @@ export function start(you: Player, seed: string): Session {
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
   const s: Session = {
     tick: 0, rng, you: structuredClone(you), x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
-    path: [], task: null, cool: 0, work: 0, regen: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), fx: [], saved: false, deaths: 0,
+    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), fx: [], saved: false, deaths: 0,
   };
   s.px = s.x; s.py = s.y;
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
@@ -177,7 +178,7 @@ export function pathTo(s: Session, gx: number, gy: number): [number, number][] {
   prev[sy * W + sx] = sy * W + sx;
   // walk to the nearest open tile to the goal if the goal itself is solid
   const goalOk = (i: number) => (i % W === gx && Math.floor(i / W) === gy) || (!open(gx, gy) && Math.abs(i % W - gx) <= 1 && Math.abs(Math.floor(i / W) - gy) <= 1);
-  for (let h = 0; h < q.length && q.length < 4000; h++) {
+  for (let h = 0; h < q.length; h++) {
     const i = q[h];
     if (goalOk(i)) { const out: [number, number][] = []; for (let j = i; j !== sy * W + sx; j = prev[j]) out.push([j % W, Math.floor(j / W)]); return out.reverse(); }
     const x = i % W, y = Math.floor(i / W);
@@ -218,6 +219,15 @@ function taskOf(s: Session, id: number): Task {
   if (id < s.foes.length + w.trees.length + w.herbs.length) return { kind: "pick", id: id - s.foes.length - w.trees.length };
   return null;
 }
+// where a task is, and how close you have to be to do it
+export function targetOf(s: Session, t: NonNullable<Task>): [number, number, number] {
+  const w = theWorld();
+  if (t.kind === "fight") return [s.foes[t.id].x, s.foes[t.id].y, KINDS[s.foes[t.id].kind].reach];
+  if (t.kind === "chop") return [w.trees[t.id].x * U + U / 2, w.trees[t.id].y * U + U / 2, 380];
+  return [w.herbs[t.id].x * U + U / 2, w.herbs[t.id].y * U + U / 2, 260];
+}
+// the way to a task, around whatever's between (none if you're already there, or there's no way)
+const wayTo = (s: Session, t: Task): [number, number][] => { if (!t) return []; const [gx, gy, reach] = targetOf(s, t); return near(s, gx, gy, reach) ? [] : pathTo(s, tileOf(gx), tileOf(gy)); };
 export const atCamp = (s: Session) => theWorld().camps.findIndex(c => near(s, c.x * U + U / 2, c.y * U + U / 2, 2 * U));
 
 // one tick: what you said this tick, then everything moves
@@ -226,10 +236,16 @@ export function step(s: Session, evs: Ev[]) {
   s.px = s.x; s.py = s.y;
   for (const e of evs) {
     if (e.k === "dir") { s.dir = e.d; if (e.d) { s.path = []; s.task = null; } }
-    else if (e.k === "to") { s.dir = 0; s.task = null; s.path = pathTo(s, e.x, e.y); }
-    else if (e.k === "on") { s.dir = 0; s.task = taskOf(s, e.id); s.path = []; s.work = 0; }
+    else if (e.k === "to") { s.dir = 0; s.task = null; s.stuck = 0; s.path = pathTo(s, e.x, e.y); }
+    else if (e.k === "on") { s.dir = 0; s.task = taskOf(s, e.id); s.work = 0; s.stuck = 0; s.path = wayTo(s, s.task); }
     else if (e.k === "act") { s.task = inFront(s); s.path = []; s.work = 0; }
     else if (e.k === "save") { const c = atCamp(s); if (c >= 0) { you.camp = c; s.saved = true; } }
+  }
+  // on the way to something: stop walking once it's in reach, and if it moves, look for the way again
+  if (s.task && !s.dir) {
+    const [gx, gy, reach] = targetOf(s, s.task);
+    if (s.path.length && near(s, gx, gy, reach)) s.path = [];
+    else if (s.task.kind === "fight" && s.tick % 12 === 0 && !near(s, gx, gy, 2 * U)) s.path = pathTo(s, tileOf(gx), tileOf(gy));
   }
   // you move: a held direction, else along a path, else toward what you're doing
   if (s.dir) {
@@ -241,10 +257,14 @@ export function step(s: Session, evs: Ev[]) {
     if (toward(s, s, tx * U + U / 2, ty * U + U / 2, SPEED)) s.path.shift();
   } else if (s.task) {
     const t = s.task;
-    const [gx, gy] = t.kind === "fight" ? [s.foes[t.id].x, s.foes[t.id].y] : t.kind === "chop" ? [w.trees[t.id].x * U + U / 2, w.trees[t.id].y * U + U / 2] : [w.herbs[t.id].x * U + U / 2, w.herbs[t.id].y * U + U / 2];
+    const [gx, gy, reach] = targetOf(s, t);
     s.face = faceOf(gx - s.x, gy - s.y);
-    const reach = t.kind === "fight" ? KINDS[s.foes[t.id].kind].reach : t.kind === "chop" ? 330 : 260;
-    if (!near(s, gx, gy, reach)) { if (toward(s, s, gx, gy, SPEED) && !near(s, gx, gy, reach)) s.task = null; }
+    if (!near(s, gx, gy, reach)) {
+      // the last steps, straight at it; held up, look for a way round, and give up if there isn't one
+      toward(s, s, gx, gy, SPEED);
+      if (s.x !== s.px || s.y !== s.py) s.stuck = 0;
+      else if (++s.stuck > 8) { s.path = pathTo(s, tileOf(gx), tileOf(gy)); if (!s.path.length || s.stuck > 60) { s.task = null; s.path = []; s.stuck = 0; } }
+    }
     else if (t.kind === "fight") {
       const f = s.foes[t.id];
       if (f.dead) s.task = null;
@@ -255,12 +275,12 @@ export function step(s: Session, evs: Ev[]) {
         if (roll(s.rng, 100) < 62 + Math.min(30, lvl)) {
           const dmg = 1 + roll(s.rng, 3 + Math.floor(lvl / 4));
           f.hp -= dmg; gain(s, 0, dmg * 4);
-          s.fx.push({ t: s.tick, kind: "hit", x: f.x, y: f.y, n: dmg });
+          s.fx.push({ t: s.tick, kind: "hit", x: f.x, y: f.y, n: dmg, id: f.id });
           if (f.hp <= 0) {
             f.dead = s.tick; gain(s, 0, KINDS[f.kind].xp); you.kills++; you.hides += KINDS[f.kind].hide; s.task = null;
-            s.fx.push({ t: s.tick, kind: "kill", x: f.x, y: f.y, text: KINDS[f.kind].hide ? `+${KINDS[f.kind].hide} hide` : undefined });
+            s.fx.push({ t: s.tick, kind: "kill", x: f.x, y: f.y, id: f.id, text: KINDS[f.kind].hide ? `+${KINDS[f.kind].hide} hide` : undefined });
           }
-        } else s.fx.push({ t: s.tick, kind: "miss", x: f.x, y: f.y });
+        } else s.fx.push({ t: s.tick, kind: "miss", x: f.x, y: f.y, id: f.id });
       }
     } else if (t.kind === "chop") {
       if (s.treeBack[t.id] > s.tick) s.task = null;
@@ -300,8 +320,10 @@ export function step(s: Session, evs: Ev[]) {
         f.cool = 22;
         if (roll(s.rng, 100) < 55) {
           const dmg = 1 + roll(s.rng, k.hit);
-          you.hp -= dmg; s.fx.push({ t: s.tick, kind: "hurt", x: s.x, y: s.y, n: dmg });
-        } else s.fx.push({ t: s.tick, kind: "miss", x: s.x, y: s.y });
+          you.hp -= dmg; s.fx.push({ t: s.tick, kind: "hurt", x: s.x, y: s.y, n: dmg, id: f.id });
+        } else s.fx.push({ t: s.tick, kind: "dodge", x: s.x, y: s.y, id: f.id });
+        // you fight back by yourself, unless you're busy with another fight or walking away
+        if (s.task?.kind !== "fight" && (s.task || !s.path.length) && !s.dir) { s.task = { kind: "fight", id: f.id }; s.path = []; s.work = 0; s.stuck = 0; }
       }
     } else if (--f.wait <= 0) {
       f.wait = 30 + roll(s.rng, 70); f.dir = roll(s.rng, 3) === 0 ? 0 : 1 + roll(s.rng, 8);

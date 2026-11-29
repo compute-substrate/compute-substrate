@@ -1,131 +1,203 @@
-// You and the creatures, built from simple shapes and moved by hand: legs that swing as you walk,
-// an axe raised and brought down, a sword swung, a wolf's lunge, a slime's squash. What they do comes
-// from the sim; how it looks is all here.
+// You and the creatures: built from simple shapes, coloured by hand, and moved by hand. Every joint
+// eases toward where its current motion wants it, so walking runs into chopping into fighting into
+// sitting down by the fire without a jump. What they do comes from the rules; how it looks is all here.
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { paint } from "./gfx";
 
-const mat = (color: THREE.ColorRepresentation, o: Partial<THREE.MeshStandardMaterialParameters> = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, flatShading: true, ...o });
-const box = (w: number, h: number, d: number, m: THREE.Material, y = 0) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d).translate(0, y, 0), m); b.castShadow = true; return b; };
-const pivot = (x: number, y: number, z: number, ...kids: THREE.Object3D[]) => { const g = new THREE.Group(); g.position.set(x, y, z); g.add(...kids); return g; };
-const WHITE = new THREE.Color("#ffffff");
-const ease = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x);
+const std = (color: THREE.ColorRepresentation, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, flatShading: true, ...o });
+const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => { const b = new THREE.Mesh(g, m); b.position.set(x, y, z); b.castShadow = true; return b; };
+const grp = (x: number, y: number, z: number, ...kids: THREE.Object3D[]) => { const g = new THREE.Group(); g.position.set(x, y, z); if (kids.length) g.add(...kids); return g; };
+const part = (g: THREE.BufferGeometry, low: string, high: string, y0: number, y1: number, rough = 0.06) => paint(g.index ? g.toNonIndexed() : g, low, high, y0, y1, rough);
+const ease = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
 const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(h, s, l);
 const hue = (key: string, salt: number) => { let h = salt; for (const c of key.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
-
-// what an actor is doing this frame, worked out by the page from the sim
-export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick"; swingAt: number; hurtAt: number; deadAt: number; heading: number };
+const turn = (from: number, to: number, k: number) => { let d = to - from; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return from + d * k; };
+const WHITE = new THREE.Color("#ffffff");
 
 // ── you ──
+// what you're doing this frame, worked out by the page from the rules:
+//   beat: for chopping and fighting, how far through the stroke you are (1 is the moment it lands)
+export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number };
 export function person(key: string) {
-  const coat = hsl((hue(key, 7) % 360) / 360, 0.45, 0.45), trim = coat.clone().offsetHSL(0, 0, -0.15);
-  const skin = [hsl(0.07, 0.45, 0.72), hsl(0.06, 0.4, 0.6), hsl(0.06, 0.35, 0.45), hsl(0.05, 0.35, 0.33)][hue(key, 3) % 4];
-  const hair = [hsl(0.07, 0.4, 0.2), hsl(0.08, 0.45, 0.35), hsl(0.11, 0.5, 0.6), hsl(0, 0, 0.12), hsl(0.03, 0.55, 0.35)][hue(key, 5) % 5];
-  const M = { coat: mat(coat), trim: mat(trim), skin: mat(skin), hair: mat(hair), legs: mat("#3c4250"), boot: mat("#3a2a20"), steel: mat("#c8ccd2", { metalness: 0.6, roughness: 0.35 }), wood: mat("#7a5434") };
+  const capeC = hsl((hue(key, 7) % 360) / 360, 0.58, 0.44), cloth = [hsl(0.11, 0.3, 0.72), hsl(0.09, 0.22, 0.6), hsl(0.58, 0.14, 0.66), hsl(0.3, 0.14, 0.6)][hue(key, 11) % 4];
+  const skin = [hsl(0.07, 0.5, 0.74), hsl(0.065, 0.45, 0.62), hsl(0.06, 0.4, 0.46), hsl(0.05, 0.38, 0.33)][hue(key, 3) % 4];
+  const hair = [hsl(0.07, 0.45, 0.18), hsl(0.08, 0.5, 0.32), hsl(0.11, 0.6, 0.6), hsl(0, 0, 0.1), hsl(0.03, 0.6, 0.38), hsl(0, 0, 0.78)][hue(key, 5) % 6];
+  const M = { tunic: std(cloth), dark: std(cloth.clone().multiplyScalar(0.7)), cape: std(capeC, { side: THREE.DoubleSide }), capeIn: std(capeC.clone().multiplyScalar(0.6)), skin: std(skin, { roughness: 0.65 }), hair: std(hair), legs: std("#3b4050"),
+    leather: std("#4a3324"), hat: std("#5b4130"), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: std("#1d1a22", { roughness: 0.3 }) };
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-  const legL = pivot(-0.09, 0.42, 0, box(0.12, 0.34, 0.13, M.legs, -0.17), box(0.13, 0.1, 0.18, M.boot, -0.37).translateZ(0.02));
-  const legR = pivot(0.09, 0.42, 0, box(0.12, 0.34, 0.13, M.legs, -0.17), box(0.13, 0.1, 0.18, M.boot, -0.37).translateZ(0.02));
-  const torso = pivot(0, 0.42, 0, box(0.34, 0.4, 0.2, M.coat, 0.2), box(0.36, 0.06, 0.22, M.trim, 0.03), box(0.36, 0.2, 0.21, M.coat, -0.04));
-  const head = pivot(0, 0.86, 0, box(0.26, 0.26, 0.24, M.skin, 0.13), box(0.28, 0.1, 0.26, M.hair, 0.28), box(0.28, 0.16, 0.06, M.hair, 0.2).translateZ(-0.11),
-    box(0.04, 0.04, 0.02, mat("#1d1a20"), 0.15).translateX(-0.06).translateZ(0.125), box(0.04, 0.04, 0.02, mat("#1d1a20"), 0.15).translateX(0.06).translateZ(0.125));
-  const axe = pivot(0, -0.36, 0.05, box(0.035, 0.5, 0.035, M.wood, 0.05), box(0.04, 0.12, 0.16, M.steel, 0.26).translateZ(0.07));
-  const sword = pivot(0, -0.36, 0.05, box(0.04, 0.12, 0.04, M.wood, 0), box(0.12, 0.03, 0.05, M.trim, 0.07), box(0.03, 0.5, 0.07, M.steel, 0.34));
-  const armL = pivot(-0.23, 0.78, 0, box(0.1, 0.34, 0.11, M.coat, -0.16), box(0.09, 0.08, 0.09, M.skin, -0.36));
-  const armR = pivot(0.23, 0.78, 0, box(0.1, 0.34, 0.11, M.coat, -0.16), box(0.09, 0.08, 0.09, M.skin, -0.36), axe, sword);
-  body.add(legL, legR, torso, head, armL, armR);
-  root.scale.setScalar(1.25);
-  let phase = 0, face = 0;
-  function animate(d: Doing, now: number, dt: number) {
-    // turn smoothly toward where you're heading
-    let diff = d.heading - face; while (diff > Math.PI) diff -= Math.PI * 2; while (diff < -Math.PI) diff += Math.PI * 2;
-    face += diff * Math.min(1, dt * 12); root.rotation.y = face;
-    axe.visible = d.action === "chop"; sword.visible = d.action === "fight";
-    const since = now - d.swingAt, hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.35);
+  const leg = (x: number) => grp(x, 0.46, 0, mesh(new THREE.CapsuleGeometry(0.066, 0.24, 3, 7), M.legs, 0, -0.19, 0), mesh(new THREE.BoxGeometry(0.135, 0.13, 0.21), M.leather, 0, -0.395, 0.03));
+  const legL = leg(-0.088), legR = leg(0.088);
+  // tools: in the hand when they're in use, on the back and the belt when they're not
+  const axeShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.56, 6), M.wood, 0, 0.19, 0), mesh(new THREE.BoxGeometry(0.035, 0.15, 0.17), M.steel, 0, 0.4, 0.085), mesh(new THREE.BoxGeometry(0.045, 0.09, 0.05), M.leather, 0, 0.4, -0.02));
+  const swordShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 6), M.leather, 0, 0.01, 0), mesh(new THREE.BoxGeometry(0.15, 0.03, 0.045), M.gold, 0, 0.09, 0), mesh(new THREE.BoxGeometry(0.045, 0.56, 0.016), M.steel, 0, 0.385, 0), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.gold, 0, -0.07, 0));
+  const axe = axeShape(), sword = swordShape(), hand = grp(0, -0.31, 0.02, axe, sword); hand.rotation.x = Math.PI / 2;
+  const arm = (x: number, ...held: THREE.Object3D[]) => grp(x, 0.36, 0, mesh(new THREE.CapsuleGeometry(0.052, 0.2, 3, 7), M.tunic, 0, -0.14, 0), mesh(new THREE.IcosahedronGeometry(0.052, 1), M.skin, 0, -0.31, 0), ...held);
+  const armL = arm(-0.205), armR = arm(0.205, hand);
+  const swordBack = swordShape(); swordBack.position.set(0.02, 0.1, -0.17); swordBack.rotation.set(0, 0, 2.5);
+  const axeBelt = axeShape(); axeBelt.position.set(-0.2, 0.12, -0.04); axeBelt.rotation.set(0.25, 0, 3.0); axeBelt.scale.setScalar(0.85);
+  // the head: a face, hair, and a wide hat with a feather in your colour
+  const skull = mesh(new THREE.IcosahedronGeometry(0.19, 1).scale(1, 1.03, 0.97), M.skin, 0, 0.2, 0);
+  const hairCap = mesh(new THREE.SphereGeometry(0.205, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.56), M.hair, 0, 0.21, -0.015); hairCap.rotation.x = -0.32;
+  const hat = grp(0, 0.335, 0, mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.025, 12), M.hat), mesh(new THREE.CylinderGeometry(0.125, 0.175, 0.17, 9), M.hat, 0, 0.09, 0), mesh(new THREE.CylinderGeometry(0.178, 0.18, 0.045, 9), M.cape, 0, 0.035, 0));
+  const feather = mesh(new THREE.ConeGeometry(0.03, 0.3, 4), M.cape, 0.14, 0.2, -0.05); feather.rotation.set(-0.5, 0, -0.5); hat.add(feather); hat.rotation.set(-0.1, 0, 0.06);
+  const head = grp(0, 0.43, 0, mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 6), M.skin, 0, 0.02, 0), skull, hairCap, mesh(new THREE.BoxGeometry(0.2, 0.14, 0.07), M.hair, 0, 0.1, -0.16), hat,
+    mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, -0.066, 0.2, 0.168), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, 0.066, 0.2, 0.168));
+  // the cape: three lengths, each hinged to the one above
+  const capeSeg = (wd: number, depth = 0): THREE.Group => { const g = grp(0, depth ? -0.19 : 0, 0, mesh(new THREE.BoxGeometry(wd, 0.2, 0.018), M.cape, 0, -0.095, 0)); if (depth < 2) g.add(capeSeg(wd + 0.05, depth + 1)); return g; };
+  const cape = capeSeg(0.36); cape.position.set(0, 0.39, -0.125);
+  const capes: THREE.Group[] = []; { let c: THREE.Object3D | undefined = cape; while (c && (c as THREE.Group).isGroup) { capes.push(c as THREE.Group); c = c.children[1]; } }
+  const torso = grp(0, 0.46, 0,
+    mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.42, 8), M.tunic, 0, 0.2, 0), mesh(new THREE.CylinderGeometry(0.203, 0.207, 0.055, 8), M.leather, 0, 0.07, 0), mesh(new THREE.BoxGeometry(0.06, 0.06, 0.02), M.gold, 0, 0.07, 0.2),
+    mesh(new THREE.CylinderGeometry(0.105, 0.16, 0.07, 8), M.cape, 0, 0.415, 0), mesh(new THREE.CylinderGeometry(0.205, 0.235, 0.12, 8, 1, true), M.dark, 0, -0.04, 0),
+    mesh(new THREE.BoxGeometry(0.13, 0.13, 0.07), M.leather, 0.2, 0.02, 0.02), armL, armR, head, cape, swordBack, axeBelt);
+  body.add(legL, legR, torso);
+  root.scale.setScalar(1.18);
+
+  // every joint's angle now, and where it's heading
+  const J = { legL: 0, legR: 0, aLx: 0, aLz: 0.08, aRx: 0, aRy: 0, aRz: -0.08, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.12 };
+  const T = { ...J };
+  let phase = 0, face = 0, lastStep = 0, sit = 0, idleFor = 0;
+  function animate(d: Doing, now: number, dt: number, onStep?: () => void) {
+    face = turn(face, d.heading, Math.min(1, dt * 13)); root.rotation.y = face;
+    const busy = d.action === "chop" || d.action === "fight";
+    axe.visible = d.action === "chop" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
+    idleFor = d.moving || busy ? 0 : idleFor + dt;
+    sit += ((d.resting && idleFor > 1.4 ? 1 : 0) - sit) * Math.min(1, dt * 5);
+    const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), cheer = now - d.cheerAt < 1.1 ? Math.sin(((now - d.cheerAt) / 1.1) * Math.PI) : 0, pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
+    Object.assign(T, { legL: 0, legR: 0, aLx: 0, aLz: 0.09, aRx: 0, aRy: 0, aRz: -0.09, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.1 + Math.sin(now * 1.3) * 0.04 });
     if (d.moving) {
-      phase += dt * 9.5;
+      phase += dt * 10.5;
       const sw = Math.sin(phase);
-      legL.rotation.x = sw * 0.75; legR.rotation.x = -sw * 0.75;
-      armL.rotation.set(-sw * 0.6, 0, 0.05); armR.rotation.set(sw * 0.6, 0, -0.05);
-      body.position.y = Math.abs(Math.cos(phase)) * 0.05; torso.rotation.x = 0.08; head.rotation.x = 0;
+      T.legL = sw * 0.9; T.legR = -sw * 0.9; T.aLx = -sw * 0.75; T.aRx = sw * 0.75; T.aLz = 0.14; T.aRz = -0.14;
+      T.tx = 0.13; T.ty = sw * 0.14; T.hx = -0.06; T.by = Math.abs(Math.cos(phase)) * 0.055 - 0.015; T.cape = 0.62 + Math.sin(phase * 2) * 0.1;
+      const step = Math.floor(phase / Math.PI); if (step !== lastStep) { lastStep = step; onStep?.(); }
+    } else if (d.action === "chop") {
+      // back over the shoulder, then down hard; the stroke lands as beat reaches 1
+      const p = d.beat, raise = ease((p - 0.42) / 0.46), strike = ease((p - 0.9) / 0.1), after = 1 - ease(p / 0.24);
+      const a = p < 0.42 ? -0.45 + 0.55 * after : -0.45 - 2.35 * raise + 2.9 * strike;
+      T.aRx = a; T.aLx = a * 0.92; T.aRz = 0.16; T.aLz = -0.34; T.aRy = 0;
+      T.tx = (p < 0.42 ? 0.3 * after : -0.2 * raise + 0.5 * strike); T.ty = (p < 0.42 ? -0.2 * after : 0.28 * raise - 0.48 * strike);
+      T.legL = -0.28; T.legR = 0.22; T.hx = p < 0.42 ? 0.12 * after : -0.1 * raise; T.by = -0.03 - (p < 0.42 ? 0.04 * after : 0);
+    } else if (d.action === "fight") {
+      // a guard, then cuts from one side and the other in turn
+      const p = d.beat, wind = ease((p - 0.5) / 0.45), cut = 1 - ease(p / 0.32), side = d.swings % 2 ? 1 : -1;
+      T.aRx = -1.35 + 0.3 * cut - 0.25 * wind; T.aRz = -0.25 + side * (0.95 * wind - 1.35 * cut); T.aRy = side * 0.3 * wind;
+      T.aLx = -0.7; T.aLz = 0.35; T.ty = side * (0.5 * wind - 0.65 * cut); T.tx = 0.1 + 0.12 * cut;
+      T.legL = -0.32; T.legR = 0.26; T.bz = 0.1 * cut; T.by = -0.04; T.cape = 0.25 + cut * 0.4;
     } else {
-      phase = 0;
-      legL.rotation.x *= 0.8; legR.rotation.x *= 0.8;
-      const breathe = Math.sin(now * 2.2) * 0.015;
-      body.position.y = breathe; torso.rotation.x = 0; head.rotation.x = 0;
-      armL.rotation.set(0, 0, 0.06 + breathe); armR.rotation.set(0, 0, -0.06 - breathe);
-      if (d.action === "chop") {
-        // raise the axe over the shoulder, then bring it down hard
-        const k = since < 0.9 ? since / 0.9 : 1, up = ease(k / 0.55), down = ease((k - 0.55) / 0.2);
-        const a = since > 0.9 ? -0.4 + Math.sin(now * 1.5) * 0.05 : -0.4 - up * 2.2 + down * 2.9;
-        armR.rotation.set(a, 0, -0.1); armL.rotation.set(a * 0.85, 0, 0.1); torso.rotation.x = -up * 0.15 + down * 0.25; head.rotation.x = down * 0.1;
-      } else if (d.action === "fight") {
-        // a sideways slash
-        const k = Math.min(1, since / 0.35), wind = ease(k / 0.4), cut = ease((k - 0.4) / 0.4);
-        armR.rotation.set(-1.2 - wind * 0.6 + cut * 0.4, 0, -0.4 - wind * 0.8 + cut * 2.2); torso.rotation.y = wind * 0.4 - cut * 0.7; armL.rotation.set(-0.4, 0, 0.3);
-        legL.rotation.x = -0.25; legR.rotation.x = 0.2;
-      } else if (d.action === "pick") {
-        const k = Math.min(1, since / 0.6), bend = Math.sin(k * Math.PI);
-        torso.rotation.x = bend * 0.6; head.rotation.x = bend * 0.3; armR.rotation.set(-bend * 1.2, 0, 0); armL.rotation.set(-bend * 1.0, 0, 0); body.position.y = -bend * 0.12;
-      }
+      // standing: breathing, and now and then a look around
+      const br = Math.sin(now * 1.9);
+      T.tx = br * 0.015; T.aLz = 0.09 + br * 0.012; T.aRz = -0.09 - br * 0.012;
+      T.hy = Math.sin(now * 0.43 + hue(key, 1) % 7) > 0.55 ? Math.sin(now * 0.9) * 0.45 : 0;
     }
-    if (d.action !== "fight") torso.rotation.y *= 0.8;
-    // flinch when hit
-    body.rotation.x = -hurt * 0.25; body.position.z = -hurt * 0.08;
+    if (sit > 0.01) { T.legL = T.legL * (1 - sit) - 1.42 * sit; T.legR = T.legR * (1 - sit) - 1.5 * sit; T.by -= 0.3 * sit; T.tx -= 0.12 * sit; T.aLx -= 0.45 * sit; T.aRx -= 0.5 * sit; T.hx += 0.08 * sit; T.cape += 0.5 * sit; }
+    if (pick) { T.tx += 0.8 * pick; T.aRx -= 1.25 * pick; T.aLx -= 0.9 * pick; T.by -= 0.15 * pick; T.legL -= 0.3 * pick; T.legR -= 0.35 * pick; T.hx += 0.2 * pick; }
+    if (cheer) { T.aLx = -2.85; T.aRx = -2.85; T.aLz = 0.45; T.aRz = -0.45; T.by += cheer * 0.16; T.hx = -0.25; T.cape = 0.7; }
+    T.bx -= hurt * 0.3; T.bz -= hurt * 0.1;
+    const k = 1 - Math.exp(-dt * (d.moving ? 26 : 20));
+    for (const n in J) (J as any)[n] += ((T as any)[n] - (J as any)[n]) * k;
+    legL.rotation.x = J.legL; legR.rotation.x = J.legR;
+    armL.rotation.set(J.aLx, 0, J.aLz); armR.rotation.set(J.aRx, J.aRy, J.aRz);
+    torso.rotation.set(J.tx, J.ty, 0); head.rotation.set(J.hx, J.hy - J.ty * 0.6, 0);
+    body.position.set(0, J.by, J.bz); body.rotation.x = J.bx;
+    capes.forEach((c, i) => { c.rotation.x = J.cape * (i === 0 ? 1 : 0.55) + Math.sin(now * 5 + i * 1.3) * 0.04 * (1 + J.cape * 2); });
   }
   return { root, animate };
 }
 
 // ── creatures ──
 export type Kind = "slime" | "wolf" | "bear";
-export function creature(kind: Kind) {
+export type Being = { moving: boolean; speed: number; heading: number; attackAt: number; hurtAt: number; deadAt: number; hp: number; alert: boolean };
+const SLIMES = [["#6fd45e", "#2f8a3a"], ["#58cfc0", "#1f7f86"], ["#9ad64a", "#4d8f24"]];
+
+export function creature(kind: Kind, id: number) {
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-  const parts: { legs: THREE.Object3D[]; head?: THREE.Object3D; tail?: THREE.Object3D; mats: THREE.MeshStandardMaterial[] } = { legs: [], mats: [] };
-  const m = (c: string, o: Partial<THREE.MeshStandardMaterialParameters> = {}) => { const x = mat(c, o); parts.mats.push(x); return x; };
+  const mats: THREE.MeshStandardMaterial[] = [];
+  const own = <M extends THREE.MeshStandardMaterial>(m: M) => { mats.push(m); m.userData.e = m.emissive.clone(); m.userData.o = m.opacity; return m; };
+  // a bar over its head once it's been hurt
+  const bar = new THREE.Group(), barFill = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0), new THREE.MeshBasicMaterial({ color: "#7be05a", depthTest: false, transparent: true, fog: false }));
+  const barBack = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.11), new THREE.MeshBasicMaterial({ color: "#12151a", depthTest: false, transparent: true, opacity: 0.75, fog: false }));
+  barFill.scale.set(0.7, 0.07, 1); barFill.position.set(-0.35, 0, 0.001); barBack.renderOrder = 20; barFill.renderOrder = 21; bar.add(barBack, barFill); bar.visible = false;
+  let draw: (b: Being, now: number, dt: number, lunge: number, flash: number, dying: number) => void, tall = 1;
+
   if (kind === "slime") {
-    const goo = m("#6fcf5a", { transparent: true, opacity: 0.86, roughness: 0.25, flatShading: false, emissive: "#1d4a12" });
-    const blob = new THREE.Mesh(new THREE.SphereGeometry(0.38, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.62).translate(0, -0.05, 0), goo); blob.castShadow = true;
-    const eyeM = mat("#132010"); const e1 = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), eyeM), e2 = e1.clone();
-    e1.position.set(-0.11, 0.2, 0.28); e2.position.set(0.11, 0.2, 0.28);
-    const shine = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.6 })); shine.position.set(-0.15, 0.3, 0.15);
-    body.add(blob, e1, e2, shine);
+    const [c1, c2] = SLIMES[id % SLIMES.length];
+    const g = new THREE.IcosahedronGeometry(0.4, 2), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) < -0.13) p.setY(i, -0.13);
+    g.translate(0, 0.13, 0); g.computeVertexNormals();
+    const jelly = own(std(c1, { transparent: true, opacity: 0.84, roughness: 0.18, emissive: new THREE.Color(c2).multiplyScalar(0.35) }));
+    const blob = mesh(g, jelly), core = mesh(new THREE.IcosahedronGeometry(0.15, 1), own(std(c2, { roughness: 0.4 })), 0, 0.2, -0.02);
+    const eyeW = std("#f7f8f4", { roughness: 0.3 }), eyeB = std("#141a14", { roughness: 0.2 });
+    const eye = (x: number) => grp(x, 0.3, 0.3, mesh(new THREE.SphereGeometry(0.075, 8, 6), eyeW), mesh(new THREE.SphereGeometry(0.04, 7, 5), eyeB, 0, 0, 0.05));
+    const shine = new THREE.Mesh(new THREE.IcosahedronGeometry(0.06, 1), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.7 })); shine.position.set(-0.17, 0.42, 0.14);
+    body.add(blob, core, eye(-0.13), eye(0.13), shine);
+    tall = 0.85;
+    let ph = id;
+    draw = (b, now, dt, lunge, _flash, dying) => {
+      ph += dt * (b.moving ? 9 : 2.6);
+      const hop = b.moving ? Math.max(0, Math.sin(ph)) : 0, sq = b.moving ? Math.cos(ph) * 0.2 : Math.sin(ph) * 0.06;
+      body.position.set(0, hop * 0.26, lunge * 0.32);
+      body.scale.set((1 + sq) * (1 + dying * 0.9), Math.max(0.05, (1 - sq + lunge * 0.3) * (1 - dying * 0.95)), (1 + sq + lunge * 0.25) * (1 + dying * 0.9));
+      core.position.y = 0.2 + Math.sin(now * 3 + id) * 0.03;
+    };
   } else {
-    const big = kind === "bear", fur = m(big ? "#6a4a32" : "#8d929a"), dark = m(big ? "#4a3222" : "#5d626a"), s = big ? 1.5 : 1;
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17 * s, 0.42 * s, 4, 8).rotateX(Math.PI / 2), fur); torso.castShadow = true; torso.position.y = 0.42 * s;
-    const head = pivot(0, 0.52 * s, 0.34 * s, box(0.22 * s, 0.2 * s, 0.22 * s, fur), box(0.12 * s, 0.1 * s, 0.16 * s, dark).translateZ(0.17 * s).translateY(-0.03 * s));
-    const ear = (x: number) => { const e = new THREE.Mesh(new THREE.ConeGeometry(0.05 * s, big ? 0.06 * s : 0.12 * s, 4), dark); e.position.set(x, 0.13 * s, -0.02); e.castShadow = true; return e; };
-    head.add(ear(-0.07 * s), ear(0.07 * s));
-    const eyeM = mat(big ? "#1a120c" : "#f3d36a", { emissive: big ? "#000" : "#5a4410" });
-    const eye = (x: number) => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.022 * s, 6, 4), eyeM); e.position.set(x, 0.04 * s, 0.11 * s); return e; };
-    head.add(eye(-0.06 * s), eye(0.06 * s));
-    parts.head = head;
-    for (const [x, z] of [[-0.1, 0.2], [0.1, 0.2], [-0.1, -0.2], [0.1, -0.2]]) { const l = pivot(x * s, 0.34 * s, z * s, box(0.08 * s, 0.32 * s, 0.08 * s, dark, -0.16 * s)); parts.legs.push(l); }
-    if (!big) { const tail = pivot(0, 0.48 * s, -0.36 * s, box(0.06, 0.06, 0.3, fur, 0).translateZ(-0.14)); tail.rotation.x = 0.5; parts.tail = tail; body.add(tail); }
-    body.add(torso, head, ...parts.legs);
+    const bear = kind === "bear";
+    const [dark, mid, light] = bear ? ["#3d2a1d", "#6e4c33", "#8b6645"] : [id % 3 === 0 ? "#3f4349" : "#575d66", id % 3 === 0 ? "#6b7078" : "#8a9099", "#cfd2d6"];
+    const fur = own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, flatShading: true }));
+    const k = bear ? 1.5 : 1, legLen = bear ? 0.36 : 0.42, bodyY = legLen * k + (bear ? 0.2 : 0.1);
+    const torsoG = bear
+      ? mergeGeometries([part(new THREE.IcosahedronGeometry(0.3, 1).scale(1, 0.95, 1.2).translate(0, 0, 0.14), light, mid, -0.3, 0.3), part(new THREE.IcosahedronGeometry(0.3, 1).scale(1.02, 1, 1.15).translate(0, 0, -0.26), light, mid, -0.3, 0.3), part(new THREE.IcosahedronGeometry(0.2, 1).translate(0, 0.2, 0.08), mid, dark, 0.1, 0.4)])
+      : mergeGeometries([part(new THREE.IcosahedronGeometry(0.2, 1).scale(1, 1.02, 1.3).translate(0, 0.02, 0.17), light, mid, -0.2, 0.2), part(new THREE.IcosahedronGeometry(0.165, 1).scale(1, 0.95, 1.35).translate(0, 0, -0.2), light, mid, -0.17, 0.17), part(new THREE.ConeGeometry(0.16, 0.34, 6).rotateX(1.1).translate(0, 0.12, 0.3), mid, dark, 0, 0.3)]);
+    const torso = mesh(torsoG, fur);
+    const headG = bear
+      ? mergeGeometries([part(new THREE.IcosahedronGeometry(0.19, 1).scale(1.05, 1, 1), mid, dark, -0.2, 0.2), part(new THREE.BoxGeometry(0.15, 0.12, 0.15).translate(0, -0.05, 0.17), light, light, 0, 1), part(new THREE.BoxGeometry(0.06, 0.04, 0.03).translate(0, -0.02, 0.25), "#1a1512", "#1a1512", 0, 1),
+          part(new THREE.IcosahedronGeometry(0.06, 0).translate(-0.13, 0.15, -0.02), dark, dark, 0, 1), part(new THREE.IcosahedronGeometry(0.06, 0).translate(0.13, 0.15, -0.02), dark, dark, 0, 1)])
+      : mergeGeometries([part(new THREE.IcosahedronGeometry(0.135, 1).scale(1, 0.95, 1.1), mid, dark, -0.13, 0.13), part(new THREE.BoxGeometry(0.1, 0.075, 0.2).translate(0, -0.015, 0.19), mid, mid, 0, 1), part(new THREE.BoxGeometry(0.05, 0.035, 0.03).translate(0, 0.01, 0.295), "#16161a", "#16161a", 0, 1),
+          part(new THREE.ConeGeometry(0.045, 0.14, 4).translate(-0.075, 0.16, -0.03), dark, dark, 0, 1), part(new THREE.ConeGeometry(0.045, 0.14, 4).translate(0.075, 0.16, -0.03), dark, dark, 0, 1)]);
+    const eyeM = bear ? std("#16110d", { roughness: 0.3 }) : new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc94a").multiplyScalar(1.8) });
+    const jaw = grp(0, bear ? -0.1 : -0.055, bear ? 0.1 : 0.1, mesh(part(new THREE.BoxGeometry(bear ? 0.13 : 0.085, 0.035, bear ? 0.13 : 0.17).translate(0, 0, bear ? 0.07 : 0.085), light, light, 0, 1), fur));
+    const head = grp(0, bear ? 0.1 : 0.2, bear ? 0.46 : 0.44, mesh(headG, fur), jaw, mesh(new THREE.SphereGeometry(bear ? 0.022 : 0.021, 6, 4), eyeM, bear ? -0.085 : -0.065, bear ? 0.04 : 0.035, bear ? 0.165 : 0.1), mesh(new THREE.SphereGeometry(bear ? 0.022 : 0.021, 6, 4), eyeM, bear ? 0.085 : 0.065, bear ? 0.04 : 0.035, bear ? 0.165 : 0.1));
+    const legG = bear ? mergeGeometries([part(new THREE.CapsuleGeometry(0.085, legLen - 0.15, 3, 6).translate(0, -legLen / 2, 0), dark, mid, -legLen, 0), part(new THREE.BoxGeometry(0.17, 0.07, 0.2).translate(0, -legLen + 0.01, 0.03), dark, dark, 0, 1)])
+      : mergeGeometries([part(new THREE.CapsuleGeometry(0.045, legLen - 0.1, 3, 6).translate(0, -legLen / 2, 0), dark, mid, -legLen, 0), part(new THREE.BoxGeometry(0.08, 0.05, 0.11).translate(0, -legLen + 0.01, 0.025), dark, dark, 0, 1)]);
+    const lx = bear ? 0.17 : 0.105, legs = [[-lx, 0.22], [lx, 0.22], [-lx, -0.3], [lx, -0.3]].map(([x, z]) => grp(x, bear ? -0.14 : -0.06, z, mesh(legG, fur)));
+    const tail = bear ? grp(0, 0.08, -0.56, mesh(part(new THREE.IcosahedronGeometry(0.07, 0), dark, dark, 0, 1), fur))
+      : grp(0, 0.06, -0.42, mesh(part(new THREE.CylinderGeometry(0.055, 0.035, 0.24, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.12), mid, mid, 0, 1), fur), grp(0, 0, -0.23, mesh(part(new THREE.ConeGeometry(0.045, 0.22, 5).rotateX(-Math.PI / 2).translate(0, 0, -0.1), light, light, 0, 1), fur)));
+    const frame = grp(0, bodyY / k, 0, torso, head, tail, ...legs);
+    body.add(frame); body.scale.setScalar(k);
+    tall = bear ? 1.55 : 1.0;
+    let ph = id * 1.7;
+    draw = (b, now, dt, lunge, _flash, dying) => {
+      const run = !bear && b.speed > 1.5;
+      if (b.moving) ph += dt * (run ? 15 : bear ? 7 : 9.5);
+      const sw = b.moving ? Math.sin(ph) : 0, amp = run ? 0.95 : 0.6;
+      if (run) { legs[0].rotation.x = Math.sin(ph) * amp; legs[1].rotation.x = Math.sin(ph + 0.5) * amp; legs[2].rotation.x = Math.sin(ph + 2.4) * amp; legs[3].rotation.x = Math.sin(ph + 2.9) * amp; }
+      else { legs[0].rotation.x = sw * amp; legs[3].rotation.x = sw * amp; legs[1].rotation.x = -sw * amp; legs[2].rotation.x = -sw * amp; }
+      const breathe = Math.sin(now * (bear ? 1.4 : 2.2) + id) * 0.012;
+      frame.position.y = bodyY / k + (b.moving ? Math.abs(Math.sin(ph * (run ? 0.5 : 1))) * (run ? 0.09 : 0.03) : breathe);
+      frame.rotation.set(run ? Math.sin(ph + 1.2) * 0.11 : 0, 0, bear && b.moving ? Math.sin(ph) * 0.07 : 0);
+      // the attack: a wolf lunges and snaps; a bear rears up and comes down
+      if (bear) { frame.rotation.x -= Math.sin(lunge * Math.PI) * 0.75; frame.position.y += Math.sin(lunge * Math.PI) * 0.22; legs[0].rotation.x -= lunge * 1.3; legs[1].rotation.x -= lunge * 1.1; }
+      else frame.position.z = Math.sin(lunge * Math.PI) * 0.3;
+      jaw.rotation.x = lunge * 0.7 + (b.alert && !b.moving ? 0.12 + Math.sin(now * 9) * 0.04 : 0);
+      head.rotation.set((b.alert ? 0.22 : 0) - lunge * 0.35 + (b.moving ? 0 : Math.sin(now * 0.6 + id) * 0.06), b.moving || b.alert ? 0 : Math.sin(now * 0.37 + id * 2) * 0.5, 0);
+      tail.rotation.set(run ? 0.15 : -0.55 + (b.alert ? 0.5 : 0), Math.sin(now * (b.alert ? 11 : 3) + id) * (bear ? 0.1 : 0.32), 0);
+      if (!bear) (tail.children[1] as THREE.Group).rotation.y = Math.sin(now * (b.alert ? 11 : 3) + id - 0.8) * 0.3;
+      // dying: over onto its side
+      body.rotation.z = ease(dying * 1.6) * (Math.PI / 2 - 0.1); body.position.y = -ease((dying - 0.45) / 0.55) * 0.35;
+    };
   }
-  let phase = 0, face = 0;
-  function animate(d: Doing, now: number, dt: number, attackAt: number) {
-    let diff = d.heading - face; while (diff > Math.PI) diff -= Math.PI * 2; while (diff < -Math.PI) diff += Math.PI * 2;
-    face += diff * Math.min(1, dt * 8); root.rotation.y = face;
-    const flash = Math.max(0, 1 - (now - d.hurtAt) / 0.15), lunge = Math.max(0, 1 - (now - attackAt) / 0.3);
-    for (const x of parts.mats) { const base = (x.userData.base ??= x.emissive.clone()) as THREE.Color; x.emissive.copy(base).lerp(WHITE, flash * 0.7); }
-    if (d.deadAt) {
-      const k = Math.min(1, (now - d.deadAt) / 0.6);
-      body.rotation.z = ease(k) * (kind === "slime" ? 0 : Math.PI / 2); body.scale.setScalar(kind === "slime" ? 1 - k * 0.9 : 1); body.position.y = -Math.max(0, (now - d.deadAt - 0.8)) * 0.5;
-      return;
-    }
-    body.rotation.z = 0; body.position.y = 0; body.scale.setScalar(1);
-    if (kind === "slime") {
-      phase += dt * (d.moving ? 8 : 3);
-      const sq = Math.sin(phase) * (d.moving ? 0.18 : 0.06);
-      body.scale.set(1 + sq, 1 - sq, 1 + sq); body.position.y = d.moving ? Math.max(0, Math.sin(phase)) * 0.12 : 0;
-      body.position.z = lunge * 0.3; body.scale.y *= 1 + lunge * 0.3;
-    } else {
-      if (d.moving) phase += dt * 10;
-      const sw = d.moving ? Math.sin(phase) * 0.6 : 0;
-      parts.legs.forEach((l, i) => { l.rotation.x = (i === 0 || i === 3 ? sw : -sw); });
-      body.position.y = d.moving ? Math.abs(Math.sin(phase)) * 0.04 : Math.sin(now * 2) * 0.01;
-      if (parts.tail) parts.tail.rotation.y = Math.sin(now * (d.moving ? 12 : 4)) * 0.4;
-      if (parts.head) { parts.head.rotation.x = lunge * 0.5 - (d.moving ? 0 : Math.sin(now * 0.7) * 0.05); parts.head.position.z = (kind === "bear" ? 0.51 : 0.34) + lunge * 0.12; }
-      body.position.z = lunge * 0.25;
-    }
+  let face = 0;
+  function animate(b: Being, now: number, dt: number) {
+    face = turn(face, b.heading, Math.min(1, dt * 9)); root.rotation.y = face;
+    const lunge = Math.max(0, 1 - (now - b.attackAt) / 0.38), flash = Math.max(0, 1 - (now - b.hurtAt) / 0.16), recoil = Math.max(0, 1 - (now - b.hurtAt) / 0.22);
+    const dying = b.deadAt ? Math.min(1, (now - b.deadAt) / 0.9) : 0;
+    draw(b, now, dt, b.deadAt ? 0 : lunge, flash, dying);
+    body.position.z -= recoil * 0.16 * (b.deadAt ? 0 : 1);
+    for (const m of mats) { m.emissive.copy(m.userData.e).lerp(WHITE, flash * 0.75); m.transparent = m.userData.o < 1 || dying > 0.5; m.opacity = m.userData.o * (1 - ease((dying - 0.5) / 0.5)); }
+    const full = b.hp >= 1 || b.deadAt > 0;
+    bar.visible = !full;
+    if (!full) { barFill.scale.x = 0.7 * Math.max(0.02, b.hp); (barFill.material as THREE.MeshBasicMaterial).color.set(b.hp > 0.5 ? "#7be05a" : b.hp > 0.25 ? "#f0c04a" : "#f0624a"); }
   }
-  return { root, animate };
+  return { root, bar, animate, tall };
 }

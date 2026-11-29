@@ -1,0 +1,84 @@
+// The camps: a ring of stones round a fire, a log to sit on, a bedroll, and a pennant on a pole so a
+// camp can be seen from a way off. The fire flickers, throws embers and a thread of smoke, and lights
+// the ground around it, more as the day goes.
+import * as THREE from "three";
+import * as S from "./sim";
+import { enhance, paint, hash2 } from "./gfx";
+import { heightAt, tileCentre } from "./land";
+
+export function makeCamps(scene: THREE.Scene) {
+  const w = S.theWorld();
+  const stoneM = enhance(new THREE.MeshStandardMaterial({ color: "#827c74", roughness: 1, flatShading: true }), { clouds: true });
+  const woodM = new THREE.MeshStandardMaterial({ color: "#5c3d24", roughness: 1, flatShading: true }), charM = new THREE.MeshStandardMaterial({ color: "#241a14", roughness: 1 });
+  const clothM = new THREE.MeshStandardMaterial({ color: "#b5533c", roughness: 0.9, flatShading: true, side: THREE.DoubleSide }), bedM = new THREE.MeshStandardMaterial({ color: "#6f7fa8", roughness: 1, flatShading: true });
+  const time = { value: 0 };
+  // the pennant waves from its pole: further from the pole, more
+  const flagM = new THREE.MeshStandardMaterial({ color: "#e0683c", roughness: 0.8, side: THREE.DoubleSide, emissive: "#3a1408" });
+  flagM.onBeforeCompile = sh => { sh.uniforms.uT = time; sh.vertexShader = "uniform float uT;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n transformed.z += sin(position.x * 7.0 - uT * 6.0) * 0.07 * position.x * 2.2; transformed.y += sin(position.x * 5.0 - uT * 4.0) * 0.03 * position.x;"); };
+  const flame = (c: string, k: number) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const rock = new THREE.DodecahedronGeometry(0.13, 0);
+  const camps = w.camps.map((cp, ci) => {
+    const g = new THREE.Group(), c = tileCentre(cp.x, cp.y), y = heightAt(c.x, c.y);
+    g.position.set(c.x, y, c.y);
+    const on = (m: THREE.Mesh, x: number, z: number, lift = 0) => { m.position.set(x, heightAt(c.x + x, c.y + z) - y + lift, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+    for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283, st = new THREE.Mesh(rock, stoneM); on(st, Math.cos(a) * 0.46, Math.sin(a) * 0.46, 0.05); st.rotation.set(a * 3, a * 2, a); st.scale.set(1 + hash2(k, ci) * 0.5, 0.8 + hash2(ci, k) * 0.4, 1 + hash2(k, 7) * 0.4); }
+    for (const a of [0.3, 1.35, 2.4]) { const lg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.72, 6).rotateZ(Math.PI / 2), woodM); on(lg, 0, 0, 0.1); lg.rotation.y = a; lg.rotation.z = 0.12; }
+    const ash = new THREE.Mesh(new THREE.CircleGeometry(0.4, 12).rotateX(-Math.PI / 2), charM); ash.position.y = 0.035; g.add(ash);
+    // flames: three shells, bright to brighter, each a little smaller
+    const flames = [["#ff5a1f", 1.6, 0.26, 0.85], ["#ff9a2e", 2.2, 0.19, 0.68], ["#ffd76a", 3.2, 0.11, 0.48]].map(([col, k, r, h], i) => {
+      const f = new THREE.Mesh(new THREE.ConeGeometry(r as number, h as number, 7, 3, true).translate(0, (h as number) / 2, 0), flame(col as string, k as number)); f.position.y = 0.1 + i * 0.02; g.add(f); return f;
+    });
+    // somewhere to sit and sleep
+    const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.17, 1.0, 8).rotateZ(Math.PI / 2), woodM); on(seat, -0.15, -1.15, 0.15); seat.rotation.y = 0.15;
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 1.05), bedM); on(bed, -1.2, 0.1, 0.04); bed.rotation.y = 0.5;
+    const pillow = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.42, 7).rotateZ(Math.PI / 2), clothM); on(pillow, -1.42, -0.28, 0.1); pillow.rotation.y = 0.5;
+    // the pennant
+    const pole = new THREE.Mesh(paint(new THREE.CylinderGeometry(0.025, 0.035, 2.5, 5).translate(0, 1.25, 0), "#4a3220", "#7a5636", 0, 2.5), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })); on(pole, 1.05, -0.9);
+    const fg = new THREE.BufferGeometry(); fg.setAttribute("position", new THREE.Float32BufferAttribute([0, 0.22, 0, 0, -0.22, 0, 0.35, 0.13, 0, 0.35, -0.13, 0, 0.75, 0, 0], 3)); fg.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4]); fg.computeVertexNormals();
+    const flag = new THREE.Mesh(fg, flagM); flag.position.set(1.07, pole.position.y + 2.2, -0.9); flag.rotation.y = -0.6; g.add(flag);
+    // a pool of light on the ground, brightest at the fire and gone by its edge
+    const pool = new THREE.CircleGeometry(3.4, 32).rotateX(-Math.PI / 2), pp = pool.attributes.position, pc = new Float32Array(pp.count * 3);
+    for (let k = 0; k < pp.count; k++) { const v = Math.max(0, 1 - Math.hypot(pp.getX(k), pp.getZ(k)) / 3.4) ** 1.6; pc.set([v, v * 0.52, v * 0.2], k * 3); }
+    pool.setAttribute("color", new THREE.BufferAttribute(pc, 3));
+    const glow = new THREE.Mesh(pool, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.position.y = 0.05; g.add(glow);
+    scene.add(g);
+    return { g, flames, glow, at: new THREE.Vector3(c.x, y, c.y) };
+  });
+  // one light, at whichever fire is nearest: a light at every fire costs more than it shows
+  const light = new THREE.PointLight("#ff9a4a", 8, 11, 1.5); scene.add(light);
+  // embers and smoke, for every fire at once
+  const EMB = 26, embG = new THREE.BufferGeometry(), embP = new Float32Array(EMB * camps.length * 3);
+  embG.setAttribute("position", new THREE.BufferAttribute(embP, 3));
+  const embers = new THREE.Points(embG, new THREE.PointsMaterial({ color: new THREE.Color("#ffb35a").multiplyScalar(2.5), size: 0.07, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+  embers.frustumCulled = false; scene.add(embers);
+  const SMK = 12, smokeG = new THREE.IcosahedronGeometry(0.16, 1), smokeM = new THREE.MeshBasicMaterial({ color: "#8a8580", transparent: true, opacity: 0.1, depthWrite: false });
+  const smokeDay = new THREE.Color("#9a958e"), smokeNight = new THREE.Color("#3a4152");
+  const smoke = new THREE.InstancedMesh(smokeG, smokeM, SMK * camps.length), o = new THREE.Object3D();
+  smoke.frustumCulled = false; scene.add(smoke);
+
+  function update(t: number, night: number, focus: THREE.Vector3) {
+    time.value = t; smokeM.color.copy(smokeDay).lerp(smokeNight, night);
+    let best = camps[0], bd = 1e9;
+    camps.forEach((cp, i) => {
+      const d = cp.at.distanceToSquared(focus); if (d < bd) { bd = d; best = cp; }
+      const fl = 0.86 + Math.sin(t * 13 + i) * 0.08 + Math.sin(t * 7.3 + i * 2) * 0.07;
+      (cp.glow.material as THREE.MeshBasicMaterial).opacity = (0.35 + night * 0.65) * fl;
+      cp.flames.forEach((m, k) => { m.scale.set(1 + Math.sin(t * 9 + k * 2 + i) * 0.14, fl + Math.sin(t * 11 + k * 1.7) * 0.2, 1 + Math.cos(t * 8 + k) * 0.14); m.rotation.y = t * (0.7 + k * 0.4); m.rotation.z = Math.sin(t * 5 + k) * 0.06; });
+      for (let e = 0; e < EMB; e++) {
+        const life = (t * 0.4 + hash2(e, i)) % 1, j = (i * EMB + e) * 3;
+        embP[j] = cp.at.x + Math.sin(e * 3.1 + t * 0.9) * 0.3 * life; embP[j + 1] = cp.at.y + 0.35 + life * 2.6; embP[j + 2] = cp.at.z + Math.cos(e * 2.3 + t * 0.8) * 0.3 * life;
+      }
+      for (let k = 0; k < SMK; k++) {
+        const life = (t * 0.11 + k / SMK) % 1;
+        o.position.set(cp.at.x + life * 1.8 + Math.sin(k * 5 + t * 0.4) * 0.25 * life, cp.at.y + 0.9 + life * 6, cp.at.z + life * 0.8); o.scale.setScalar((0.6 + life * 2.6) * Math.sin(Math.min(1, life * 5) * Math.PI / 2) * (1 - life) ** 0.6); o.rotation.set(k, t * 0.2 + k, 0); o.updateMatrix();
+        smoke.setMatrixAt(i * SMK + k, o.matrix);
+      }
+    });
+    smoke.instanceMatrix.needsUpdate = true; embG.attributes.position.needsUpdate = true;
+    const fl = 0.86 + Math.sin(t * 13) * 0.08 + Math.sin(t * 7.3) * 0.07;
+    light.position.set(best.at.x, best.at.y + 0.8, best.at.z); light.intensity = (5 + night * 9) * fl;
+    return Math.sqrt(bd);
+  }
+  return { update };
+}
