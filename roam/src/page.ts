@@ -22,6 +22,7 @@ import { makeFx } from "./fx";
 import { person, creature, capeOf, type Doing, type Being } from "./actors";
 import { makeOthers } from "./others";
 import { masteryOf, capeShown } from "./capes";
+import { nextAt, newAt, raresOf, rareShown } from "./goals";
 import { nameOf, chose, loadNames } from "../../games/names";
 import { tidyNote, NOTE_MAX } from "./log";
 import { audio } from "./audio";
@@ -182,9 +183,13 @@ function effect(f: S.Fx) {
   }
   else if (f.kind === "fall") fallen(f);
   else if (f.kind === "log") { float(youAt().setY(youAt().y + 1.9), `${IC.log}<b>+1</b>`, "gain", 1.4); audio.log(); bump("logs"); }
-  else if (f.kind === "herb") { doing.pickAt = clock; float(youAt().setY(youAt().y + 1.9), `${IC.herb}<b>+${f.n ?? 1}</b>`, "gain", 1.4); fx.sparks(youAt().setY(youAt().y + 0.4), { n: 12, colors: ["#d7b2ff", "#ffffff"], speed: 1.2, up: 2.4, size: 0.11, life: 0.8, gravity: 2, glow: 2.2 }); audio.pick(); bump("herbs"); }
+  else if (f.kind === "herb") { doing.pickAt = clock; float(youAt().setY(youAt().y + 1.9), `${IC.herb}<b>+${f.n ?? 1}</b>${f.text ? `<small class="what">${f.text}</small>` : ""}`, "gain", 1.4); fx.sparks(youAt().setY(youAt().y + 0.4), { n: 12, colors: ["#d7b2ff", "#ffffff"], speed: 1.2, up: 2.4, size: 0.11, life: 0.8, gravity: 2, glow: 2.2 }); audio.pick(); bump("herbs"); }
   else if (f.kind === "mine") { const at = mid(0.55); fx.sparks(at, { n: 7, colors: ["#ffd9a0", "#ffffff", "#ff9a3c"], speed: 2.6, up: 2.2, size: 0.1, life: 0.35, glow: 2.6 }); fx.bits(at, { n: 5, colors: ["#6f6a66", "#8d8880", "#4f4a47"], speed: 2, up: 2, size: 0.08, life: 0.6 }); audio.mine(); fx.shake(0.07); }
-  else if (f.kind === "ore") { float(youAt().setY(youAt().y + 1.9), `${IC.ore}<b>+1</b>`, "gain", 1.4); audio.ore(); bump("ore"); }
+  else if (f.kind === "ore") { float(youAt().setY(youAt().y + 1.9), `${IC.ore}<b>+1</b>${ss.rules >= 3 ? `<small class="what">${S.FINDS.ore[f.n ?? 0][2]}</small>` : ""}`, "gain", 1.4); audio.ore(); bump("ore"); }
+  // an old tree or a rich vein that wants more skill than you have: it says so, and nothing else happens
+  else if (f.kind === "needs") { float(youAt().setY(youAt().y + 1.9), `<span class="needs">Needs ${f.text} ${f.n}</span>`, "gain", 2.4); audio.dodge(); }
+  // something rare: a moment made of it
+  else if (f.kind === "rare") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(S.RARES[f.n ?? 0].name, "Found"); audio.level(); audio.made(); }
   else if (f.kind === "spent") { fx.bits(mid(0.4), { n: 18, colors: ["#6f6a66", "#8d8880", "#4f4a47"], speed: 2.2, up: 1.6, size: 0.13, life: 0.9, spread: 0.6 }); audio.spent(); }
   else if (f.kind === "made") {
     const at = youAt().setY(youAt().y + 1);
@@ -202,10 +207,10 @@ function effect(f: S.Fx) {
   else if (f.kind === "drink") { float(youAt().setY(youAt().y + 1.9), `${IC.tonic}`, "gain", 1.2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 14, colors: ["#8ff0b0", "#ffffff"], speed: 1, up: 2.2, size: 0.11, life: 0.9, gravity: 1, glow: 2 }); audio.drink(); bump("tonics"); }
   else if (f.kind === "cast") { audio.cast(); }
   else if (f.kind === "hat") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(`Winter hat of ${f.n}`, "Fished up"); audio.level(); }
-  else if (f.kind === "fish") { const at = mid(0); at.y = 0.08; fx.bits(at, { n: 12, colors: ["#dff3ff", "#ffffff", "#9fd2ea"], speed: 1.8, up: 3, size: 0.09, life: 0.7, spread: 0.3 }); float(youAt().setY(youAt().y + 1.9), `${IC.fish}<b>+1</b>`, "gain", 1.4); audio.fish(); bump("fish"); }
+  else if (f.kind === "fish") { const at = mid(0); at.y = 0.08; fx.bits(at, { n: 12, colors: ["#dff3ff", "#ffffff", "#9fd2ea"], speed: 1.8, up: 3, size: 0.09, life: 0.7, spread: 0.3 }); float(youAt().setY(youAt().y + 1.9), `${IC.fish}<b>+1</b>${ss.rules >= 3 ? `<small class="what">${S.FINDS.fish[f.n ?? 0][2]}</small>` : ""}`, "gain", 1.4); audio.fish(); bump("fish"); }
   else if (f.kind === "cooked") { const burnt = +(f.text ?? 0); float(youAt().setY(youAt().y + 1.9), `${IC.meal}<b>+${f.n}</b>${burnt ? `<small>${burnt} burnt</small>` : ""}`, "gain", 2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 12, colors: ["#ffb85a", "#ffe9a8"], speed: 1, up: 2.2, size: 0.1, life: 0.9, gravity: 1, glow: 2 }); audio.cooked(); bump("meals"); drawCamp(); }
   else if (f.kind === "eat") { float(youAt().setY(youAt().y + 1.9), `${IC.meal}`, "gain", 1.2); audio.eat(); bump("meals"); }
-  else if (f.kind === "level") { doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(f.text ?? ""); audio.level(); }
+  else if (f.kind === "level") { const got = ss.rules >= 3 ? newAt(S.SKILLS.indexOf((f.text ?? "").replace(/ \d+$/, "") as any), f.n ?? 0) : []; doing.cheerAt = clock; fx.levelUp(youAt(), clock); toast(f.text ?? "", "", got.length ? `Now: ${got.join(", ")}` : ""); audio.level(); }
   else if (f.kind === "heal") { fx.sparks(youAt().setY(youAt().y + 0.6), { n: 10, colors: ["#b6f0a8", "#ffffff"], speed: 0.8, up: 2, size: 0.1, life: 0.9, gravity: 1, glow: 1.8 }); audio.rested(); }
   hud();
 }
@@ -252,7 +257,7 @@ const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number; sign?: number };
+type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number; sign?: number; stone?: number };
 // Everything under the pointer, nearest first: whatever a line from the eye through that spot passes
 // through, down to the ground. A creature within a finger's width of the spot comes before anything
 // else, so one standing among the trees can always be got at (`reach`: how near, on the screen).
@@ -260,11 +265,11 @@ function pickAll(cx: number, cy: number, reach = 22): Thing[] {
   if (!s) return [];
   const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
+  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.stone ?? ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
   const v = new THREE.Vector3(), near: [number, number][] = [];
   for (const [i, f] of foes) { if (!f.root.visible || s.foes[i].dead) continue; v.copy(f.root.position).setY(f.root.position.y + 0.45).project(camera); if (v.z > 1) continue; const d = Math.hypot((v.x + 1) / 2 * r.width + r.left - cx, (1 - v.y) / 2 * r.height + r.top - cy); if (d < reach) near.push([d, i]); }
   for (const [, i] of near.sort((a, b) => a[0] - b[0])) add({ id: S.idOf.foe(i), tx: 0, ty: 0 });
-  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...camps.boards, ...camps.signs, ...flora.pick, land.terrain], true);
+  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, land.terrain], true);
   for (const h of hits) {
     const one = thingAt(h); if (!one) continue;
     add(one); if (h.object.name === "land") break;
@@ -276,6 +281,7 @@ function thingAt(h: THREE.Intersection): Thing | null {
   if (!s) return null;
   {
     if (h.object.userData.sign !== undefined) return { id: null, tx: -1, ty: -1, sign: h.object.userData.sign };
+    if (h.object.userData.stone !== undefined) return { id: null, tx: -1, ty: -1, stone: h.object.userData.stone };
     if (h.object.userData.camp !== undefined) return { id: null, tx: -1, ty: -1, board: h.object.userData.camp };
     let o: THREE.Object3D | null = h.object;
     while (o && o.userData.foe === undefined && o.userData.other === undefined && o.parent) o = o.parent;
@@ -303,7 +309,7 @@ canvas.addEventListener("pointerdown", e => {
   canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = cam.dist; } });
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
-  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined) ? what(a) : null; canvas.style.cursor = w ? "pointer" : "default"; hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
+  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined) ? what(a) : null; canvas.style.cursor = w ? "pointer" : "default"; hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
   hover("", 0, 0);
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
   if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.4, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
@@ -319,28 +325,29 @@ type Picked = Thing;
 function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
   audio.tap();
   if (a.who) showWho(a.who, !!a.echo);
-  else if (a.sign !== undefined) say1(what(a).look, x, y);
+  else if (a.sign !== undefined || a.stone !== undefined) say1(what(a).look, x, y);
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
 }
 // ── what a thing is, before you do anything to it: its name by the pointer as you pass over it; and on a
 // right click (or a finger held still), a little list: do it, or have a look ──
-const TREES = { oak: "oak", pine: "pine", birch: "birch", gold: "golden tree", red: "red maple" }, FOES = { slime: "A slime. Slow and soft, and not much trouble.", wolf: "A wolf. Quick, and it bites. Better met with a real blade and something on your back.", bear: "A bear. Best left alone until you're well kitted out." };
+const TREES = { oak: "oak", pine: "pine", birch: "birch", gold: "golden tree", red: "red maple" }, FOES = { slime: "A slime. Slow and soft, and it never starts a fight.", wolf: "A wolf. Quick, and it bites. Better met with a real blade and something on your back.", bear: "A bear. Best left alone until you're well kitted out." };
 function what(a: Picked): { verb: string; name: string; look: string } {
   const ss = s!, w = S.theWorld();
   if (a.who) return { verb: "See", name: pretty(a.who), look: a.echo ? `${pretty(a.who)}'s last journey, playing over.` : `${pretty(a.who)}, resting by the fire.` };
-  if (a.sign !== undefined) return { verb: "Read", name: "the sign", look: `${CAMP_NAMES[a.sign]} camp.${built[a.sign] > 0 ? ` It has ${HAS[built[a.sign]]}.` : ""}` };
+  if (a.stone !== undefined) return { verb: "Look at", name: "the standing stone", look: "An old standing stone. The lines cut into it give off a light of their own. It was here before anyone, and it does nothing that anyone knows of." };
+  if (a.sign !== undefined) return { verb: "Read", name: "the sign", look: `${CAMP_NAMES[a.sign]} camp.${built[a.sign] > 0 ? ` It has ${HAS[built[a.sign]]}.` : ""} The board under it points to the nearest water${a.sign === 0 ? ", and the way there from here is a quiet one" : ""}.` };
   if (a.board !== undefined) { const n = (isle?.notes ?? []).filter(x => x.camp === a.board).length; return { verb: "Read", name: `the board at ${CAMP_NAMES[a.board]}`, look: n ? `${n === 1 ? "One note is" : `${n} notes are`} pinned to it.` : "Nothing's pinned to it yet." }; }
   if (a.id !== null) {
     if (a.id < ss.foes.length) { const k = ss.foes[a.id].kind; return { verb: "Fight", name: `the ${k}`, look: FOES[k] }; }
     const t = a.id - ss.foes.length;
-    if (t < w.trees.length) return { verb: "Chop", name: `the ${TREES[flora.kind(t)]}`, look: w.trees[t].big ? "An old one. More wood in it before it falls." : "A good tree for wood." };
+    if (t < w.trees.length) return { verb: "Chop", name: `the ${TREES[flora.kind(t)]}`, look: w.trees[t].big ? `An old one. More wood in it before it falls.${ss.rules >= 3 && S.levelOf(ss.you.xp[1]) < S.NEEDS ? ` It wants Woodcutting ${S.NEEDS}.` : ""}` : "A good tree for wood." };
     const h = t - w.trees.length;
     if (h < w.herbs.length) return { verb: "Pick", name: "the herb", look: "An herb. Two of them make a tonic." };
     if (h - w.herbs.length >= w.veins.length) return { verb: "Fish", name: "here", look: "Something's moving under the water. Nothing hunts on the sand, so take your time." };
     const v = w.veins[h - w.herbs.length];
-    return { verb: "Mine", name: v.rich ? "the rich ore" : "the ore", look: v.rich ? "A rich vein. A good deal of ore before it's worked out." : "Ore, showing in the rock." };
+    return { verb: "Mine", name: v.rich ? "the rich ore" : "the ore", look: v.rich ? `A rich vein. A good deal of ore before it's worked out.${ss.rules >= 3 && S.levelOf(ss.you.xp[2]) < S.NEEDS ? ` It wants Mining ${S.NEEDS}.` : ""}` : "Ore, showing in the rock." };
   }
   const camp = w.camps.findIndex(c => c.x === a.tx && c.y + 1 === a.ty), t = a.tx >= 0 ? w.tiles[a.ty * S.W + a.tx] : -1;
   if (camp >= 0) return { verb: "Go to", name: CAMP_NAMES[camp], look: `The fire at ${CAMP_NAMES[camp]}. Nothing follows you into its light.` };
@@ -379,7 +386,10 @@ canvas.addEventListener("wheel", e => { cam.dist = Math.max(6, Math.min(22, cam.
 const LORE = [
   "Fires keep you safe. Nothing follows you into their light.",
   "The figures by the fires are other travellers, resting where they last saved.",
-  "Old trees give more wood before they fall.",
+  "Old trees give more wood before they fall. They want a practised hand: Woodcutting 15.",
+  "The better you fish, the better what you bring up: minnows, then trout, pike, salmon, sturgeon.",
+  "Herbs and ore are the same: the more you know, the more you find worth taking.",
+  "Now and then, to someone at their work, something rare turns up. It's worn from then on.",
   "Ore shows as bright metal in the rock. Tap it to mine it.",
   "Nothing hunts on the sand. Where rings spread on the water, there are fish.",
   "Cook your catch at a fire. A meal is eaten by itself as you go, and mends you a little at a time.",
@@ -388,6 +398,7 @@ const LORE = [
   "What travellers give to a fire builds its camp: a woodpile, a shelter, lanterns, a cabin.",
   "A camp's pennant flies the colour of whoever has given it the most.",
   "Bears roam the far edges of the island. Come back stronger.",
+  "The pointed board on a camp's sign shows the way to the nearest water. From Heartfire it's a quiet walk.",
   "A note pinned at a fire stays there for whoever comes by.",
   "Wolves are quick. If a fight turns, run for a fire.",
   "The fainter figures out walking are travellers' last journeys, playing over.",
@@ -412,6 +423,7 @@ function news(): string[] {
     const l = t.last, i = l ? SKILL_IX.find(k => S.levelOf(l.you.xp[k]) > S.levelOf(l.from.xp[k])) : undefined;
     if (l && i !== undefined) rests.push(`${esc(pretty(t.addr))} reached ${S.SKILLS[i]} ${S.levelOf(l.you.xp[i])}.`);
     if (l && l.you.hat && !l.from.hat) rests.push(`${esc(pretty(t.addr))} fished up the winter hat of ${l.you.hat}.`);
+    if (l) S.RARES.forEach((r, i) => { if ((l.you.rare >> i & 1) && !(l.from.rare >> i & 1)) rests.push(`${esc(pretty(t.addr))} found ${raresOf(1 << i, t.nth)[0].replace(/^./, c => c.toLowerCase()).replace(/^/, /^[aeiou]/i.test(r.name) ? "an " : "a ")}.`); });
     if (l) S.SKILLS.forEach((name, i) => { if (S.levelOf(l.you.xp[i]) >= 99 && S.levelOf(l.from.xp[i]) < 99) rests.push(`${esc(pretty(t.addr))} has mastered ${name.toLowerCase()}, and wears its cape.`); });
     const k = l ? [0, 1, 2].find(k => l.you.gear[k] > l.from.gear[k]) : undefined;
     if (l && k !== undefined) rests.push(`${esc(pretty(t.addr))} made ${k === 1 ? "" : /^[AEIOU]/.test(S.GEAR[k].steps[l.you.gear[k]]) ? "an " : "a "}${S.GEAR[k].steps[l.you.gear[k]].replace(/^./, c => c.toLowerCase())}.`);
@@ -577,7 +589,7 @@ function hud() {
 let tipFor = "", tipUntil = 0;
 function tipOf(k: string) {
   if (!s) return "";
-  if (k.startsWith("sk")) { const i = +k.slice(2) as 0 | 1 | 2 | 3, xp = s.you.xp[i], l = S.levelOf(xp); return `<b>${S.SKILLS[i]} ${l}</b><small>${l >= 99 ? `${xp.toLocaleString("en")} xp` : `${(S.xpFor(l + 1) - xp).toLocaleString("en")} xp to level ${l + 1}. ${xp.toLocaleString("en")} in all`}</small>`; }
+  if (k.startsWith("sk")) { const i = +k.slice(2) as 0 | 1 | 2 | 3, xp = s.you.xp[i], l = S.levelOf(xp), nx = nextAt(i, l); return `<b>${S.SKILLS[i]} ${l}</b><small>${l >= 99 ? `${xp.toLocaleString("en")} xp` : `${(S.xpFor(l + 1) - xp).toLocaleString("en")} xp to level ${l + 1}. ${xp.toLocaleString("en")} in all`}</small>${nx ? `<small class="next">${nx[1].replace(/^./, c => c.toUpperCase())} from level ${nx[0]}</small>` : ""}`; }
   const name = { logs: "Logs", ore: "Ore", herbs: "Herbs", hides: "Hides", fish: "Fish", meals: "Meals", tonics: "Tonics" }[k.slice(3)] ?? "", use = { logs: "For tools, a blade, and the fire", ore: "For a blade, tools, and the best armour", herbs: "Two make a tonic", hides: "For armour", fish: "Cook them at a fire", meals: "Eaten by itself as you go, when you're hurt", tonics: "Drunk by itself when a fight goes badly" }[k.slice(3)] ?? "";
   return `<b>${name}</b><small>${use}</small>`;
 }
@@ -589,9 +601,9 @@ for (const el of [...document.querySelectorAll<HTMLElement>(".sk, #bag .it")]) {
 }
 const bump = (k: string) => { const el = $(`it-${k}`); el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); };
 setInterval(hud, 500);
-function toast(text: string, over = "") {
+function toast(text: string, over = "", under = "") {
   const m = over ? null : /^(.*) (\d+)$/.exec(text), el = $("toast");
-  el.innerHTML = m ? `<small>Level up</small><b>${m[1]} <i>${m[2]}</i></b>` : `${over ? `<small>${over}</small>` : ""}<b>${text}</b>`;
+  el.innerHTML = (m ? `<small>Level up</small><b>${m[1]} <i>${m[2]}</i></b>` : `${over ? `<small>${over}</small>` : ""}<b>${text}</b>`) + (under ? `<small class="under">${under}</small>` : "");
   el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
 }
 function place(name: string) { const el = $("place"); el.innerHTML = `<b>${name}</b>`; el.classList.remove("on"); void el.offsetWidth; el.classList.add("on"); }
@@ -705,7 +717,7 @@ function showWho(addr: string, echo = false) {
   ($("whodot") as HTMLElement).style.background = capeOf(addr).getStyle(); setText($("whoname"), pretty(addr));
   $("wholv").innerHTML = `<b>${totalLevel(t.you)}</b>${lv(t.you)}`;
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
-  const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? ""].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
+  const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? "", ...raresOf(t.you.rare ?? 0, t.nth)].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
   setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has given ${gave} to the fires.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
   setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
@@ -750,7 +762,7 @@ function frame(now: number) {
     syncFoes();
     // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
     const ss = s, p = dead ? dead.where.clone() : youAt(alpha), moving = playing && !dead && (ss.x !== ss.px || ss.y !== ss.py), camp = dead ? -1 : S.atCamp(ss);
-    you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear, ss.you.hat, capeShown(ss.you.xp, 7));
+    you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear, ss.you.hat, capeShown(ss.you.xp, 7), rareShown(ss.you.rare, 5));
     doing.moving = moving; doing.resting = camp >= 0; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
     if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
     // stopped by a fire with nothing to do: turn to face it

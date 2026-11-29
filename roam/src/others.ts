@@ -13,6 +13,7 @@ import { SEATS } from "./camp";
 import { heightAt, toWorld, tileCentre } from "./land";
 import type { Traveller } from "./net";
 import { capeShown } from "./capes";
+import { rareShown } from "./goals";
 
 const PAUSE = 40;                       // seconds an echo is gone between rounds
 const LONGEST = 6 * 60 * S.TPS;         // of a long journey, only its last six minutes are walked again
@@ -47,7 +48,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
       let x = all.get(t.addr);
       if (!x) { x = { t, rest: figure(t.addr, false), echo: null, seat: null, s: null, ev: 0, tag: "", first: 0, span: 0, round: PAUSE, off: hashOf(t.addr) % 86400 }; all.set(t.addr, x); journey(x); }
       x.t = t; if ((t.last?.tag ?? "") !== x.tag) journey(x);
-      x.rest.fig.wear(t.you.gear, t.you.hat, capeShown(t.you.xp, hashOf(t.addr)));
+      x.rest.fig.wear(t.you.gear, t.you.hat, capeShown(t.you.xp, hashOf(t.addr)), rareShown(t.you.rare ?? 0, hashOf(t.addr)));
       const walks = walkers.has(t.addr) && !!t.last;
       if (walks && !x.echo) x.echo = figure(t.addr, true); else if (!walks && x.echo) { drop(x.echo); x.echo = null; x.s = null; }
     }
@@ -83,7 +84,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
         spare -= run(x, tick + 1, Math.max(spare, 4), tick + 1 - x.s.tick <= 3 ? clock : undefined);
         if (x.s.tick === tick + 1) {
           const es = x.s, p = toWorld(es.px + (es.x - es.px) * a, es.py + (es.y - es.py) * a), moving = es.x !== es.px || es.y !== es.py;
-          e.at.set(p.x, heightAt(p.x, p.y), p.y); e.fig.wear(es.you.gear, es.you.hat, capeShown(es.you.xp, hashOf(x.t.addr)));
+          e.at.set(p.x, heightAt(p.x, p.y), p.y); e.fig.wear(es.you.gear, es.you.hat, capeShown(es.you.xp, hashOf(x.t.addr)), rareShown(es.you.rare ?? 0, hashOf(x.t.addr)));
           d.moving = moving; d.resting = S.atCamp(es) >= 0; d.action = "idle"; d.beat = 1;
           if (moving) d.heading = Math.atan2(es.x - es.px, es.y - es.py);
           if (es.task && !moving) {

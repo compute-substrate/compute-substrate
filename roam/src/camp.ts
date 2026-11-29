@@ -26,16 +26,16 @@ export function makeCamps(scene: THREE.Scene) {
   const rock = new THREE.DodecahedronGeometry(0.13, 0);
   // a camp's name, lettered on a plank: drawn at once in whatever lettering there is, and again once the page's own has arrived
   const signM = new THREE.MeshStandardMaterial({ color: "#7a5636", roughness: 1, flatShading: true });
-  const nameFace = (name: string) => {
-    const cv = document.createElement("canvas"); cv.width = 512; cv.height = 156;
+  const nameFace = (name: string, W = 512, H = 156, size = 84) => {
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     const draw = () => {
-      const x = cv.getContext("2d")!; x.fillStyle = "#8a6440"; x.fillRect(0, 0, 512, 156);
-      for (let k = 0; k < 9; k++) { x.fillStyle = `rgba(52,32,14,${0.05 + hash2(k, name.length) * 0.09})`; x.fillRect(0, 8 + k * 17 + hash2(name.length, k) * 6, 512, 2); }
-      x.fillStyle = "#2a190b"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `700 84px "Cormorant Garamond", Georgia, serif`; x.fillText(name, 256, 82, 470);
+      const x = cv.getContext("2d")!; x.fillStyle = "#8a6440"; x.fillRect(0, 0, W, H);
+      for (let k = 0; k < 9; k++) { x.fillStyle = `rgba(52,32,14,${0.05 + hash2(k, name.length) * 0.09})`; x.fillRect(0, H * (0.05 + k * 0.11) + hash2(name.length, k) * 6, W, 2); }
+      x.fillStyle = "#2a190b"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `700 ${size}px "Cormorant Garamond", Georgia, serif`; x.fillText(name, W / 2, H * 0.53, W * 0.92);
       tex.needsUpdate = true;
     };
-    draw(); (document as any).fonts?.load?.(`700 84px "Cormorant Garamond"`).then(draw).catch(() => {});
+    draw(); (document as any).fonts?.load?.(`700 ${size}px "Cormorant Garamond"`).then(draw).catch(() => {});
     return new THREE.MeshStandardMaterial({ map: tex, roughness: 1 });
   };
   const camps = w.camps.map((cp, ci) => {
@@ -74,6 +74,12 @@ export function makeCamps(scene: THREE.Scene) {
     const sign = new THREE.Group(), sp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.02, 5).translate(0, 0.51, 0), woodM), faceM = nameFace(CAMP_NAMES[ci]);
     const sb = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.3, 0.05), [signM, signM, signM, signM, faceM, faceM]); sb.position.set(0, 0.92, 0.045); sb.rotation.z = (hash2(ci, 31) - 0.5) * 0.09;
     sp.castShadow = sb.castShadow = true; sign.add(sp, sb);
+    // and under it, a pointed board that shows the way to the nearest water
+    const [sx, sy] = S.seaOf(ci), way = Math.atan2(sx - cp.x, sy - cp.y), arm = new THREE.Group(), seaM = nameFace("The sea", 300, 96, 56);
+    const ab = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.17, 0.04), [signM, signM, signM, signM, seaM, seaM]), tip = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.04, 3).rotateX(Math.PI / 2).rotateZ(-Math.PI / 2), signM);
+    ab.position.set(0.12, 0, 0); tip.position.set(0.468, 0, 0); ab.castShadow = tip.castShadow = true; arm.add(ab, tip);
+    // (the board lies along x; turned so that points the way, whichever way the post itself faces)
+    arm.position.set(0, 0.62, 0.045); arm.rotation.y = way - Math.PI / 2 - Math.atan2(-2.4, 2.1); sign.add(arm);
     sign.position.set(2.4, heightAt(c.x + 2.4, c.y - 2.1) - y, -2.1); sign.rotation.y = Math.atan2(-2.4, 2.1); sign.traverse(x => { x.userData.sign = ci; });
     g.add(sign);
     const glow = new THREE.Mesh(pool, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));

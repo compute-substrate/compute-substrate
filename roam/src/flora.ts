@@ -229,9 +229,9 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     for (let k = 0; k < 3; k++) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.5 + hash2(i, k) * 0.7, 0.02), runeM); r.position.set(0, 1.1 + k * 0.35, 0.33 - k * 0.012); r.rotation.y = 0; const h = new THREE.Group(); h.rotation.y = k * 2.09 + i; h.add(r); g.add(h); }
     const lo = Math.min(heightAt(c.x - 0.3, c.y), heightAt(c.x + 0.3, c.y), heightAt(c.x, c.y - 0.3), heightAt(c.x, c.y + 0.3));
     g.position.set(c.x, lo - 0.25, c.y); g.rotation.set((hash2(i, 1) - 0.5) * 0.18, hash2(i, 2) * 6, (hash2(i, 3) - 0.5) * 0.18); g.scale.setScalar(1 + hash2(i, 4) * 0.5);
+    g.traverse(x => { x.userData.stone = i; });
     scene.add(g); return g;
   });
-  void stones;
 
   const q = new THREE.Quaternion(), ax = new THREE.Vector3(), mm = new THREE.Matrix4();
   function update(t: number, s: S.Session | null) {
@@ -262,5 +262,5 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   // which tree a tapped mesh and instance is
   const treeOf = (obj: THREE.Object3D, instance: number) => (obj.userData.ids as number[])[instance];
   const crown = (i: number) => base[i].p.clone().setY(base[i].p.y + 1.7 * base[i].s.y);
-  return { update, fell, shake, setGrass, pick, treeOf, crown, veinAt, spotAt: (i: number) => spotP[i].clone(), kind: (i: number) => kindOf[i], isFelled: (i: number) => !!felled[i] };
+  return { update, fell, shake, setGrass, pick, stones, treeOf, crown, veinAt, spotAt: (i: number) => spotP[i].clone(), kind: (i: number) => kindOf[i], isFelled: (i: number) => !!felled[i] };
 }

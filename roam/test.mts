@@ -38,7 +38,8 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const nearest = w.trees.map((t, i) => ({ i, d: (t.x - px) ** 2 + (t.y - py) ** 2 })).sort((a, b) => a.d - b.d).slice(0, 40);
   let got = 0, held = 0;
   for (const { i } of nearest) {
-    const s = S.start(S.NEW_PLAYER, seed);
+    // (someone who can chop anything: old trees ask for some skill)
+    const s = S.start({ ...S.NEW_PLAYER, xp: [0, S.xpFor(S.NEEDS), 0, 0, 0, 0] }, seed);
     let done = false;
     S.step(s, [{ t: 0, k: "on", id: S.idOf.tree(s, i) }]);
     for (let k = 0; k < 1500 && !done; k++) { S.step(s, []); if (s.fx.some(f => f.kind === "chop") || s.task?.kind === "fight") done = true; s.fx.length = 0; }
@@ -54,7 +55,8 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     ok(s.task?.kind !== "chop", "tap something there's no way to, and you stop trying after a moment");
   }
   // bitten while standing about: you fight back by yourself
-  const f = S.start(S.NEW_PLAYER, seed), foe = f.foes.slice().sort((a, b) => ((a.x - f.x) ** 2 + (a.y - f.y) ** 2) - ((b.x - f.x) ** 2 + (b.y - f.y) ** 2))[0];
+  // (a wolf: slimes only fight back)
+  const f = S.start(S.NEW_PLAYER, seed), foe = f.foes.filter(x => x.kind === "wolf").sort((a, b) => ((a.x - f.x) ** 2 + (a.y - f.y) ** 2) - ((b.x - f.x) ** 2 + (b.y - f.y) ** 2))[0];
   S.step(f, [{ t: 0, k: "to", x: Math.floor(foe.x / S.U), y: Math.floor(foe.y / S.U) }]);
   let back = false;
   for (let k = 0; k < 2400 && !back; k++) { S.step(f, []); if (f.fx.some(e => e.kind === "hurt" || e.kind === "dodge") && f.task?.kind === "fight") back = true; f.fx.length = 0; }
@@ -239,10 +241,52 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     return (await walk(addr, groupsBy(rows).get(addr)!, 9000, async h => ({ hash: await hashAt(h), time: time0 + h * 120 }))).journeys[0];
   };
   const early = LATE - 30 * 86400, late = LATE + 86400;
-  const a = await one(1, 1, early), b = await one(1, 1, late), c = await one(2, 2, early), d = await one(2, 2, late), e = await one(2, 1, early), f3 = await one(2, 3, late);
-  ok(a.good && !b.good, "a stretch under the first rules counts while their time lasts, and not once it's up");
-  ok(c.good && d.good, "a stretch under the second rules counts, then and after");
+  const a = await one(1, 1, early), b = await one(1, 1, late), c = await one(2, 2, early), d = await one(2, 2, late), e = await one(2, 1, early), f3 = await one(3, 9, late), g = await one(3, 3, early), h = await one(3, 3, late);
+  ok(a.good && !b.good && c.good && !d.good, "a stretch under the first rules, or the second, counts while their time lasts, and not once it's up");
+  ok(g.good && h.good, "a stretch under the newest rules counts, then and after");
   ok(!e.good && !f3.good, "a stretch played under one set of rules and saved as another doesn't count; nor does one naming rules there aren't");
+}
+
+// the third rules: old trees and rich veins ask for some skill; what's caught, picked and dug gets better
+// as you do; and now and then, something rare
+{
+  const old = w.trees.findIndex(t => t.big), young = w.trees.findIndex(t => !t.big), rich = w.veins.findIndex(v => v.rich);
+  const tap = (xp: number[], id: (s: S.Session) => number, rules = 3) => { const s = S.start({ ...S.NEW_PLAYER, xp: xp as any }, seed, 0, rules); S.step(s, [{ t: 0, k: "on", id: id(s) }]); return { task: !!s.task, said: s.fx.find(f => f.kind === "needs") }; };
+  const none = [0, 0, 0, 0, 0, 0], able = [0, S.xpFor(15), S.xpFor(15), 0, 0, 0];
+  const a = tap(none, s => S.idOf.tree(s, old)), b = tap(able, s => S.idOf.tree(s, old)), c = tap(none, s => S.idOf.tree(s, young)), d = tap(none, s => S.idOf.vein(s, rich)), e = tap(able, s => S.idOf.vein(s, rich)), f2 = tap(none, s => S.idOf.tree(s, old), 2);
+  ok(!a.task && a.said?.n === 15 && a.said.text === "Woodcutting" && b.task && c.task && !d.task && d.said?.text === "Mining" && e.task && f2.task, "an old tree wants Woodcutting 15 and a rich vein Mining 15 (and says so); a young tree, anyone; and under earlier rules, as it was");
+  // what a long sit at the water teaches, new to it and practised
+  const sit = (level: number, rules: number) => { const s = S.start({ ...S.NEW_PLAYER, xp: [0, 0, 0, 0, S.xpFor(level), 0] as any }, "c3".repeat(32), 0, rules), v = w.spots[3], x0 = s.you.xp[4]; s.x = s.px = (v.x + v.fx) * S.U + S.U / 2; s.y = s.py = (v.y + v.fy) * S.U + S.U / 2; const kinds = new Set<number>(); let n = 0;
+    for (let k = 0; k < 60000; k++) { S.step(s, s.task || s.spotBack[3] > s.tick ? [] : [{ t: s.tick, k: "on", id: S.idOf.spot(s, 3) }]); for (const f of s.fx) if (f.kind === "fish") { n++; kinds.add(f.n ?? 0); } s.fx.length = 0; }
+    return { each: (s.you.xp[4] - x0) / n, kinds: kinds.size }; };
+  const novice = sit(1, 3), master = sit(85, 3), before = sit(85, 2);
+  ok(novice.kinds === 1 && novice.each === 30 && master.kinds === 5 && master.each > 150 && before.each === 26, `a novice brings up minnows (30 each); a master, five kinds of fish (${master.each.toFixed(0)} each on average); under the rules before, 26 whoever you were`);
+  // set on while at work: you see it off, and go back to the work (under earlier rules you were left standing)
+  const setOn = (rules: number) => { const s = S.start(S.NEW_PLAYER, "7c".repeat(32), 0, rules), i = w.trees.map((t, i) => ({ i, t, d: Math.abs(t.x * S.U - s.x) + Math.abs(t.y * S.U - s.y) })).filter(x => !x.t.big).sort((a, b) => a.d - b.d)[0].i;
+    S.step(s, [{ t: 0, k: "on", id: S.idOf.tree(s, i) }]); for (let k = 0; k < 4000 && !(s.task?.kind === "chop" && !s.path.length && s.work > 0); k++) { S.step(s, []); s.fx.length = 0; }
+    const f = s.foes.find(f => f.kind === "wolf")!; f.x = s.x + 120; f.y = s.y; f.hp = 1; f.dead = 0; f.cool = 0; let fought = false;
+    for (let k = 0; k < 600 && !f.dead; k++) { S.step(s, []); if (s.task?.kind === "fight") fought = true; s.fx.length = 0; s.you.hp = 10; }
+    return { fought, dead: !!f.dead, after: s.task?.kind ?? "nothing" }; };
+  const now3 = setOn(3), then2 = setOn(2);
+  ok(now3.fought && now3.dead && now3.after === "chop" && then2.fought && then2.dead && then2.after === "nothing", "a wolf sets on you while you chop: you see it off and go back to the tree (under earlier rules, you were left standing)");
+  // a slime never starts it (third rules): stand beside one as long as you like
+  const beside = (rules: number) => { const s = S.start(S.NEW_PLAYER, "3b".repeat(32), 0, rules), f = s.foes.find(f => f.kind === "slime")!; f.x = s.x + 150; f.y = s.y + 400; f.home = [Math.floor(f.x / S.U), Math.floor(f.y / S.U)]; s.x = s.px = f.x - 150; s.y = s.py = f.y; let hurt = 0; for (let k = 0; k < 1200; k++) { S.step(s, []); hurt += s.fx.filter(e => e.kind === "hurt" || e.kind === "dodge").length; s.fx.length = 0; } return hurt; };
+  ok(beside(3) === 0 && beside(2) > 0, "a slime never starts a fight, however near you stand (under earlier rules it did)");
+  // the way from Heartfire to its sea is a quiet one: a newcomer taps the water from the fire, walks down, fishes, and comes to no harm
+  const [seaX, seaY] = S.seaOf(0), spot = w.spots.findIndex(v => v.x + v.fx === seaX && v.y + v.fy === seaY);
+  const goFish = (rules: number, sd: string) => { const s = S.start(S.NEW_PLAYER, sd, 0, rules); S.step(s, [{ t: 0, k: "on", id: S.idOf.spot(s, spot) }]); for (let k = 0; k < 2400 && !s.deaths; k++) { S.step(s, []); s.fx.length = 0; } return { died: s.deaths > 0, fish: s.you.fish }; };
+  const seedsW = ["11", "22", "33", "44", "55", "66", "77", "88", "99", "aa", "bb", "cc"].map(x => x.repeat(32)), safe = seedsW.map(sd => goFish(3, sd)), prior = seedsW.map(sd => goFish(2, sd));
+  ok(safe.every(r => !r.died && r.fish > 0) && prior.some(r => r.died), `a newcomer goes from Heartfire down to the sea and fishes, unharmed, every time in twelve (under the rules before, ${prior.filter(r => r.died).length} of the twelve were struck down)`);
+  // rare things: kept in the save, one number more
+  const plain = S.packPlayer({ ...S.NEW_PLAYER, logs: 2 }), found = S.packPlayer({ ...S.NEW_PLAYER, logs: 2, rare: 0b10010 }), both = S.packPlayer({ ...S.NEW_PLAYER, hat: 2026, rare: 1 });
+  ok(plain.split(".").length === 24 && found.split(".").length === 26 && S.unpackPlayer(found)!.rare === 0b10010 && S.unpackPlayer(found)!.hat === 0 && S.unpackPlayer(both)!.hat === 2026 && S.unpackPlayer(both)!.rare === 1 && S.unpackPlayer(plain + ".0.w") === null,
+    "something rare found is one more number in the save (and nothing changes for anyone who hasn't); a rare thing there isn't doesn't read");
+  // a feather comes of woodcutting, sooner or later, and only under the third rules
+  const chopFor = (rules: number, sd: string) => { const s = S.start({ ...S.NEW_PLAYER, xp: [0, S.xpFor(60), 0, 0, 0, 0] as any, gear: [0, 4, 0] }, sd, 0, rules); let logs = 0;
+    for (let k = 0; k < 1500000 && !s.you.rare; k++) { if (!s.task && !s.path.length && k % 10 === 0) { let best = -1, bd = 1e18; w.trees.forEach((t, i) => { if (s.treeBack[i] > s.tick) return; const d = (t.x * S.U - s.x) ** 2 + (t.y * S.U - s.y) ** 2; if (d < bd) { bd = d; best = i; } }); S.step(s, [{ t: s.tick, k: "on", id: S.idOf.tree(s, best) }]); } else S.step(s, []); for (const f of s.fx) if (f.kind === "log") logs++; s.fx.length = 0; s.you.hp = 30; }
+    return { rare: s.you.rare, logs }; };
+  const lucky = chopFor(3, "9f".repeat(32)), never = chopFor(2, "9f".repeat(32));
+  ok(lucky.rare === 1 && never.rare === 0, `a golden feather comes of woodcutting in the end (here after ${lucky.logs.toLocaleString("en")} logs); under earlier rules, never`);
 }
 
 // mastery capes are read off the levels: one skill at 99, its cape; several, the mastery cape; all six, the Fathom cape
@@ -263,6 +307,13 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const old = await walk(addr, groupsBy(rows as any).get(addr)!, 60000, async h => ({ hash: (h * 2654435761 % 4294967296).toString(16).padStart(64, "a"), time: 1_700_000_000 + h * 120 }));
   ok(old.journeys.length === 3 && old.journeys.every(j => j.good) && then.every(([, t]) => / 1\/1 /.test(t) && t.split(" ")[3].split("~")[1].split(".").length === 24) && S.levelOf(old.you.xp[4]) > 1 && S.levelOf(old.you.xp[5]) > 1,
     "three saves written before there were hats still count, played again by today's rules (fishing and cooking among them)");
+}
+// And three written under the second rules (the same bot, by the build that brought them in), kept the same way.
+{
+  const addr = "0xe07f53b12f888d10c35e7d8c87049202098c7520", then: [number, string][] = [[39752, "roam 4ec0968af161 1/1 ui4..2~0.a.1c.z0.0.0.0.0.e.0.0.0.0.0.0.0.0.0.16.0.0.0.0.1~AOItlMOI59gBOJLqTOJK6FOItlKOJf0TOJtqcOJLzEMA0AvjDOIsmWOItqKOI5zeOJK5KOJLlBOI4sIOJJ0FMA0AvoBG0AqAS"], [40820, "roam c2db4f456f59 1/1 uo6.4ec0968af161.2~2.c.7y.z0.0.0.18s.tg.e.0.0.1.0.0.17.0.0.0.16.0.0.0.0.4~AOSBlSOSBqbOR_uGOR_pJOR9yfOR6_eOR55mBOR97COR9unBOR6knBOR5_WOR_mTOR9-NMBGAd3FC4AS"], [41900, "roam 4c732437d10e 1/1 vhu.c2db4f456f59.2~0.d.ew.2ii.0.0.18s.tg.e.0.0.2.0.0.15.0.0.0.35.0.0.0.0.7~AOGW2OOGWgJOAI1BOHYqHOHY8ZOHXmWOHNhUOHAiROGxlQOHYrUOHX-hBOHNxPOHAmJOGxhYOHYwZMA0AvyDG0BHAS~SGVsbG8gZnJvbSB0aGUgbWlkZGxlIGZpcmUu"]];
+  const rows = then.map(([height, text], i) => ({ id: `two${i}`, text, author: addr, height, time: 1_700_000_000 + height * 120 }));
+  const old = await walk(addr, groupsBy(rows as any).get(addr)!, 60000, async h => ({ hash: (h * 2654435761 % 4294967296).toString(16).padStart(64, "a"), time: 1_700_000_000 + h * 120 }));
+  ok(old.journeys.length === 3 && old.journeys.every(j => j.good && j.rules === 2) && S.levelOf(old.you.xp[4]) > 1 && S.levelOf(old.you.xp[5]) > 1, "three saves written under the second rules still count, played again under those rules");
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

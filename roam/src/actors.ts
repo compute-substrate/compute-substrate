@@ -35,7 +35,10 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const skin = [hsl(0.07, 0.5, 0.74), hsl(0.065, 0.45, 0.62), hsl(0.06, 0.4, 0.46), hsl(0.05, 0.38, 0.33)][hue(key, 3) % 4];
   const hair = [hsl(0.07, 0.45, 0.18), hsl(0.08, 0.5, 0.32), hsl(0.11, 0.6, 0.6), hsl(0, 0, 0.1), hsl(0.03, 0.6, 0.38), hsl(0, 0, 0.78)][hue(key, 5) % 6];
   const M = { tunic: soft(cloth), dark: soft(cloth.clone().multiplyScalar(0.7), { side: THREE.DoubleSide }), cape: soft(capeC, { side: THREE.DoubleSide }), capeOut: soft("#ffffff", { side: THREE.FrontSide, roughness: 0.9 }), capeIn: soft(capeC.clone().multiplyScalar(0.55), { side: THREE.BackSide, roughness: 0.95 }), skin: soft(skin, { roughness: 0.7, emissive: skin.clone().multiplyScalar(0.2) }), hair: soft(hair, { roughness: 0.9 }), legs: soft("#3b4050"),
-    leather: soft("#4a3324"), hat: soft(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5], { roughness: 0.9 }), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), blade: std("#8f9298", { metalness: 0.7, roughness: 0.3 }), tool: std("#8f9298", { metalness: 0.7, roughness: 0.34 }), hide: soft("#7a5536", { roughness: 0.95, side: THREE.DoubleSide }), fur: soft("#3d2a1d", { roughness: 1 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: soft("#1d1a22", { roughness: 0.3 }) };
+    leather: soft("#4a3324"), hat: soft(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5], { roughness: 0.9 }), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), blade: std("#8f9298", { metalness: 0.7, roughness: 0.3 }), tool: std("#8f9298", { metalness: 0.7, roughness: 0.34 }), hide: soft("#7a5536", { roughness: 0.95, side: THREE.DoubleSide }), fur: soft("#3d2a1d", { roughness: 1 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: soft("#1d1a22", { roughness: 0.3 }),
+    // the rare things: a golden feather, a lamp, a clover, an old crown, a wolf's pelt
+    rGold: soft("#f2c14a", { metalness: 0.5, roughness: 0.35, emissive: "#8a5a10", emissiveIntensity: 0.7, side: THREE.DoubleSide }), rOld: soft("#b8923a", { metalness: 0.55, roughness: 0.5, side: THREE.DoubleSide }), rGem: soft("#c23a4a", { roughness: 0.25, emissive: "#5a0f1a", emissiveIntensity: 0.6 }),
+    rIron: std("#3a3c42", { metalness: 0.6, roughness: 0.5 }), rGlow: new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc66a").multiplyScalar(2.1) }) as unknown as THREE.MeshStandardMaterial, rLeaf: soft("#4fbf55", { roughness: 0.6, emissive: "#0f3a12", emissiveIntensity: 0.5 }), rPelt: soft("#8d939c", { roughness: 1 }), rPeltDark: soft("#565b63", { roughness: 1 }) };
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const leg = (x: number) => grp(x, 0.46, 0, mesh(new THREE.CapsuleGeometry(0.066, 0.24, 6, 12), M.legs, 0, -0.19, 0), mesh(ball(0.1, 0.72, 0.66, 1.16), M.leather, 0, -0.395, 0.035), mesh(new THREE.CylinderGeometry(0.076, 0.07, 0.05, 12), M.leather, 0, -0.325, 0));
   const legL = leg(-0.088), legR = leg(0.088);
@@ -100,6 +103,25 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const studs = grp(0, 0, 0, ...[-0.09, 0, 0.09].map(x => mesh(new THREE.IcosahedronGeometry(0.022, 0), M.tool, x, 0.3, 0.155 - Math.abs(x) * 0.25)), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, -0.215, 0.39, 0), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, 0.215, 0.39, 0));
   const mantle = mesh(new THREE.TorusGeometry(0.17, 0.075, 8, 18).rotateX(Math.PI / 2), M.fur, 0, 0.4, -0.01);
   trunk.add(vest, skirt); torso.add(studs, mantle);
+  // ── the rare things, each worn where it shows ──
+  // a golden feather in the hat (whichever hat), longer than the one everyone has
+  const goldFeather = mesh(new THREE.ConeGeometry(0.045, 0.46, 7).scale(1, 1, 0.4), M.rGold, 0.15, 0.6, -0.06); goldFeather.rotation.set(-0.5, 0, -0.55);
+  // an old crown, resting on the brim round the hat
+  const crown = grp(0, 0.375, 0, mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 18, 1, true), M.rOld),
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map(k => { const a = k / 8 * Math.PI * 2, m = mesh(new THREE.ConeGeometry(0.028, k % 2 ? 0.07 : 0.11, 4), M.rOld, Math.sin(a) * 0.2, k % 2 ? 0.055 : 0.075, Math.cos(a) * 0.2); m.rotation.y = a; return m; }),
+    ...[0, 2, 4, 6].map(k => { const a = k / 8 * Math.PI * 2; return mesh(ball(0.02, 1, 1, 1, 8, 6), M.rGem, Math.sin(a) * 0.205, 0, Math.cos(a) * 0.205); }));
+  crown.rotation.set(-0.1, 0, 0.06);
+  head.add(goldFeather, crown);
+  // a miner's lamp at the belt, lit
+  const lamp = grp(-0.165, 0.0, 0.135, mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 5), M.rIron, 0, 0.075, 0), mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.014, 8), M.rIron, 0, 0.04, 0), mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.062, 8), M.rGlow, 0, 0.003, 0), mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.016, 8), M.rIron, 0, -0.035, 0));
+  // a four-leaf clover, pinned to the chest
+  const clover = grp(-0.085, 0.31, 0.158, ...[[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([x, y]) => mesh(ball(0.024, 1, 1, 0.45, 8, 6), M.rLeaf, x * 0.021, y * 0.021, 0)), mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.05, 4), M.rLeaf, 0.012, -0.05, 0)); clover.rotation.set(-0.12, -0.35, 0.2);
+  // a wolf's pelt over the shoulders: grey, its tail down the front, its head on one shoulder
+  const pelt = grp(0, 0.405, -0.005, mesh(new THREE.TorusGeometry(0.182, 0.07, 8, 18).rotateX(Math.PI / 2).scale(1, 0.8, 0.94), M.rPelt),
+    (() => { const t = mesh(new THREE.ConeGeometry(0.05, 0.3, 7), M.rPelt, 0.13, -0.17, 0.135); t.rotation.set(0.25, 0, Math.PI + 0.25); return t; })(), mesh(ball(0.03, 1, 1.4, 1, 8, 6), M.rPeltDark, 0.165, -0.31, 0.105),
+    mesh(ball(0.072, 1, 0.8, 1.15, 10, 8), M.rPelt, -0.19, 0.035, 0.075), mesh(new THREE.ConeGeometry(0.026, 0.06, 4), M.rPeltDark, -0.225, 0.095, 0.05), mesh(new THREE.ConeGeometry(0.026, 0.06, 4), M.rPeltDark, -0.165, 0.1, 0.045), mesh(ball(0.016, 1, 1, 1, 6, 5), M.eye, -0.19, 0.03, 0.155));
+  torso.add(lamp, clover, pelt);
+  const rares = [goldFeather, lamp, clover, crown, pelt];
   body.add(legL, legR, torso);
   root.scale.setScalar(1.18);
   // what they carry and wear, as good as it's been made: [blade, tools, armour], each 0..4
@@ -128,15 +150,18 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     cloakTex.needsUpdate = true;
   }
   let worn = "";
-  function wear(g: number[], winter = 0, mastery: Mastery | null = null) {
-    const k = g.join("") + winter + (mastery?.id ?? ""); if (k === worn) return; worn = k;
+  function wear(g: number[], winter = 0, mastery: Mastery | null = null, rare = 0) {
+    const k = g.join("") + winter + (mastery?.id ?? "") + "r" + rare; if (k === worn) return; worn = k;
     hat.visible = !winter; winterHat.visible = !!winter;
+    rares.forEach((r, i) => { r.visible = !!(rare >> i & 1); });
+    // (with the golden feather in, the plain one comes out; a crown sits a little wider on a winter hat)
+    feather.visible = !(rare & 1); crown.position.y = winter ? 0.36 : 0.375; crown.scale.setScalar(winter ? 1.07 : 1);
     // a mastery cape: longer, fuller, a high gold collar, lined in gold, and catching the light a little
     capeLen = mastery ? 0.76 : 0.56; capeWide = mastery ? 1.16 : 1; highCollar.visible = !!mastery; paintCape(mastery);
     M.capeIn.color.set(mastery ? "#b98a2c" : capeC.clone().multiplyScalar(0.55)); M.capeOut.emissive.set(mastery ? mastery.colour : "#000000"); M.capeOut.emissiveIntensity = mastery ? 0.22 : 0;
     M.blade.color.set(METAL[g[0]] ?? METAL[0]); M.blade.emissive.set(g[0] >= 4 ? "#3a9cff" : "#000000"); M.blade.emissiveIntensity = 0.7;
     M.tool.color.set(METAL[g[1]] ?? METAL[0]); M.tool.emissive.set(g[1] >= 4 ? "#3a9cff" : "#000000"); M.tool.emissiveIntensity = 0.5;
-    vest.visible = g[2] >= 1; skirt.visible = g[2] >= 2; studs.visible = g[2] >= 3; mantle.visible = g[2] >= 4;
+    vest.visible = g[2] >= 1; skirt.visible = g[2] >= 2; studs.visible = g[2] >= 3; mantle.visible = g[2] >= 4 && !(rare & 16);   // (a wolf's pelt lies where the mantle would)
   }
   wear([0, 0, 0]);
   if (o.ghost) { for (const m of Object.values(M)) m.transparent = true; root.traverse(x => { x.castShadow = false; }); }

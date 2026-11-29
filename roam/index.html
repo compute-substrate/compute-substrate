@@ -33,7 +33,7 @@
   .float.miss { color: #c5ccd3; font-size: 13px; font-weight: 600; letter-spacing: .04em; }
   .float.hurt { color: #ff7a63; font-size: 24px; }
   .float.gain { font-size: 17px; color: #fff; background: rgba(14,18,22,.55); border: 1px solid var(--edge); border-radius: 999px; padding: 3px 10px 3px 6px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-  .float.gain svg { width: 20px; height: 20px; } .float.gain small { font: 600 11px Inter, sans-serif; color: #ffb9aa; margin-left: 4px; }
+  .float.gain svg { width: 20px; height: 20px; } .float.gain small { font: 600 11px Inter, sans-serif; color: #ffb9aa; margin-left: 4px; } .float.gain small.what { color: #e6dcc6; font-size: 12px; margin-left: 2px; } .float.gain .needs { padding-left: 5px; font-size: 14px; color: #ffd9a0; }
   /* the few things on screen while you play */
   #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .9s; }
   #hud.away { opacity: 0; }
@@ -58,7 +58,7 @@
   .it[hidden] { display: none; }
   .sk, #bag .it { pointer-events: auto; cursor: default; }
   #sktip { display: grid; gap: 1px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--edge); max-width: 176px; } #sktip[hidden] { display: none; }
-  #sktip b { font: 700 17px var(--serif); } #sktip small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+  #sktip b { font: 700 17px var(--serif); } #sktip small { color: var(--muted); font-size: 12px; line-height: 1.35; } #sktip small.next { color: var(--gold); margin-top: 3px; }
   /* what something is: by the pointer as it passes over, and a little list on a right click or a held finger */
   #hover, #menu { position: fixed; left: 0; top: 0; z-index: 5; background: rgba(18,23,28,.9); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.4); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
   #hover { pointer-events: none; padding: 5px 10px; font: 500 13px Inter, sans-serif; color: #e6dfd2; white-space: nowrap; } #hover b { color: var(--gold); font-weight: 700; } #hover[hidden], #menu[hidden] { display: none; }
@@ -103,6 +103,7 @@
   #toast { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); text-align: center; opacity: 0; white-space: nowrap; }
   #toast small { display: block; font: 700 11px Inter, sans-serif; letter-spacing: .32em; text-transform: uppercase; color: #a8ecff; text-shadow: 0 0 12px rgba(120,220,255,.8); }
   #toast b { font: 700 clamp(34px, 7vw, 54px)/1.1 var(--serif); text-shadow: 0 0 28px rgba(140,225,255,.7), 0 3px 14px rgba(0,0,0,.6); } #toast i { font-style: normal; color: #a8ecff; }
+  #toast small.under { margin-top: 7px; letter-spacing: .2em; color: #ffe9b0; text-shadow: 0 0 12px rgba(255,200,110,.7), 0 2px 8px rgba(0,0,0,.7); }
   #toast.on { animation: toast 2.8s ease-out both; }
   @keyframes toast { 0% { opacity: 0; transform: translate(-50%, 14px) scale(.9); } 12% { opacity: 1; transform: translate(-50%, 0) scale(1.04); } 20% { transform: translate(-50%, 0) scale(1); } 78% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -10px); } }
   /* falling in a fight */

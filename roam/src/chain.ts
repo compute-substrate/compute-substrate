@@ -30,9 +30,11 @@ export const winterAt = (time: number) => isWinter(time) ? winterOf(time) : 0;
 // When each set of rules may be played under, by the clock of the block a stretch's dice came from
 // (seconds; `until` is the first moment it no longer may). The first rules were the only ones until
 // the end of November 2026 and are allowed a few days more, for pages opened before the second came.
+// The second lasted a day before the third, and gets the same few days.
 export const WHEN: Record<number, { from: number; until: number }> = {
   1: { from: 0, until: Date.UTC(2026, 11, 3) / 1000 },
-  2: { from: 0, until: Infinity },
+  2: { from: 0, until: Date.UTC(2026, 11, 4) / 1000 },
+  3: { from: 0, until: Infinity },
 };
 export const allowed = (rules: number, time: number) => !!WHEN[rules] && time >= WHEN[rules].from && time < WHEN[rules].until;
 // the rules a stretch beginning now is played under: the newest that may be
@@ -88,10 +90,11 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
       // the rules the save names were to be played under then
       const from = await blockAt(r.block); winter = winterAt(from.time);
       seed = await seedOf(from.hash, addr, before);
-      const t0 = performance.now(), again = allowed(r.rules, from.time) ? await play(you, seed, r.evs, winter, r.rules) : { you: null, tick: 0 };
+      const t0 = performance.now(), again: { you: S.Player | null; tick: number } = allowed(r.rules, from.time) ? await play(you, seed, r.evs, winter, r.rules) : { you: null, tick: 0 };
       ms += performance.now() - t0; ticks = again.tick;
       // it counts if playing it again ends where it says, and there's been time for it
-      good = JSON.stringify(again.you) === JSON.stringify(r.you) && spent + ticks <= (b.time - began + GRACE) * S.TPS;
+      // (compared as they're written down, so someone remembered from before a newer thing could be carried reads the same)
+      good = !!again.you && S.packPlayer(again.you) === S.packPlayer(r.you) && spent + ticks <= (b.time - began + GRACE) * S.TPS;
     }
     journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, rules: r.rules, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks });
     if (good) { you = r.you; spent += ticks; block = r.block; }

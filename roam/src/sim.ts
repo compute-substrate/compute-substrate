@@ -114,21 +114,23 @@ export function theWorld(): World {
 //   xp: Combat, Woodcutting, Mining, Gathering, Fishing, Cooking.
 //   gear: how good your blade, tools and armour are (0..4)
 //   hat: the winter whose hat you fished up (the year it began; 0: none). The first one is the one you keep
+//   rare: which of the rare things you've found (RARES, one bit each)
 //   gave: what you've given to each camp, in all (a log 1; an herb, a fish or a piece of ore 2; a hide 3)
-export type Player = { camp: number; hp: number; xp: [number, number, number, number, number, number]; logs: number; ore: number; herbs: number; hides: number; fish: number; tonics: number; meals: number; gear: [number, number, number]; gave: number[]; kills: number; hat: number };
+export type Player = { camp: number; hp: number; xp: [number, number, number, number, number, number]; logs: number; ore: number; herbs: number; hides: number; fish: number; tonics: number; meals: number; gear: [number, number, number]; gave: number[]; kills: number; hat: number; rare: number };
 export const SKILLS = ["Combat", "Woodcutting", "Mining", "Gathering", "Fishing", "Cooking"] as const;
-export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0, 0, 0, 0], logs: 0, ore: 0, herbs: 0, hides: 0, fish: 0, tonics: 0, meals: 0, gear: [0, 0, 0], gave: [0, 0, 0, 0, 0], kills: 0, hat: 0 };
+export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0, 0, 0, 0], logs: 0, ore: 0, herbs: 0, hides: 0, fish: 0, tonics: 0, meals: 0, gear: [0, 0, 0], gave: [0, 0, 0, 0, 0], kills: 0, hat: 0, rare: 0 };
 // levels: the same curve as Fathom (and RuneScape)
 const XP_AT: number[] = (() => { const t = [0, 0]; let p = 0; for (let l = 1; l < 99; l++) { p += Math.floor(l + 300 * 2 ** (l / 7)); t.push(Math.floor(p / 4)); } return t; })();
 export const levelOf = (xp: number) => { let l = 1; while (l < 99 && xp >= XP_AT[l + 1]) l++; return l; };
 export const xpFor = (l: number) => XP_AT[l];
 export const maxHp = (p: Player) => 10 + (levelOf(p.xp[0]) >> 1) + 4 * p.gear[2];
-// (24 numbers, and a 25th only for someone with a hat: saves from before there were hats read as they always did)
-export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills, ...(p.hat ? [p.hat] : [])].map(n => n.toString(36)).join(".");
+// (24 numbers; a 25th only for someone with a hat, and a 26th only for someone who's found something
+// rare: saves from before there were either read as they always did)
+export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills, ...(p.rare ? [p.hat, p.rare] : p.hat ? [p.hat] : [])].map(n => n.toString(36)).join(".");
 export function unpackPlayer(s: string): Player | null {
   const v = s.split(".").map(x => parseInt(x, 36));
-  if ((v.length !== 24 && v.length !== 25) || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP)) return null;
-  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23], hat: v[24] ?? 0 };
+  if (v.length < 24 || v.length > 26 || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP) || (v[25] ?? 0) >= 1 << RARES.length) return null;
+  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23], hat: v[24] ?? 0, rare: v[25] ?? 0 };
 }
 
 // ── what's made at a fire, and what's given to one ──
@@ -176,12 +178,12 @@ export const KINDS: Record<Kind, { hp: number; hit: number; speed: number; reach
 };
 export type Foe = { id: number; kind: Kind; x: number; y: number; hp: number; home: [number, number]; dir: number; wait: number; cool: number; dead: number };
 // what just happened, for whoever's drawing it (`id`: the creature it's about)
-export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal" | "mine" | "ore" | "spent" | "made" | "gave" | "drink" | "cast" | "fish" | "gone" | "cooked" | "eat" | "hat"; x: number; y: number; n?: number; text?: string; id?: number };
+export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal" | "mine" | "ore" | "spent" | "made" | "gave" | "drink" | "cast" | "fish" | "gone" | "cooked" | "eat" | "hat" | "needs" | "rare"; x: number; y: number; n?: number; text?: string; id?: number };
 export type Task = { kind: "fight" | "chop" | "pick" | "mine" | "fish"; id: number } | null;
 export type Session = {
   tick: number; rng: Rng; you: Player; x: number; y: number; px: number; py: number; face: number; dir: number;
   path: [number, number][]; task: Task; cool: number; work: number; regen: number; stuck: number;
-  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; rules: number; dry: number; fx: Fx[]; saved: boolean; deaths: number;
+  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; rules: number; dry: number; was: Task; fx: Fx[]; saved: boolean; deaths: number;
 };
 // the ids `on` names: creatures first, then trees, then herbs, then veins, then places to fish
 export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.foes.length + i, herb: (s: Session, i: number) => s.foes.length + theWorld().trees.length + i, vein: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + i, spot: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + theWorld().veins.length + i };
@@ -196,13 +198,61 @@ export const HAT_IN = 600;
 //   1  as first played
 //   2  nothing fiercer than a slime lives within a good walk of Heartfire, where everyone begins; and
 //      work is never luckless for long: a log, a piece of ore or a fish at the latest on the sixth try
-export const RULES = 2;
-const TAME = 24, DRY = 6;
+//   3  goals, and an even pace. Old trees and rich veins want level 15. What a catch, a pick or a strike
+//      turns out to be gets better as you do (FINDS), and a cooked fish teaches more the better you cook
+//      (DISHES), so every skill is about as long a road as woodcutting and combat were already. And five
+//      rare things turn up, once in a long while, to those doing the work (RARES). And when something
+//      sets on you at your work and you see it off, you go back to what you were doing. And the way from
+//      Heartfire down to the nearest water is as quiet as the ground round the fire, so a newcomer can
+//      get to the sea to fish. And a slime never starts a fight: it only fights back
+export const RULES = 3;
+const TAME = 24, DRY = 6, WAY = 11;
+// the nearest place to stand and fish from each camp (the first camp's is where its quiet way leads)
+let seas: [number, number][] | null = null;
+export function seaOf(camp: number): [number, number] {
+  const w = theWorld();
+  seas ??= w.camps.map(c => { let best: [number, number] = [c.x, c.y], bd = Infinity; for (const v of w.spots) { const x = v.x + v.fx, y = v.y + v.fy, d = (x - c.x) ** 2 + (y - c.y) ** 2; if (d < bd) { bd = d; best = [x, y]; } } return best; });
+  return seas[camp];
+}
+// Is a tile near the way from Heartfire down to its sea? The way is the one you'd be walked along if you
+// tapped that water from the fire (worked out once, on the island as it starts out: nothing felled).
+let way: [number, number][] | null = null;
+function onTheWay(s: Session, px: number, py: number) {
+  if (!way) {
+    const w = theWorld(), c = w.camps[0], [sx, sy] = seaOf(0), spot = w.spots.findIndex(v => v.x + v.fx === sx && v.y + v.fy === sy), at = [s.x, s.y];
+    s.x = c.x * U + U / 2; s.y = (c.y + 1) * U + U / 2; way = [[c.x, c.y + 1], ...wayTo(s, { kind: "fish", id: spot }), [sx, sy]]; [s.x, s.y] = at;
+  }
+  for (const [x, y] of way) if ((x - px) ** 2 + (y - py) ** 2 < WAY * WAY) return true;
+  return false;
+}
+// what old trees and rich veins ask of you (from the third rules)
+export const NEEDS = 15;
+// What a catch, a pick or a strike turns out to be: each kind from a level on, and what it teaches. Of the
+// kinds your level allows, it's the best 45 times in 100, the next 30, then 15, 7 and 3 (and whatever's
+// left over, the plainest).
+export const FINDS = {
+  fish: [[1, 30, "minnow"], [20, 70, "trout"], [40, 115, "pike"], [60, 180, "salmon"], [80, 220, "sturgeon"]],
+  herb: [[1, 22, "yarrow"], [20, 50, "feverfew"], [40, 70, "goldenroot"], [60, 95, "moonwort"], [80, 130, "starbloom"]],
+  ore: [[1, 70, "copper"], [20, 150, "iron"], [40, 205, "silver"], [60, 280, "gold"], [80, 380, "moonsteel"]],
+} as Record<"fish" | "herb" | "ore", [number, number, string][]>;
+const ODDS = [45, 75, 90, 97, 100];
+// what a fish is cooked into, by how well you cook: from a level on, what one teaches, and what a burnt one does
+export const DISHES: [number, number, number, string][] = [[1, 30, 8, "grilled fish"], [20, 48, 12, "smoked fish"], [40, 72, 18, "fish stew"], [60, 110, 28, "fish pie"], [80, 150, 38, "a feast"]];
+export const tierOf = (table: { 0: number }[], level: number) => { let k = 0; while (k < table.length - 1 && level >= table[k + 1][0]) k++; return k; };
+// The rare things: what each is, what it comes of, and how seldom (one in so many logs, pieces of ore,
+// picks, catches, wolves). Found once and kept; worn from then on.
+export const RARES = [
+  { name: "Golden feather", of: "woodcutting", in: 4500 },
+  { name: "Miner's lamp", of: "mining", in: 1000 },
+  { name: "Four-leaf clover", of: "gathering", in: 2200 },
+  { name: "Old crown", of: "fishing", in: 2000 },
+  { name: "Wolf pelt", of: "wolves", in: 750 },
+] as const;
 export function start(you: Player, seed: string, winter = 0, rules = RULES): Session {
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
   const s: Session = {
     tick: 0, rng, you: structuredClone(you), x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
-    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, rules, dry: 0, fx: [], saved: false, deaths: 0,
+    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, rules, dry: 0, was: null, fx: [], saved: false, deaths: 0,
   };
   s.px = s.x; s.py = s.y;
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
@@ -215,7 +265,7 @@ export function start(you: Player, seed: string, winter = 0, rules = RULES): Ses
       x = 2 + roll(rng, W - 4); y = 2 + roll(rng, H - 4);
       if (open(x, y) && w.tiles[y * W + x] !== T.Sand && !w.camps.some(c => Math.abs(c.x - x) + Math.abs(c.y - y) < 9)) break;
     }
-    const far = Math.abs(x - W / 2) + Math.abs(y - H / 2), p = roll(rng, 100), tame = rules >= 2 && Math.abs(x - w.camps[0].x) + Math.abs(y - w.camps[0].y) < TAME;
+    const far = Math.abs(x - W / 2) + Math.abs(y - H / 2), p = roll(rng, 100), tame = (rules >= 2 && Math.abs(x - w.camps[0].x) + Math.abs(y - w.camps[0].y) < TAME) || (rules >= 3 && onTheWay(s, x, y));
     const kind: Kind = tame ? "slime" : far > 34 && p < 30 ? "bear" : far > 18 && p < 60 ? "wolf" : p < 25 ? "wolf" : "slime";
     s.foes.push({ id: n, kind, x: x * U + U / 2, y: y * U + U / 2, hp: KINDS[kind].hp, home: [x, y], dir: 0, wait: roll(rng, 60), cool: 0, dead: 0 });
   }
@@ -327,6 +377,26 @@ function lucky(s: Session, chance: number) {
   if (hit || ++s.dry >= DRY) { s.dry = 0; return true; }
   return false;
 }
+// which of a table's kinds this one is (third rules; before them, always the plainest)
+function found(s: Session, table: [number, number, string][], level: number) {
+  if (s.rules < 3) return 0;
+  const top = tierOf(table, level), r = roll(s.rng, 100);
+  for (let k = 0; k <= top; k++) if (r < ODDS[k]) return top - k;
+  return 0;
+}
+// once in a long while, doing the work, something rare (third rules)
+function rare(s: Session, which: number) {
+  if (s.rules < 3 || roll(s.rng, RARES[which].in) !== 0) return;
+  if (!(s.you.rare & (1 << which))) { s.you.rare |= 1 << which; s.fx.push({ t: s.tick, kind: "rare", x: s.x, y: s.y, n: which }); }
+}
+// an old tree or a rich vein asks for some skill first (third rules): without it, the tap comes to nothing but a word
+function able(s: Session, t: Task): Task {
+  if (!t || s.rules < 3) return t;
+  const w = theWorld(), skill: number = t.kind === "chop" && w.trees[t.id].big ? 1 : t.kind === "mine" && w.veins[t.id].rich ? 2 : -1;
+  if (skill < 0 || levelOf(s.you.xp[skill]) >= NEEDS) return t;
+  s.fx.push({ t: s.tick, kind: "needs", x: s.x, y: s.y, n: NEEDS, text: SKILLS[skill] });
+  return null;
+}
 export function step(s: Session, evs: Ev[]) {
   const w = theWorld(), you = s.you;
   s.px = s.x; s.py = s.y;
@@ -336,10 +406,12 @@ export function step(s: Session, evs: Ev[]) {
     if (i >= 0 && s.treeBack[i] === s.tick) s.treeBack[i] = s.tick + TPS * 2;
   }
   for (const e of evs) {
+    // (anything you ask for yourself is what you're doing now: whatever a fight broke off is forgotten)
+    if (e.k !== "save" && e.k !== "make" && e.k !== "give") s.was = null;
     if (e.k === "dir") { s.dir = e.d; if (e.d) { s.path = []; s.task = null; } }
     else if (e.k === "to") { s.dir = 0; s.task = null; s.stuck = 0; s.path = pathTo(s, e.x, e.y); }
-    else if (e.k === "on") { s.dir = 0; s.task = taskOf(s, e.id); s.work = 0; s.stuck = 0; s.path = wayTo(s, s.task); }
-    else if (e.k === "act") { s.task = inFront(s); s.path = []; s.work = 0; }
+    else if (e.k === "on") { s.dir = 0; s.task = able(s, taskOf(s, e.id)); s.work = 0; s.stuck = 0; s.path = s.task ? wayTo(s, s.task) : []; }
+    else if (e.k === "act") { s.task = able(s, inFront(s)); s.path = []; s.work = 0; }
     else if (e.k === "save") { const c = atCamp(s); if (c >= 0) { you.camp = c; s.saved = true; } }
     else if (e.k === "make") {
       // at a fire, and only if you carry what it takes
@@ -348,7 +420,8 @@ export function step(s: Session, evs: Ev[]) {
         // the whole catch, over the fire: some of it burns, less as you learn
         let done = 0; const burn = Math.max(4, 36 - 2 * levelOf(you.xp[5]));
         for (let i = 0; i < you.fish; i++) if (roll(s.rng, 100) >= burn) done++;
-        const burnt = you.fish - done; you.fish = 0; you.meals += done; gain(s, 5, done * 22 + burnt * 6);
+        // (before the third rules: 22 for one cooked, 6 for one burnt, however well you cooked)
+        const burnt = you.fish - done, dish = s.rules >= 3 ? DISHES[tierOf(DISHES, levelOf(you.xp[5]))] : [1, 22, 6]; you.fish = 0; you.meals += done; gain(s, 5, done * (dish[1] as number) + burnt * (dish[2] as number));
         s.fx.push({ t: s.tick, kind: "cooked", x: s.x, y: s.y, n: done, text: String(burnt) });
       } else if (atCamp(s) >= 0 && e.what >= 0 && e.what <= 3 && canPay(you, c)) {
         for (const k of STUFF) you[k] -= c![k] ?? 0;
@@ -401,6 +474,9 @@ export function step(s: Session, evs: Ev[]) {
           s.fx.push({ t: s.tick, kind: "hit", x: f.x, y: f.y, n: dmg, id: f.id });
           if (f.hp <= 0) {
             f.dead = s.tick; gain(s, 0, KINDS[f.kind].xp); you.kills++; you.hides += KINDS[f.kind].hide; s.task = null;
+            if (f.kind === "wolf") rare(s, 4);
+            // seen off: back to what it broke in on (third rules)
+            if (s.was) { s.task = s.was; s.was = null; s.work = 0; s.stuck = 0; s.path = wayTo(s, s.task); }
             s.fx.push({ t: s.tick, kind: "kill", x: f.x, y: f.y, id: f.id, text: KINDS[f.kind].hide ? `+${KINDS[f.kind].hide} hide` : undefined });
           }
         } else s.fx.push({ t: s.tick, kind: "miss", x: f.x, y: f.y, id: f.id });
@@ -413,6 +489,7 @@ export function step(s: Session, evs: Ev[]) {
         if (lucky(s, 18 + (lvl >> 1))) {
           you.logs++; gain(s, 1, w.trees[t.id].big ? 30 : 18);
           s.fx.push({ t: s.tick, kind: "log", x: s.x, y: s.y, text: "+1 log" });
+          rare(s, 0);
           if (--s.logsLeft[t.id] <= 0) {
             s.treeBack[t.id] = s.tick + TPS * 90; s.logsLeft[t.id] = (w.trees[t.id].big ? 6 : 3) + roll(s.rng, 3); s.task = null;
             s.fx.push({ t: s.tick, kind: "fall", x: w.trees[t.id].x * U + U / 2, y: w.trees[t.id].y * U + U / 2 });
@@ -425,8 +502,10 @@ export function step(s: Session, evs: Ev[]) {
         const v = w.veins[t.id];
         s.fx.push({ t: s.tick, kind: "mine", x: v.x * U + U / 2 + v.fx * 110, y: v.y * U + U / 2 + v.fy * 110 });
         if (lucky(s, 20 + (levelOf(you.xp[2]) >> 1))) {
-          you.ore++; gain(s, 2, v.rich ? 34 : 20);
-          s.fx.push({ t: s.tick, kind: "ore", x: s.x, y: s.y });
+          const k = found(s, FINDS.ore, levelOf(you.xp[2]));
+          you.ore++; gain(s, 2, s.rules >= 3 ? (FINDS.ore[k][1] * (v.rich ? 3 : 2)) >> 1 : v.rich ? 34 : 20);
+          s.fx.push({ t: s.tick, kind: "ore", x: s.x, y: s.y, n: k });
+          rare(s, 1);
           if (--s.oreLeft[t.id] <= 0) { s.veinBack[t.id] = s.tick + TPS * 150; s.oreLeft[t.id] = (v.rich ? 9 : 4) + roll(s.rng, 3); s.task = null; s.fx.push({ t: s.tick, kind: "spent", x: v.x * U + U / 2, y: v.y * U + U / 2 }); }
         }
       }
@@ -436,8 +515,10 @@ export function step(s: Session, evs: Ev[]) {
         const v = w.spots[t.id];
         s.fx.push({ t: s.tick, kind: "cast", x: v.x * U + U / 2, y: v.y * U + U / 2 });
         if (lucky(s, 22 + (levelOf(you.xp[4]) >> 1))) {
-          you.fish++; gain(s, 4, 26);
-          s.fx.push({ t: s.tick, kind: "fish", x: v.x * U + U / 2, y: v.y * U + U / 2 });
+          const k = found(s, FINDS.fish, levelOf(you.xp[4]));
+          you.fish++; gain(s, 4, s.rules >= 3 ? FINDS.fish[k][1] : 26);
+          s.fx.push({ t: s.tick, kind: "fish", x: v.x * U + U / 2, y: v.y * U + U / 2, n: k });
+          rare(s, 3);
           // in winter, once in a long while, what comes up is a hat
           if (s.winter && roll(s.rng, HAT_IN) === 0) { if (!you.hat) you.hat = s.winter; s.fx.push({ t: s.tick, kind: "hat", x: s.x, y: s.y, n: s.winter }); }
           // after a few, they've gone elsewhere for a while
@@ -448,8 +529,10 @@ export function step(s: Session, evs: Ev[]) {
       if (s.herbBack[t.id] <= s.tick) {
         // the better you know them, the likelier there's a second worth taking
         const n = 1 + (roll(s.rng, 100) < Math.min(60, levelOf(you.xp[3])) ? 1 : 0);
-        s.herbBack[t.id] = s.tick + TPS * 120; you.herbs += n; gain(s, 3, 18 + roll(s.rng, 10));
-        s.fx.push({ t: s.tick, kind: "herb", x: s.x, y: s.y, n });
+        const k = found(s, FINDS.herb, levelOf(you.xp[3]));
+        s.herbBack[t.id] = s.tick + TPS * 120; you.herbs += n; gain(s, 3, s.rules >= 3 ? FINDS.herb[k][1] : 18 + roll(s.rng, 10));
+        s.fx.push({ t: s.tick, kind: "herb", x: s.x, y: s.y, n, text: s.rules >= 3 ? FINDS.herb[k][2] : undefined });
+        rare(s, 2);
       }
       s.task = null;
     }
@@ -465,7 +548,8 @@ export function step(s: Session, evs: Ev[]) {
     const fighting = s.task?.kind === "fight" && s.task.id === f.id;
     // by a fire nothing hunts you; nor on the sand, unless it's you that started it
     const safe = atCamp(s) >= 0 || (w.tiles[tileOf(s.y) * W + tileOf(s.x)] === T.Sand && s.task?.kind !== "fight");
-    if (!safe && (far < k.sense * U || fighting)) {
+    // (from the third rules a slime never starts it: it only fights back)
+    if (!safe && ((far < k.sense * U && (f.kind !== "slime" || s.rules < 3)) || fighting)) {
       if (dx * dx + dy * dy > (k.reach - 40) ** 2) toward(s, f, s.x, s.y, k.speed, 60);
       else if (f.cool <= 0) {
         f.cool = 22;
@@ -474,7 +558,7 @@ export function step(s: Session, evs: Ev[]) {
           you.hp -= dmg; s.fx.push({ t: s.tick, kind: "hurt", x: s.x, y: s.y, n: dmg, id: f.id });
         } else s.fx.push({ t: s.tick, kind: "dodge", x: s.x, y: s.y, id: f.id });
         // you fight back by yourself, unless you're busy with another fight or walking away
-        if (s.task?.kind !== "fight" && (s.task || !s.path.length) && !s.dir) { s.task = { kind: "fight", id: f.id }; s.path = []; s.work = 0; s.stuck = 0; }
+        if (s.task?.kind !== "fight" && (s.task || !s.path.length) && !s.dir) { if (s.rules >= 3) s.was = s.task; s.task = { kind: "fight", id: f.id }; s.path = []; s.work = 0; s.stuck = 0; }
       }
     } else if (--f.wait <= 0) {
       f.wait = 30 + roll(s.rng, 70); f.dir = roll(s.rng, 3) === 0 ? 0 : 1 + roll(s.rng, 8);
@@ -497,7 +581,7 @@ export function step(s: Session, evs: Ev[]) {
   // dying: you wake at the fire you last saved at, having dropped half of what you carried
   if (you.hp <= 0) {
     const c = w.camps[you.camp], wx = s.x, wy = s.y;
-    you.hp = maxHp(you); you.logs >>= 1; you.ore >>= 1; you.herbs >>= 1; you.hides >>= 1; you.fish >>= 1; s.deaths++; s.fed = 0;
+    you.hp = maxHp(you); you.logs >>= 1; you.ore >>= 1; you.herbs >>= 1; you.hides >>= 1; you.fish >>= 1; s.deaths++; s.fed = 0; s.was = null;
     s.x = s.px = c.x * U + U / 2; s.y = s.py = (c.y + 1) * U + U / 2; s.path = []; s.task = null; s.dir = 0;
     s.fx.push({ t: s.tick, kind: "fall", x: wx, y: wy, text: "You died" });   // (where it happened)
   }
