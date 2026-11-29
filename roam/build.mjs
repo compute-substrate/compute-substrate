@@ -1,9 +1,11 @@
-// Builds Roam into out/: index.html, its script, and what Doorway needs to know about it
+// Builds Roam into out/: index.html, its script, the helper that checks other travellers' saves, and what
+// Doorway needs to know about it
 import { build } from "../app/resolver/node_modules/esbuild/lib/main.js";
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 rmSync("out", { recursive: true, force: true });
 mkdirSync("out");
 await build({ entryPoints: ["src/page.ts"], bundle: true, format: "esm", minify: true, target: "es2022", outdir: "out", entryNames: "page", nodePaths: ["./node_modules", "../app/resolver/node_modules", "../kit/node_modules"], logLevel: "warning" });
+await build({ entryPoints: ["src/checker.ts"], bundle: true, format: "iife", minify: true, target: "es2022", outdir: "out", entryNames: "checker", logLevel: "warning" });
 cpSync("index.html", "out/index.html");
 writeFileSync("out/doorway.json", JSON.stringify({ about: "Roam reads and writes your saves through the network and its doors, and reads blocks for each stretch of play's seed.", connect: ["https://*.aon.network", "https://fonts.googleapis.com", "https://fonts.gstatic.com"] }, null, 2) + "\n");
 console.log("built out/");

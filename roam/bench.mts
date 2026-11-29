@@ -16,10 +16,10 @@ const U = S.U;
 
 type Want = { kind: "foe" | "tree" | "herb"; i: number; x: number; y: number };
 // what a person would go for next: the nearest thing worth doing (and, when hurt, nothing but home)
-function want(s: S.Session, focus: number): Want | null {
+function want(s: S.Session, focus: number, skip: Set<string>): Want | null {
   let best: Want | null = null, bd = 1e18;
   const lvl = S.levelOf(s.you.xp[0]);
-  const consider = (wt: Want) => { const d = (wt.x - s.x) ** 2 + (wt.y - s.y) ** 2; if (d < bd) { bd = d; best = wt; } };
+  const consider = (wt: Want) => { if (skip.has(wt.kind + wt.i)) return; const d = (wt.x - s.x) ** 2 + (wt.y - s.y) ** 2; if (d < bd) { bd = d; best = wt; } };
   // a save's worth of play has a focus, like a person's evening: fighting, chopping, or roaming for herbs
   if (focus !== 1) s.foes.forEach((f, i) => { if (!f.dead && (f.kind !== "bear" || lvl > 20) && (f.kind !== "wolf" || lvl > 4 || s.you.hp > 8)) consider({ kind: "foe", i, x: f.x, y: f.y }); });
   if (focus !== 0) w.trees.forEach((t, i) => { if (s.treeBack[i] <= s.tick) consider({ kind: "tree", i, x: t.x * U + U / 2, y: t.y * U + U / 2 }); });
@@ -41,7 +41,8 @@ function play(style: "keys" | "taps") {
   let played = 0;
   while (played < total) {
     const seed = seedOf(`${style}|${seg++}`), s = S.start(you, seed), evs: S.Ev[] = [];
-    let lastDir = 0, homeward = false, idle = 0, goal: Want | null = null, reaction = 0;
+    let lastDir = 0, homeward = false, idle = 0, goal: Want | null = null, reaction = 0, tried = "", triedAt = 0;
+    const skip = new Set<string>();
     const now: S.Ev[] = [];
     const say = (e: S.Ev) => { evs.push(e); return e; };
     // steering with the keys, as a person does: toward the next bend in the way they can see,
@@ -76,8 +77,11 @@ function play(style: "keys" | "taps") {
         } else if (style === "taps") { if (!s.path.length) { now.push(say({ t: s.tick, k: "to", x: c.x, y: c.y + 1 })); reaction = 10; } }
         else steer(c.x * U + U / 2, (c.y + 1) * U + U / 2);
       } else if (!s.task && !s.path.length) {
-        goal = want(s, seg % 3);
+        // what was last gone for is still there a moment later: there's no way to it, and a person would leave it be
+        if (tried && s.tick - triedAt < 60) skip.add(tried);
+        goal = want(s, seg % 3, skip);
         if (goal) {
+          tried = goal.kind + goal.i; triedAt = s.tick;
           const id = goal.kind === "foe" ? S.idOf.foe(goal.i) : goal.kind === "tree" ? S.idOf.tree(s, goal.i) : S.idOf.herb(s, goal.i);
           if (style === "taps") { now.push(say({ t: s.tick, k: "on", id })); reaction = 8 + S.roll(r, 20); }
           else {

@@ -47,11 +47,29 @@
   .corner { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 9px; pointer-events: auto; }
   .corner button { width: 42px; height: 42px; display: grid; place-items: center; background: var(--glass); color: var(--ink); border: 1px solid var(--edge); border-radius: 50%; cursor: pointer; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); font: 700 17px var(--serif); }
   .corner svg { width: 19px; height: 19px; } #sound.off { color: rgba(255,255,255,.4); } #sound.off .waves { display: none; }
-  #save { position: absolute; left: 50%; bottom: max(26px, calc(env(safe-area-inset-bottom) + 14px)); transform: translateX(-50%); pointer-events: auto; display: flex; align-items: center; gap: 9px; background: linear-gradient(180deg, #ffc061, #ee8d2a); color: #2a1606; border: 0; border-radius: 999px; padding: 14px 26px 14px 20px; font: 700 16px Inter, sans-serif; box-shadow: 0 10px 28px rgba(0,0,0,.4), 0 0 44px rgba(243,163,60,.5); cursor: pointer; animation: glow 2.4s ease-in-out infinite; white-space: nowrap; }
+  .corner button { position: relative; }
+  #count { position: absolute; right: -5px; top: -5px; min-width: 19px; height: 19px; padding: 0 5px; display: grid; place-items: center; border-radius: 10px; background: var(--ember); color: #2a1606; font: 700 11px Inter, sans-serif; font-style: normal; box-shadow: 0 0 10px rgba(243,163,60,.6); }
+  #count[hidden] { display: none; }
+  /* the others: a name over each one near you */
+  #names { position: absolute; inset: 0; overflow: hidden; }
+  .name { position: absolute; left: 0; top: 0; pointer-events: auto; background: none; border: 0; padding: 5px 9px; color: #fff4e2; font: 500 italic 18px var(--serif); letter-spacing: .01em; text-shadow: 0 1px 7px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.9); white-space: nowrap; cursor: pointer; will-change: transform; }
+  .name[hidden] { display: none; } .name.echo { color: rgba(255,244,226,.72); font-size: 16px; }
+  /* what's just happened elsewhere on the island */
+  #news { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px)); display: grid; gap: 5px; justify-items: start; max-width: min(72vw, 440px); }
+  #news button { pointer-events: auto; background: none; border: 0; padding: 0; text-align: left; color: #fff1da; font: 500 italic 19px/1.25 var(--serif); text-shadow: 0 1px 8px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.8); cursor: pointer; animation: news 9s ease both; }
+  @keyframes news { 0% { opacity: 0; transform: translateY(8px); } 7% { opacity: 1; transform: none; } 86% { opacity: 1; } 100% { opacity: 0; } }
+  #place { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); text-align: center; opacity: 0; white-space: nowrap; }
+  #place b { font: 500 italic clamp(30px, 6vw, 46px)/1.1 var(--serif); letter-spacing: .03em; color: #fff3dc; text-shadow: 0 0 26px rgba(255,190,110,.55), 0 3px 14px rgba(0,0,0,.65); }
+  #place b::before, #place b::after { content: ""; display: inline-block; width: 26px; height: 1px; background: currentColor; opacity: .55; vertical-align: middle; margin: 0 14px; }
+  #place.on { animation: place 3.8s ease both; }
+  @keyframes place { 0% { opacity: 0; transform: translate(-50%, 8px); } 16% { opacity: 1; transform: translate(-50%, 0); } 74% { opacity: 1; } 100% { opacity: 0; } }
+  #atfire { position: absolute; left: 50%; bottom: max(26px, calc(env(safe-area-inset-bottom) + 14px)); transform: translateX(-50%); display: flex; align-items: center; gap: 11px; }
+  #atfire > * { pointer-events: auto; }
+  #pin { width: 50px; height: 50px; flex: none; display: grid; place-items: center; background: var(--glass); color: var(--ink); border: 1px solid var(--edge); border-radius: 50%; cursor: pointer; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 28px rgba(0,0,0,.3); }
+  #pin svg { width: 20px; height: 20px; } #pin[hidden] { display: none; }
+  #save { display: flex; align-items: center; gap: 9px; background: linear-gradient(180deg, #ffc061, #ee8d2a); color: #2a1606; border: 0; border-radius: 999px; padding: 14px 26px 14px 20px; font: 700 16px Inter, sans-serif; box-shadow: 0 10px 28px rgba(0,0,0,.4), 0 0 44px rgba(243,163,60,.5); cursor: pointer; animation: glow 2.4s ease-in-out infinite; white-space: nowrap; }
   #save svg { width: 20px; height: 20px; } #save[hidden] { display: none; }
   @keyframes glow { 50% { box-shadow: 0 10px 28px rgba(0,0,0,.4), 0 0 70px rgba(243,163,60,.8); } }
-  #tip { position: absolute; left: 50%; bottom: max(96px, calc(env(safe-area-inset-bottom) + 84px)); transform: translate(-50%, 8px); padding: 9px 18px; border-radius: 999px; background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); font: 500 italic 19px var(--serif); white-space: nowrap; opacity: 0; transition: opacity .6s, transform .6s; }
-  #tip.on { opacity: 1; transform: translate(-50%, 0); }
   #toast { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); text-align: center; opacity: 0; white-space: nowrap; }
   #toast small { display: block; font: 700 11px Inter, sans-serif; letter-spacing: .32em; text-transform: uppercase; color: #a8ecff; text-shadow: 0 0 12px rgba(120,220,255,.8); }
   #toast b { font: 700 clamp(34px, 7vw, 54px)/1.1 var(--serif); text-shadow: 0 0 28px rgba(140,225,255,.7), 0 3px 14px rgba(0,0,0,.6); } #toast i { font-style: normal; color: #a8ecff; }
@@ -68,11 +86,12 @@
   #loading::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(6,8,12,.5) 0%, rgba(6,8,12,0) 34%, rgba(6,8,12,0) 52%, rgba(6,8,12,.88) 100%); }
   .ltop { position: relative; align-self: start; text-align: center; padding: max(10vh, env(safe-area-inset-top)) 16px 0; }
   #ltitle { margin: 0; font: 700 clamp(56px, 13vw, 112px)/1 var(--serif); letter-spacing: .08em; text-shadow: 0 4px 34px rgba(0,0,0,.55); }
-  .ltop p { margin: 10px 0 0; color: var(--muted); font: 500 clamp(13px, 2.2vw, 17px) var(--serif); letter-spacing: .34em; text-transform: uppercase; }
+  .ltop p { margin: 10px 0 0; color: #e6ddcc; text-shadow: 0 1px 12px rgba(0,0,0,.75), 0 0 3px rgba(0,0,0,.6); font: 500 clamp(13px, 2.2vw, 17px) var(--serif); letter-spacing: .34em; text-transform: uppercase; }
   .ltop p::before, .ltop p::after { content: ""; display: inline-block; width: 34px; height: 1px; background: currentColor; opacity: .5; vertical-align: middle; margin: 0 14px; }
   .lbottom { position: relative; padding: 0 max(22px, env(safe-area-inset-right)) max(38px, calc(env(safe-area-inset-bottom) + 20px)) max(22px, env(safe-area-inset-left)); display: grid; justify-items: center; gap: 16px; }
   #hint { max-width: 560px; min-height: 2.7em; text-align: center; font: 500 italic clamp(20px, 3.4vw, 26px)/1.3 var(--serif); opacity: 0; transform: translateY(8px); transition: opacity .7s, transform .7s; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
   #hint.in { opacity: 1; transform: none; }
+  #hint q { display: block; quotes: "\201C" "\201D"; } #hint cite { display: block; margin-top: 6px; font: 600 12px Inter, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
   #bar { width: min(380px, 76vw); height: 3px; border-radius: 2px; background: rgba(255,255,255,.16); overflow: hidden; }
   #bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #f3a33c, #ffe6ac); box-shadow: 0 0 14px rgba(255,195,110,.9); transition: width .5s linear; }
   #status { color: var(--muted); font-size: 13px; text-align: center; max-width: 480px; min-height: 1.4em; }
@@ -82,6 +101,39 @@
   /* how to play */
   #card { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(6,8,12,.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
   #card[hidden] { display: none; }
+  /* the island's board, someone's card, a note to leave */
+  .veil { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px max(16px, env(safe-area-inset-right)) 20px max(16px, env(safe-area-inset-left)); background: rgba(6,8,12,.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  .veil[hidden] { display: none; }
+  .veil.high { align-items: start; padding-top: max(9vh, env(safe-area-inset-top)); }
+  .sheet.wide { width: min(460px, 100%); padding: 16px 14px 14px; display: grid; grid-template-rows: auto 1fr; max-height: min(640px, 84vh); }
+  .tabs { display: flex; align-items: center; gap: 4px; padding: 0 4px 12px; }
+  .tabs button { background: none; border: 0; color: var(--muted); font: 700 24px var(--serif); padding: 4px 10px 6px; border-bottom: 2px solid transparent; cursor: pointer; opacity: .6; }
+  .tabs button.on { color: var(--ink); opacity: 1; border-bottom-color: var(--ember); }
+  .tabs .x { margin-left: auto; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(255,255,255,.08); color: var(--ink); font: 400 22px/1 Inter, sans-serif; opacity: 1; }
+  .list { overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 4px; align-content: start; min-height: 120px; padding: 0 2px 2px; }
+  .quiet { margin: 0; padding: 12px 10px; color: var(--muted); font: 500 italic 18px var(--serif); }
+  .trav { display: grid; grid-template-columns: 22px 12px minmax(0, 1fr) auto 34px; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; background: none; border: 0; border-radius: 13px; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
+  .trav:hover { background: rgba(255,255,255,.05); } .trav.me { position: sticky; top: 0; bottom: 0; z-index: 1; background: #2c2a22; box-shadow: inset 0 0 0 1px rgba(242,200,108,.3); }
+  .trav i { font-style: normal; } .rank { color: var(--muted); font: 600 13px Inter, sans-serif; text-align: right; }
+  .cape { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255,255,255,.14); display: inline-block; }
+  .nm { display: grid; min-width: 0; } .nm b { font: 700 19px/1.15 var(--serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .nm em { font: 700 10px Inter, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); margin-left: 5px; vertical-align: 2px; }
+  .nm small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lv { display: flex; gap: 9px; color: var(--muted); font: 600 13px Inter, sans-serif; } .lv span { display: inline-flex; align-items: center; gap: 3px; } .lv svg { width: 13px; height: 13px; opacity: .8; }
+  .tot { font: 700 22px var(--serif); color: var(--gold); text-align: right; }
+  .leave { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 6px; padding: 12px; border-radius: 13px; border: 1px dashed rgba(242,200,108,.45); background: rgba(242,200,108,.08); color: var(--gold); font: 700 14px Inter, sans-serif; cursor: pointer; }
+  .leave svg { width: 16px; height: 16px; } .leave:disabled { color: var(--muted); border-color: var(--edge); background: none; cursor: default; }
+  .note { padding: 12px 14px 11px; border-radius: 13px; background: rgba(255,244,225,.06); } .note.coming { opacity: .6; }
+  .note p { margin: 0 0 5px; font: 500 italic 20px/1.3 var(--serif); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .note small { color: var(--muted); font-size: 12px; } .note small button { background: none; border: 0; padding: 0; color: var(--ink); font: 600 12px Inter, sans-serif; cursor: pointer; }
+  #who h2 { display: flex; align-items: center; gap: 11px; margin-bottom: 12px; } #who .cape { width: 14px; height: 14px; flex: none; }
+  #wholv { display: flex; align-items: center; gap: 14px; margin: 0 0 12px; color: #e6dfd2; font: 600 15px Inter, sans-serif; } #wholv b { font: 700 32px/1 var(--serif); color: var(--gold); margin-right: 4px; } #wholv span { display: inline-flex; align-items: center; gap: 4px; } #wholv svg { width: 16px; height: 16px; opacity: .8; }
+  #whowhere { padding: 0; margin: 0 0 14px; }
+  #whonote { margin: 0 0 16px; padding: 12px 14px; border-radius: 13px; background: rgba(255,244,225,.06); font: 500 italic 20px/1.3 var(--serif); overflow-wrap: anywhere; } #whonote[hidden] { display: none; }
+  .done { width: 100%; padding: 13px; border: 0; border-radius: 999px; background: var(--ink); color: #14181c; font: 700 15px Inter, sans-serif; cursor: pointer; }
+  #notetext { display: block; width: 100%; min-height: 96px; resize: none; margin: 0 0 8px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--edge); background: rgba(255,244,225,.07); color: var(--ink); font: 500 italic 21px/1.3 var(--serif); outline: none; user-select: text; -webkit-user-select: text; }
+  #notetext:focus { border-color: rgba(242,200,108,.6); } #notetext::placeholder { color: rgba(207,198,182,.55); }
+  #note .quiet { padding: 0 2px 14px; font-size: 16px; }
+  .pair { display: grid; grid-template-columns: auto 1fr; gap: 10px; } .ghost { padding: 13px 18px; border: 1px solid var(--edge); border-radius: 999px; background: none; color: var(--ink); font: 600 15px Inter, sans-serif; cursor: pointer; }
   .sheet { width: min(400px, 100%); padding: 24px 24px 20px; border-radius: 22px; background: rgba(18,23,28,.92); border: 1px solid var(--edge); box-shadow: 0 30px 80px rgba(0,0,0,.5); }
   .sheet h2 { margin: 0 0 14px; font: 700 30px var(--serif); letter-spacing: .02em; }
   .how { display: grid; gap: 13px; margin: 0 0 18px; padding: 0; list-style: none; }
@@ -94,7 +146,8 @@
   .toggles input:checked { background: var(--ember); } .toggles input:checked::after { transform: translateX(16px); }
   #cardclose { width: 100%; padding: 13px; border: 0; border-radius: 999px; background: var(--ink); color: #14181c; font: 700 15px Inter, sans-serif; cursor: pointer; }
   @media (max-width: 560px) { .ltop p::before, .ltop p::after { display: none; } .ltop p { letter-spacing: .26em; } }
-  @media (max-width: 700px) { #stats { padding: 9px 11px 10px; gap: 8px; border-radius: 16px; } .sk { width: 42px; height: 42px; } #skills { gap: 9px; } .corner button { width: 40px; height: 40px; } .float { font-size: 20px; } }
+  @media (max-width: 560px) { .trav { grid-template-columns: 20px 12px minmax(0, 1fr) 34px; row-gap: 3px; } .trav .rank, .trav .cape, .trav .tot { grid-row: 1 / span 2; } .trav .nm { grid-column: 3; } .trav .nm small { display: none; } .trav .lv { grid-column: 3; grid-row: 2; } }
+  @media (max-width: 700px) { #news { bottom: max(96px, calc(env(safe-area-inset-bottom) + 86px)); } .lv { gap: 7px; } .trav { gap: 8px; padding: 9px 8px; } #stats { padding: 9px 11px 10px; gap: 8px; border-radius: 16px; } .sk { width: 42px; height: 42px; } #skills { gap: 9px; } .corner button { width: 40px; height: 40px; } .float { font-size: 20px; } }
 </style>
 </head>
 <body>
@@ -102,18 +155,24 @@
 <div id="hurt"></div>
 <div id="floats"></div>
 <div id="hud" class="away">
+  <div id="names"></div>
   <div id="stats">
     <div id="hp"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17.5S2.5 13 2.5 7.6C2.5 5 4.5 3 7 3c1.3 0 2.4.6 3 1.6C10.600 3.6 11.700 3 13 3c2.500 0 4.500 2 4.500 4.600C17.500 13 10 17.500 10 17.500z" fill="currentColor"/></svg><div class="track"><i id="hpfill"></i></div><b id="hpn"></b></div>
     <div id="skills"></div>
     <div id="bag"></div>
   </div>
   <div class="corner">
+    <button id="isleb" type="button" aria-label="Who's on the island"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.3" cy="6.8" r="2.7" fill="currentColor"/><path d="M2.2 16.2c0-3 2.2-5 5.1-5s5.1 2 5.1 5z" fill="currentColor"/><circle cx="13.9" cy="7.5" r="2.1" fill="currentColor" opacity=".65"/><path d="M12.4 11.3c3-.6 5.4 1.3 5.4 4.9h-4.100c0-1.900-.5-3.600-1.300-4.900z" fill="currentColor" opacity=".65"/></svg><i id="count" hidden></i></button>
     <button id="sound" type="button" aria-label="Sound"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.500h3l4-3.500v12l-4-3.500H3z" fill="currentColor"/><g class="waves" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round"><path d="M13 7.500c1 1.400 1 3.600 0 5"/><path d="M15.300 5.500c2 2.600 2 6.400 0 9"/></g></svg></button>
     <button id="help" type="button" aria-label="How to play">?</button>
   </div>
   <div id="toast"></div>
-  <div id="tip"></div>
-  <button id="save" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg>Rest and save</button>
+  <div id="place"></div>
+  <div id="news"></div>
+  <div id="atfire">
+    <button id="pin" type="button" aria-label="Leave a note" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17l1-4.200L13.800 3l3.200 3.200L7.200 16z" fill="currentColor"/></svg></button>
+    <button id="save" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg>Rest and save</button>
+  </div>
 </div>
 <div id="fallen"><span>You fell</span></div>
 <div id="loading">
@@ -133,9 +192,35 @@
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M15.500 2.500l2 2-8 8-2.200.2.2-2.200z" fill="currentColor"/><path d="M5 11l4 4M4.500 15.500l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>Tap a creature to fight it, a tree to chop it, an herb to pick it.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Drag to look around. Pinch to come closer.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg></span>Fires are safe. Rest by one to heal and to save.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 17.500S2.500 13 2.500 7.600C2.500 5 4.500 3 7 3c1.300 0 2.400.6 3 1.600C10.600 3.600 11.700 3 13 3c2.500 0 4.500 2 4.500 4.600C17.500 13 10 17.500 10 17.500z" fill="currentColor"/></svg></span>If something goes for you, you fight back by yourself.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><circle cx="7.3" cy="6.8" r="2.7" fill="currentColor"/><path d="M2.2 16.2c0-3 2.2-5 5.1-5s5.1 2 5.1 5z" fill="currentColor"/><circle cx="13.9" cy="7.5" r="2.1" fill="currentColor" opacity=".65"/><path d="M12.4 11.3c3-.6 5.4 1.3 5.4 4.9h-4.100c0-1.900-.5-3.600-1.300-4.900z" fill="currentColor" opacity=".65"/></svg></span>The others by the fires are travellers, resting. Tap one to see who they are.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M3 17l1-4.200L13.800 3l3.200 3.200L7.200 16z" fill="currentColor"/></svg></span>Tap a fire's board to read the notes there, or pin your own.</li>
     </ul>
     <div class="toggles"><label><input type="checkbox" id="tsound"> Sound</label><label><input type="checkbox" id="tmusic"> Music</label></div>
     <button id="cardclose" type="button">Got it</button>
+  </div>
+</div>
+<div id="island" class="veil" hidden>
+  <div class="sheet wide">
+    <div class="tabs"><button id="tab-people" type="button" class="on">Travellers</button><button id="tab-notes" type="button">Notes</button><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
+    <div id="isle" class="list"></div>
+  </div>
+</div>
+<div id="who" class="veil" hidden>
+  <div class="sheet">
+    <h2><i class="cape" id="whodot"></i><span id="whoname"></span></h2>
+    <div id="wholv"></div>
+    <p id="whowhere" class="quiet"></p>
+    <blockquote id="whonote" hidden></blockquote>
+    <button class="done" type="button" data-close>Close</button>
+  </div>
+</div>
+<div id="note" class="veil high" hidden>
+  <div class="sheet">
+    <h2>Leave a note</h2>
+    <textarea id="notetext" rows="3" placeholder="Something for whoever comes by" aria-label="Your note"></textarea>
+    <p class="quiet">It goes up on this fire's board when you rest.</p>
+    <div class="pair"><button class="ghost" type="button" data-close>Not now</button><button class="done" id="notepin" type="button">Pin it and rest</button></div>
   </div>
 </div>
 <script type="module" src="page.js"></script>

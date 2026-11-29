@@ -158,9 +158,11 @@ const solid = (s: Session, tx: number, ty: number) => {
 const blocked = (s: Session, x: number, y: number, r = BODY) =>
   solid(s, tileOf(x - r), tileOf(y - r)) || solid(s, tileOf(x + r), tileOf(y - r)) || solid(s, tileOf(x - r), tileOf(y + r)) || solid(s, tileOf(x + r), tileOf(y + r));
 function moveBy(s: Session, o: { x: number; y: number }, dx: number, dy: number, r = BODY) {
+  // caught inside something (a tree grown back around a creature): nothing holds it until it's out
+  const caught = blocked(s, o.x, o.y, r);
   let moved = false;
-  if (dx && !blocked(s, o.x + dx, o.y, r)) { o.x += dx; moved = true; }
-  if (dy && !blocked(s, o.x, o.y + dy, r)) { o.y += dy; moved = true; }
+  if (dx && (caught || !blocked(s, o.x + dx, o.y, r))) { o.x += dx; moved = true; }
+  if (dy && (caught || !blocked(s, o.x, o.y + dy, r))) { o.y += dy; moved = true; }
   return moved;
 }
 const DIRS: [number, number][] = [[0, 0], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
@@ -234,6 +236,11 @@ export const atCamp = (s: Session) => theWorld().camps.findIndex(c => near(s, c.
 export function step(s: Session, evs: Ev[]) {
   const w = theWorld(), you = s.you;
   s.px = s.x; s.py = s.y;
+  // a stump doesn't grow back while you're standing on it
+  if (s.tick) for (let ty = tileOf(s.y - BODY); ty <= tileOf(s.y + BODY); ty++) for (let tx = tileOf(s.x - BODY); tx <= tileOf(s.x + BODY); tx++) {
+    const i = tx >= 0 && ty >= 0 && tx < W && ty < H ? w.treeAt[ty * W + tx] : -1;
+    if (i >= 0 && s.treeBack[i] === s.tick) s.treeBack[i] = s.tick + TPS * 2;
+  }
   for (const e of evs) {
     if (e.k === "dir") { s.dir = e.d; if (e.d) { s.path = []; s.task = null; } }
     else if (e.k === "to") { s.dir = 0; s.task = null; s.stuck = 0; s.path = pathTo(s, e.x, e.y); }
@@ -255,6 +262,9 @@ export function step(s: Session, evs: Ev[]) {
     const [tx, ty] = s.path[0];
     s.face = faceOf(tx * U + U / 2 - s.x, ty * U + U / 2 - s.y);
     if (toward(s, s, tx * U + U / 2, ty * U + U / 2, SPEED)) s.path.shift();
+    // held up on the way (a tree's grown back across it): look for another way to where you were going, and stop if there's none
+    if (s.x !== s.px || s.y !== s.py) s.stuck = 0;
+    else if (s.path.length && ++s.stuck > 8) { const [gx, gy] = s.path[s.path.length - 1]; s.path = s.stuck > 60 ? [] : pathTo(s, gx, gy); if (!s.path.length) s.stuck = 0; }
   } else if (s.task) {
     const t = s.task;
     const [gx, gy, reach] = targetOf(s, t);

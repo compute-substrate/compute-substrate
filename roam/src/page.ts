@@ -1,6 +1,8 @@
 // Roam: an island you play by tapping, saved at campfires. This is the page that puts it together:
 // the picture (sky, land, plants, camps, creatures, you), the sound, the camera, your taps, and the
 // little there is to read. Your progress is kept on the network; nothing here says how, on purpose.
+// What does show is that you're not alone on it: the others by the fires, their last journeys walking
+// past, the notes they've pinned up, and where everyone's got to.
 import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -9,15 +11,18 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { connect, writingKey } from "../../kit/src/index";
 import { makeWriter, welcomeNew, HANDLED } from "../../games/writing";
 import * as S from "./sim";
-import { makeNet } from "./net";
+import { makeNet, totalLevel, type Island } from "./net";
 import { G } from "./gfx";
 import { makeSky } from "./sky";
 import { makeLand, heightAt, toWorld, tileCentre, waterNear, kindAt } from "./land";
 import { makeFlora } from "./flora";
-import { makeCamps } from "./camp";
+import { makeCamps, CAMP_NAMES } from "./camp";
 import { makeLife } from "./life";
 import { makeFx } from "./fx";
-import { person, creature, type Doing, type Being } from "./actors";
+import { person, creature, capeOf, type Doing, type Being } from "./actors";
+import { makeOthers } from "./others";
+import { nameOf, chose, loadNames } from "../../games/names";
+import { tidyNote, NOTE_MAX } from "./log";
 import { audio } from "./audio";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -26,6 +31,10 @@ const put = (k: string, v: any) => { try { localStorage.setItem(k, JSON.stringif
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const param = new URLSearchParams(location.search);
 const phone = matchMedia("(max-width: 700px), (pointer: coarse)").matches;
+const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c]);
+// someone's name: the one they chose if they have one, else the two words their key makes
+const pretty = (a: string) => chose(a) ? nameOf(a) : nameOf(a).split("-").map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
+const ago = (sec: number) => { const d = Math.max(0, Date.now() / 1000 - sec); return d < 90 ? "just now" : d < 3300 ? `${Math.round(d / 60)} minutes ago` : d < 5400 ? "an hour ago" : d < 82800 ? `${Math.round(d / 3600)} hours ago` : d < 129600 ? "yesterday" : `${Math.round(d / 86400)} days ago`; };
 
 // ── the network ──
 const net = connect({ node: param.get("node") ?? undefined });
@@ -49,6 +58,7 @@ const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.2
 const sky = makeSky(scene, Q.level >= 2 ? 2048 : 1024), land = makeLand(scene), flora = makeFlora(scene, { grass: Q.level >= 2 ? 85000 : Q.level === 1 ? 38000 : 16000 });
 const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene);
 const you = person(mine); scene.add(you.root);
+const others = makeOthers(scene, { layer: $("names"), name: pretty, tap: (a, echo) => showWho(a, echo) });
 // the glow: bright things (fire, the sun on water, the old stones' light) spill a little
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q.level >= 2 ? 4 : 0 }));
 composer.addPass(new RenderPass(scene, camera));
@@ -60,6 +70,7 @@ const IC = {
   log: `<svg viewBox="0 0 20 20"><rect x="2" y="6" width="14" height="8" rx="4" fill="#9a6b3c"/><ellipse cx="16" cy="10" rx="2.6" ry="4" fill="#e2bf86"/><ellipse cx="16" cy="10" rx="1.1" ry="1.8" fill="#b98a52"/></svg>`,
   herb: `<svg viewBox="0 0 20 20"><path d="M10 18V9" stroke="#5aa552" stroke-width="2" stroke-linecap="round"/><path d="M10 12C5 12 3 9 3 6c4 0 7 2 7 6zM10 10c0-4 3-6 7-6 0 3-2 6-7 6z" fill="#6fbf5f"/><circle cx="10" cy="5" r="2.4" fill="#c79bff"/></svg>`,
   hide: `<svg viewBox="0 0 20 20"><path d="M5 3l2 2h6l2-2 2 3-2 3 1 6-3 2-3-1-3 1-3-2 1-6-2-3z" fill="#b98f62"/></svg>`,
+  pen: `<svg viewBox="0 0 20 20"><path d="M3 17l1-4.2L13.8 3l3.2 3.2L7.2 16z" fill="currentColor"/></svg>`,
   sword: `<svg viewBox="0 0 20 20"><path d="M15.5 2.5l2 2-8 8-2.2.2.2-2.2z" fill="currentColor"/><path d="M5 11l4 4M4.5 15.5l-2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
   axe: `<svg viewBox="0 0 20 20"><path d="M5 17L13 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10.5 3c4-.6 7 2 7 5.6l-5.2-1.2z" fill="currentColor"/></svg>`,
   leaf: `<svg viewBox="0 0 20 20"><path d="M4 16C4 8 9.5 4 16.5 4c0 7-3.6 12.6-12.5 12z" fill="currentColor"/><path d="M4 16l7-7" stroke="#0008" stroke-width="1.2" stroke-linecap="round"/></svg>`,
@@ -146,9 +157,9 @@ function fallen() {
 const camp0 = S.theWorld().camps[0], c0 = tileCentre(camp0.x, camp0.y);
 const cam = { yaw: -0.75, pitch: 0.95, dist: 11.5, at: new THREE.Vector3(c0.x, heightAt(c0.x, c0.y) + 0.8, c0.y), wide: 1, wideTo: 1, orbit: -0.75, lift: 0 };
 const smooth = (x: number) => x * x * (3 - 2 * x);
-let spy: number | null = null;   // (?debug) a creature for the camera to watch instead of you
+let spy: number | null = null, gaze: THREE.Vector3 | null = null;   // (?debug) a creature, or a place, for the camera to watch instead of you
 function placeCamera(dt: number) {
-  if (s) { const target = spy !== null ? at3(s.foes[spy].x, s.foes[spy].y) : youAt(alpha); cam.at.lerp(target.setY(target.y + 0.8), Math.min(1, dt * 7)); }
+  if (s) { const target = gaze ? gaze.clone() : spy !== null ? at3(s.foes[spy].x, s.foes[spy].y) : youAt(alpha); cam.at.lerp(target.setY(target.y + 0.8), Math.min(1, dt * 7)); }
   cam.wide += Math.sign(cam.wideTo - cam.wide) * Math.min(Math.abs(cam.wideTo - cam.wide), dt / (cam.wideTo ? 1.6 : 2.6));
   if (cam.wide > 0) cam.orbit += dt * 0.055;
   const k = smooth(cam.wide), yaw = cam.yaw + (cam.orbit - cam.yaw) * k, dist = cam.dist + (21 - cam.dist) * k;
@@ -169,14 +180,16 @@ const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-function pick(cx: number, cy: number): { id: number | null; tx: number; ty: number } | null {
+function pick(cx: number, cy: number): { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number } | null {
   if (!s) return null;
   const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...flora.pick, land.terrain], true);
+  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...camps.boards, ...flora.pick, land.terrain], true);
   for (const h of hits) {
+    if (h.object.userData.camp !== undefined) return { id: null, tx: -1, ty: -1, board: h.object.userData.camp };
     let o: THREE.Object3D | null = h.object;
-    while (o && o.userData.foe === undefined && o.parent) o = o.parent;
+    while (o && o.userData.foe === undefined && o.userData.other === undefined && o.parent) o = o.parent;
+    if (o?.userData.other !== undefined) return { id: null, tx: -1, ty: -1, who: o.userData.other, echo: o.userData.echo };
     if (o?.userData.foe !== undefined) { if (!s.foes[o.userData.foe].dead) return { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); if (s.treeBack[i] <= s.tick) return { id: S.idOf.tree(s, i), tx: 0, ty: 0 }; continue; }
     if (h.object.name === "herbs" && h.instanceId !== undefined) return { id: S.idOf.herb(s, h.instanceId), tx: 0, ty: 0 };
@@ -194,7 +207,7 @@ let pinch0 = 0, dist0 = 0;
 canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = cam.dist; } });
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
-  if (!p) { if (e.pointerType === "mouse" && playing) canvas.style.cursor = pick(e.clientX, e.clientY)?.id != null ? "pointer" : "default"; return; }
+  if (!p) { if (e.pointerType === "mouse" && playing) { const a = pick(e.clientX, e.clientY); canvas.style.cursor = a && (a.id !== null || a.who || a.board !== undefined) ? "pointer" : "default"; } return; }
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
   if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.4, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
   p.x = e.clientX; p.y = e.clientY;
@@ -205,30 +218,47 @@ canvas.addEventListener("pointerup", e => {
   if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 9 || performance.now() - p.t0 > 600) return;
   const a = pick(e.clientX, e.clientY); if (!a) return;
   audio.tap();
-  if (a.id !== null) { pending.push({ t: 0, k: "on", id: a.id }); tipDone(a.id < s.foes.length ? "fight" : a.id < s.foes.length + S.theWorld().trees.length ? "chop" : "herb"); }
-  else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); tipDone("walk"); }
+  if (a.who) showWho(a.who, !!a.echo);
+  else if (a.board !== undefined) openIsland("notes");
+  else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
+  else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
 });
 canvas.addEventListener("pointercancel", e => pointers.delete(e.pointerId));
 canvas.addEventListener("wheel", e => { cam.dist = Math.max(6, Math.min(22, cam.dist * (1 + e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
 
-// ── the loading screen: the island turning slowly behind a title, a bar, and a hint to read ──
-const HINTS = [
+// ── the loading screen: the island turning slowly behind a title, a bar, and something to read: a
+// thing about the island, then a piece of news from it (who rested where, a note someone left) ──
+const LORE = [
   "Fires keep you safe. Nothing follows you into their light.",
-  "Rest by a fire to heal, and to save.",
+  "The figures by the fires are other travellers, resting where they last saved.",
   "Old trees give more wood before they fall.",
   "Bears roam the far edges of the island. Come back stronger.",
+  "A note pinned at a fire stays there for whoever comes by.",
   "Wolves are quick. If a fight turns, run for a fire.",
+  "The fainter figures out walking are travellers' last journeys, playing over.",
   "Herbs grow back a while after you pick them.",
   "Fall in a fight and you wake at your last fire, lighter by half of what you carried.",
-  "Tap a creature to fight it, a tree to chop it, an herb to pick it.",
-  "Drag to look around. Pinch to come closer.",
   "The island has its own day and night. Everyone on it sees the same sky.",
+  `Five fires: ${CAMP_NAMES.join(", ")}.`,
   "The standing stones were here before anyone.",
   "Fireflies come out after dark.",
   "Nobody keeps this island. It's still here when you come back.",
-  "If something goes for you, you fight back by yourself.",
 ];
-let loadingOn = false, hintAt = 0, hintIx = Math.floor(Math.random() * HINTS.length), barT0 = 0, barExpect = 3000;
+function news(): string[] {
+  if (!isle) return [];
+  const them = isle.travellers.filter(t => t.addr !== mine), out: string[] = [];
+  const notes = isle.notes.filter(n => !n.pending && n.by !== mine).slice(0, 4).map(n => `<q>${esc(n.text)}</q><cite>${esc(pretty(n.by))}, at ${CAMP_NAMES[n.camp]}</cite>`);
+  const rests: string[] = [];
+  for (const t of [...them].sort((x, y) => y.time - x.time).slice(0, 4)) {
+    rests.push(`${esc(pretty(t.addr))} rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.`);
+    const l = t.last, i = l ? ([0, 1, 2] as const).find(k => S.levelOf(l.you.xp[k]) > S.levelOf(l.from.xp[k])) : undefined;
+    if (l && i !== undefined) rests.push(`${esc(pretty(t.addr))} reached ${S.SKILLS[i]} ${S.levelOf(l.you.xp[i])}.`);
+  }
+  for (let k = 0; k < Math.max(notes.length, rests.length); k++) { if (rests[k]) out.push(rests[k]); if (notes[k]) out.push(notes[k]); }
+  if (them.length > 1) out.push(`${them.length} other travellers have rested by these fires.`);
+  return out;
+}
+let loadingOn = false, hintAt = 0, hintIx = Math.floor(Math.random() * LORE.length) * 2 - 1, barT0 = 0, barExpect = 3000;
 function status(line: string) { $("status").textContent = line; }
 function loading(title: string, expect: number) {
   loadingOn = true; $("loading").hidden = false; $("loading").classList.remove("out", "ready");
@@ -236,7 +266,11 @@ function loading(title: string, expect: number) {
   ($("bar").firstElementChild as HTMLElement).style.width = "0%";
   showHint(); $("hud").classList.add("away"); goWide(); audio.hush(true);
 }
-function showHint() { hintAt = performance.now(); hintIx = (hintIx + 1) % HINTS.length; const h = $("hint"); h.classList.remove("in"); setTimeout(() => { h.textContent = HINTS[hintIx]; h.classList.add("in"); }, 400); }
+function showHint() {
+  hintAt = performance.now(); hintIx++;
+  const told = news(), from = hintIx % 2 && told.length ? told : LORE, line = from[(hintIx >> 1) % from.length], h = $("hint");
+  h.classList.remove("in"); setTimeout(() => { h.innerHTML = line; h.classList.add("in"); }, 400);
+}
 async function done() {
   ($("bar").firstElementChild as HTMLElement).style.width = "100%";
   await wait(350);
@@ -259,6 +293,7 @@ async function open() {
     } catch (e) { console.error(e); status("Can't reach the island just now. Trying again."); await wait(8000); status(""); }
   }
   from = chain.you; seed = chain.seed;
+  loadIsland();
   const live = get<{ seed: string; evs: S.Ev[]; tick: number; at: number } | null>(liveKey(), null);
   if (live && live.seed === seed) { s = S.replay(from, seed, live.evs, live.tick); log = live.evs; started = live.at; }
   else { s = S.start(from, seed); log = []; started = Date.now(); }
@@ -266,7 +301,7 @@ async function open() {
   await wait(1200);
   await begin();
   await done();
-  playing = true; hud(); tip();
+  playing = true; hud();
 }
 
 // ── saving: at a fire, behind a loading screen ──
@@ -275,11 +310,11 @@ async function saveNow() {
   const ss = s!;
   loading("Saving", 150_000);
   try {
-    const r = await roam.save(write, ss.you, log, seed);
+    const r = await roam.save(write, ss.you, log, seed, noteNext);
     status(""); put(liveKey(), { seed, evs: log, tick: ss.tick, at: started, saving: r.tag });
     const l = await roam.landed(r.tag);
     from = structuredClone(ss.you); seed = l.seed; log = []; started = Date.now(); put(liveKey(), null);
-    s = S.start(from, seed); syncFoes(true); tipDone("save");
+    s = S.start(from, seed); syncFoes(true); noteNext = ""; loadIsland();
     $("ltitle").textContent = "Saved"; audio.saved();
     await wait(1500);
   } catch (e: any) {
@@ -319,7 +354,10 @@ function hud() {
     setText(el.querySelector("b"), String(l)); (el.querySelector(".fg") as SVGElement).setAttribute("stroke-dashoffset", String(RING * (1 - frac)));
   }
   for (const k of ["logs", "herbs", "hides"] as const) setText($(`it-${k}`).querySelector("b"), String(s.you[k]));
-  $("save").hidden = !playing || S.atCamp(s) < 0 || !log.length;
+  const camp = playing ? S.atCamp(s) : -1;
+  $("save").hidden = camp < 0 || !log.length; $("pin").hidden = camp < 0;
+  // walking into a fire's light: its name, for a moment
+  if (playing && camp !== wasAt) { if (camp >= 0) place(CAMP_NAMES[camp]); wasAt = camp; }
 }
 const bump = (k: string) => { const el = $(`it-${k}`); el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); };
 setInterval(hud, 500);
@@ -328,11 +366,76 @@ function toast(text: string) {
   el.innerHTML = m ? `<small>Level up</small><b>${m[1]} <i>${m[2]}</i></b>` : `<b>${text}</b>`;
   el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
 }
-// the first few things to do, said once each
-const TIPS: [string, string][] = [["walk", "Tap the ground to walk there"], ["chop", "Tap a tree to chop it"], ["fight", "Tap a creature to fight it"], ["save", "Rest at a fire to save"]];
-let tipsDone = get<string[]>("roam.tips", []);
-function tip() { const next = TIPS.find(([k]) => !tipsDone.includes(k)), el = $("tip"); el.classList.toggle("on", !!next && playing); if (next) el.textContent = next[1]; }
-function tipDone(k: string) { if (tipsDone.includes(k) || !TIPS.some(t => t[0] === k)) return; tipsDone = [...tipsDone, k]; put("roam.tips", tipsDone); $("tip").classList.remove("on"); setTimeout(tip, 900); }
+function place(name: string) { const el = $("place"); el.innerHTML = `<b>${name}</b>`; el.classList.remove("on"); void el.offsetWidth; el.classList.add("on"); }
+let wasAt = -2;
+
+// ── everyone else: who's rested here, how far they've come, what they've pinned up ──
+let isle: Island | null = null, isleWhole = false, isleBusy = false, isleAt = 0, noteNext = "", tab: "people" | "notes" = "people";
+function takeIsland(next: Island, whole: boolean) {
+  if (whole && isle && isleWhole) tell(isle, next);
+  isle = next; isleWhole ||= whole;
+  const them = next.travellers.filter(t => t.addr !== mine);
+  others.set(them); camps.setNotes(CAMP_NAMES.map((_, i) => next.notes.filter(n => n.camp === i).length));
+  setText($("count"), String(them.length)); $("count").hidden = !them.length;
+  if (!$("island").hidden) drawIsland();
+}
+async function loadIsland() {
+  if (isleBusy) return; isleBusy = true;
+  try {
+    takeIsland(await roam.island(isleWhole ? undefined : so => takeIsland(so, false)), true);
+    net.api.tip().then((t: any) => loadNames(net.node, Number(t.height))).then(changed => { if (changed) { others.rename(); if (!$("island").hidden) drawIsland(); } }).catch(() => {});
+  } catch (e) { console.error(e); }
+  isleBusy = false; isleAt = performance.now();
+}
+// someone's save landed while you were here: a line about it, bottom left, for a few seconds
+function tell(prev: Island, next: Island) {
+  const was = new Map(prev.travellers.map(t => [t.addr, t.last?.tag]));
+  for (const t of next.travellers) {
+    if (t.addr === mine || !t.last || was.get(t.addr) === t.last.tag) continue;
+    heard.push([`${pretty(t.addr)} ${t.last.note ? "pinned a note at" : "rested at"} ${CAMP_NAMES[t.you.camp]}`, t.last.note ? "notes" : "people"]);
+  }
+}
+// said once you're back in play (not behind a loading screen), a line at a time
+const heard: [string, "people" | "notes"][] = [];
+let saidAt = 0;
+function say(now: number) {
+  if (!playing || loadingOn || !heard.length || now - saidAt < 1400) return;
+  const [text, to] = heard.shift()!, el = document.createElement("button");
+  saidAt = now; el.type = "button"; el.textContent = text; el.onclick = () => openIsland(to);
+  $("news").appendChild(el); setTimeout(() => el.remove(), 9000);
+}
+const lv = (p: S.Player) => [0, 1, 2].map(i => `<span>${SKILL_ICON[i]}${S.levelOf(p.xp[i])}</span>`).join("");
+function drawIsland() {
+  $("tab-people").classList.toggle("on", tab === "people"); $("tab-notes").classList.toggle("on", tab === "notes");
+  const el = $("isle"), here = !!s && playing && S.atCamp(s) >= 0;
+  if (!isle) { el.innerHTML = `<p class="quiet">Looking over the island</p>`; return; }
+  if (tab === "people") {
+    el.innerHTML = isle.travellers.map((t, i) => `<button type="button" class="trav${t.addr === mine ? " me" : ""}" data-who="${t.addr}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(t.addr).getStyle()}"></i><span class="nm"><b>${esc(pretty(t.addr))}${t.addr === mine ? " <em>you</em>" : ""}</b><small>${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></span><span class="lv">${lv(t.you)}</span><b class="tot">${totalLevel(t.you)}</b></button>`).join("")
+      + (isle.travellers.some(t => t.addr === mine) ? "" : `<p class="quiet">${isle.travellers.length ? "Rest at a fire and you'll be here too." : "Nobody has rested here yet. Rest at a fire and you'll be the first."}</p>`);
+  } else {
+    el.innerHTML = `<button type="button" class="leave" id="leave"${here ? "" : " disabled"}>${IC.pen}${here ? "Leave a note here" : "Leave a note at any fire"}</button>`
+      + isle.notes.map(n => `<div class="note${n.pending ? " coming" : ""}"><p>${esc(n.text)}</p><small><button type="button" data-who="${n.by}">${esc(pretty(n.by))}</button> at ${CAMP_NAMES[n.camp]}, ${n.pending ? "on its way" : ago(n.time)}</small></div>`).join("")
+      + (isle.notes.length ? "" : `<p class="quiet">No notes yet.</p>`);
+  }
+}
+function openIsland(t: "people" | "notes") { tab = t; $("who").hidden = true; $("island").hidden = false; drawIsland(); }
+function showWho(addr: string, echo = false) {
+  const t = isle?.travellers.find(x => x.addr === addr); if (!t) return;
+  const note = isle!.notes.find(n => n.by === addr && !n.pending);
+  ($("whodot") as HTMLElement).style.background = capeOf(addr).getStyle(); setText($("whoname"), pretty(addr));
+  $("wholv").innerHTML = `<b>${totalLevel(t.you)}</b>${lv(t.you)}`;
+  setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
+  $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
+  $("island").hidden = true; $("who").hidden = false;
+}
+function openNote() { if (!s || !playing || S.atCamp(s) < 0) return; $("island").hidden = true; ($("notetext") as HTMLTextAreaElement).value = noteNext; $("note").hidden = false; setTimeout(() => $("notetext").focus(), 50); }
+$("isleb").onclick = () => openIsland(tab);
+$("tab-people").onclick = () => { tab = "people"; drawIsland(); }; $("tab-notes").onclick = () => { tab = "notes"; drawIsland(); };
+$("isle").onclick = e => { const b = (e.target as HTMLElement).closest("[data-who], #leave") as HTMLElement | null; if (!b) return; if (b.id === "leave") openNote(); else showWho(b.dataset.who!); };
+for (const id of ["island", "who", "note"]) $(id).addEventListener("click", e => { if (e.target === $(id) || (e.target as HTMLElement).closest("[data-close]")) $(id).hidden = true; });
+$("pin").onclick = openNote;
+$("notepin").onclick = () => { noteNext = tidyNote(($("notetext") as HTMLTextAreaElement).value); $("note").hidden = true; if (noteNext && playing && s && S.atCamp(s) >= 0) pending.push({ t: 0, k: "save" }); };
+($("notetext") as HTMLTextAreaElement).maxLength = NOTE_MAX;
 $("save").onclick = () => { if (playing && s) pending.push({ t: 0, k: "save" }); };
 const drawToggles = () => { $("sound").classList.toggle("off", !audio.on); ($("tsound") as HTMLInputElement).checked = audio.on; ($("tmusic") as HTMLInputElement).checked = audio.music; };
 $("sound").onclick = () => { audio.setOn(!audio.on); drawToggles(); };
@@ -407,6 +510,9 @@ function frame(now: number) {
   if (canvas.width !== Math.round(cw * pr) || canvas.height !== Math.round(ch * pr)) { renderer.setSize(cw, ch, false); composer.setPixelRatio(pr); composer.setSize(cw, ch); camera.aspect = cw / ch; camera.fov = cw < ch ? 48 : 40; camera.updateProjectionMatrix(); }
   placeCamera(dt);
   camera.updateMatrixWorld();
+  others.update(Date.now(), clock, dt, camera, cam.at, cw, ch);
+  if (playing && now - isleAt > 75_000 && isleAt) loadIsland();
+  say(now);
   fx.update(dt, clock, camera, ch * pr);
   // the words over people
   for (let i = floats.length - 1; i >= 0; i--) {
@@ -443,6 +549,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, push: (e: S.Ev) => pending.push(e) };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, pick, get isle() { return isle; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
 requestAnimationFrame(frame);
 open();

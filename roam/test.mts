@@ -1,7 +1,8 @@
 // Roam's checks: the sim plays the same every time, inputs survive being written down, and a save
 // checks out (or doesn't) by playing it again
 import * as S from "./src/sim";
-import { encode, decode, saveText, toRecords, fromRecords } from "./src/log";
+import { encode, decode, saveText, toRecords, fromRecords, tidyNote } from "./src/log";
+import { groupsBy, walk, firstSeed, seedAfter, hashText, type Row } from "./src/chain";
 let f = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) f++; };
 const w = S.theWorld();
 ok(w.camps.length === 5 && w.trees.length > 300 && w.herbs.length > 10, `the world: ${w.camps.length} campfires, ${w.trees.length} trees, ${w.herbs.length} herbs`);
@@ -57,6 +58,69 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   let back = false;
   for (let k = 0; k < 2400 && !back; k++) { S.step(f, []); if (f.fx.some(e => e.kind === "hurt" || e.kind === "dodge") && f.task?.kind === "fight") back = true; f.fx.length = 0; }
   ok(back, "a creature goes for you while you stand about, and you fight back without being told");
+}
+
+// a felled tree is a stump you can stand on, and it doesn't grow back around you
+{
+  const s = S.start(S.NEW_PLAYER, seed), px = s.x / S.U, py = s.y / S.U, c = w.camps[0];
+  const i = w.trees.map((t, i) => ({ i, d: (t.x - px) ** 2 + (t.y - py) ** 2 })).sort((a, b) => a.d - b.d)[0].i, t = w.trees[i], id = S.idOf.tree(s, i);
+  for (let k = 0; k < 60000 && s.treeBack[i] <= s.tick; k++) { S.step(s, s.task ? [] : [{ t: s.tick, k: "on", id }]); s.fx.length = 0; }
+  const felled = s.treeBack[i] > s.tick;
+  // step onto it: a path there stops beside it, so walk the last of the way by hand
+  const onIt = () => Math.floor(s.x / S.U) === t.x && Math.floor(s.y / S.U) === t.y, cx = t.x * S.U + S.U / 2, cy = t.y * S.U + S.U / 2;
+  for (let k = 0; k < 200 && (Math.abs(s.x - cx) > 30 || Math.abs(s.y - cy) > 30); k++) {
+    const dx = Math.sign(Math.abs(cx - s.x) > 30 ? cx - s.x : 0), dy = Math.sign(Math.abs(cy - s.y) > 30 ? cy - s.y : 0), d = [[0, 0], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]].findIndex(v => v[0] === dx && v[1] === dy);
+    S.step(s, [{ t: s.tick, k: "dir", d }]);
+  }
+  S.step(s, [{ t: s.tick, k: "dir", d: 0 }]);
+  const on = onIt();
+  for (let k = 0; k < S.TPS * 150; k++) { S.step(s, []); s.fx.length = 0; }
+  const held = s.treeBack[i] > s.tick && onIt();
+  S.step(s, [{ t: s.tick, k: "to", x: c.x, y: c.y + 1 }]);
+  for (let k = 0; k < 600; k++) S.step(s, []);
+  const home = S.atCamp(s) >= 0;
+  for (let k = 0; k < S.TPS * 4; k++) S.step(s, []);
+  ok(felled && on && held && home && s.treeBack[i] <= s.tick, "stand on a stump as long as you like: it grows back once you've walked off, never around you");
+}
+
+// a traveller's saves make a chain anyone can walk; notes ride along in them
+{
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "a");
+  // a short outing: chop the nearest tree for a while, walk back to the fire, save
+  const outing = (from: S.Player, sd: string, ticks: number) => {
+    const s = S.start(from, sd), evs: S.Ev[] = [], say = (e: S.Ev) => { evs.push(e); return [e]; };
+    const px = s.x / S.U, py = s.y / S.U, tree = w.trees.map((t, i) => ({ i, d: (t.x - px) ** 2 + (t.y - py) ** 2 })).sort((a, b) => a.d - b.d)[0].i, c = w.camps[from.camp];
+    S.step(s, say({ t: 0, k: "on", id: S.idOf.tree(s, tree) }));
+    while (s.tick < ticks) S.step(s, []);
+    S.step(s, say({ t: s.tick, k: "to", x: c.x, y: c.y + 1 }));
+    while (s.path.length || S.atCamp(s) < 0) S.step(s, []);
+    S.step(s, say({ t: s.tick, k: "save" }));
+    return { evs, you: structuredClone(s.you) };
+  };
+  const who = "0x" + "7a".repeat(20), rows: Row[] = [];
+  let you = S.NEW_PLAYER, sd = await firstSeed(who), h = 1000;
+  for (const [k, note] of [[0, ""], [1, "  The pond east of here\nis worth the walk.  "], [2, ""]] as const) {
+    const o = outing(you, sd, 500 + k * 300), text = saveText(o.you, o.evs, note), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
+    toRecords(tag, text).forEach((t, i) => rows.push({ id: `${tag}${i}`, text: t, height: h, time: h * 120, author: who }));
+    you = o.you; sd = await seedAfter(await hashAt(h), tag); h += 50;
+  }
+  const groups = groupsBy(rows).get(who)!;
+  const all = await walk(who, groups, 5000, hashAt);
+  ok(all.journeys.length === 3 && all.journeys.every(j => j.good) && JSON.stringify(all.you) === JSON.stringify(you) && all.you.logs > 0, `a traveller's three saves check out in order (${all.you.logs} logs by the end, checked in ${all.ms.toFixed(0)} ms)`);
+  ok(all.journeys[1].note === "The pond east of here is worth the walk." && all.journeys[0].note === "", "a note pinned up with a save comes through, tidied to one line");
+  ok(tidyNote("x".repeat(500)).length === 120 && tidyNote(" \u0007 ") === "", "notes are kept short, and nothing but text");
+  // carry on from the second save: only the third is played again, and the answer is the same
+  const part = await walk(who, groups, 5000, hashAt, { tag: all.journeys[1].tag, you: all.journeys[1].you, seed: all.journeys[2].seed });
+  ok(part.journeys.length === 1 && JSON.stringify(part.you) === JSON.stringify(all.you) && part.seed === all.seed, "walked again from a point already checked, only what's new is played, to the same end");
+  // a save that claims more than was done is passed over, and the traveller stays where the last good one left them
+  const lied = rows.map(r => ({ ...r })); const bad = fromRecords(groups[2].rows.map(r => r.text))!;
+  const text = saveText({ ...bad.you, logs: bad.you.logs + 99 }, bad.evs);
+  lied.filter(r => r.text.startsWith(`roam ${groups[2].tag} `)).forEach(r => { r.text = toRecords(groups[2].tag, text)[0]; });
+  const caught = await walk(who, groupsBy(lied).get(who)!, 5000, hashAt);
+  ok(!caught.journeys[2].good && JSON.stringify(caught.you) === JSON.stringify(all.journeys[1].you), "a save claiming more than was done is passed over");
+  // one that hasn't landed yet waits, and nothing is built on it
+  const early = await walk(who, groupsBy(rows.map((r, i) => i === rows.length - 1 ? { ...r, pending: true } : r)).get(who)!, 5000, hashAt);
+  ok(early.journeys.length === 2 && early.waiting?.tag === groups[2].tag, "a save still on its way waits its turn");
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

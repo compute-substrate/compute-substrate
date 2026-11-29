@@ -18,13 +18,17 @@ const WHITE = new THREE.Color("#ffffff");
 // ── you ──
 // what you're doing this frame, worked out by the page from the rules:
 //   beat: for chopping and fighting, how far through the stroke you are (1 is the moment it lands)
-export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number };
-export function person(key: string) {
-  const capeC = hsl((hue(key, 7) % 360) / 360, 0.58, 0.44), cloth = [hsl(0.11, 0.3, 0.72), hsl(0.09, 0.22, 0.6), hsl(0.58, 0.14, 0.66), hsl(0.3, 0.14, 0.6)][hue(key, 11) % 4];
+//   perch: sat down already, on the ground (0) or on something as high as a log (1)
+export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number };
+// the colour someone wears: their cape, their hat band, their feather
+export const capeOf = (key: string) => hsl((hue(key, 7) % 360) / 360, 0.58, 0.44);
+// `ghost`: see-through, so it can be faded in and out, and casting no shadow (someone's echo)
+export function person(key: string, o: { ghost?: boolean } = {}) {
+  const capeC = capeOf(key), cloth = [hsl(0.11, 0.3, 0.72), hsl(0.09, 0.22, 0.6), hsl(0.58, 0.14, 0.66), hsl(0.3, 0.14, 0.6)][hue(key, 11) % 4];
   const skin = [hsl(0.07, 0.5, 0.74), hsl(0.065, 0.45, 0.62), hsl(0.06, 0.4, 0.46), hsl(0.05, 0.38, 0.33)][hue(key, 3) % 4];
   const hair = [hsl(0.07, 0.45, 0.18), hsl(0.08, 0.5, 0.32), hsl(0.11, 0.6, 0.6), hsl(0, 0, 0.1), hsl(0.03, 0.6, 0.38), hsl(0, 0, 0.78)][hue(key, 5) % 6];
   const M = { tunic: std(cloth), dark: std(cloth.clone().multiplyScalar(0.7)), cape: std(capeC, { side: THREE.DoubleSide }), capeIn: std(capeC.clone().multiplyScalar(0.6)), skin: std(skin, { roughness: 0.65 }), hair: std(hair), legs: std("#3b4050"),
-    leather: std("#4a3324"), hat: std("#5b4130"), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: std("#1d1a22", { roughness: 0.3 }) };
+    leather: std("#4a3324"), hat: std(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5]), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: std("#1d1a22", { roughness: 0.3 }) };
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const leg = (x: number) => grp(x, 0.46, 0, mesh(new THREE.CapsuleGeometry(0.066, 0.24, 3, 7), M.legs, 0, -0.19, 0), mesh(new THREE.BoxGeometry(0.135, 0.13, 0.21), M.leather, 0, -0.395, 0.03));
   const legL = leg(-0.088), legR = leg(0.088);
@@ -53,6 +57,10 @@ export function person(key: string) {
     mesh(new THREE.BoxGeometry(0.13, 0.13, 0.07), M.leather, 0.2, 0.02, 0.02), armL, armR, head, cape, swordBack, axeBelt);
   body.add(legL, legR, torso);
   root.scale.setScalar(1.18);
+  if (o.ghost) { for (const m of Object.values(M)) m.transparent = true; root.traverse(x => { x.castShadow = false; }); }
+  // how much of them shows (anyone solid is simply there or not)
+  const fade = (v: number) => { root.visible = v > (o.ghost ? 0.02 : 0.5); if (o.ghost) for (const m of Object.values(M)) m.opacity = v; };
+  const dispose = () => { root.traverse(x => { (x as THREE.Mesh).geometry?.dispose(); }); for (const m of Object.values(M)) m.dispose(); };
 
   // every joint's angle now, and where it's heading
   const J = { legL: 0, legR: 0, aLx: 0, aLz: 0.08, aRx: 0, aRy: 0, aRz: -0.08, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.12 };
@@ -63,7 +71,7 @@ export function person(key: string) {
     const busy = d.action === "chop" || d.action === "fight";
     axe.visible = d.action === "chop" && !d.moving; sword.visible = d.action === "fight" && !d.moving; axeBelt.visible = !axe.visible; swordBack.visible = !sword.visible;
     idleFor = d.moving || busy ? 0 : idleFor + dt;
-    sit += ((d.resting && idleFor > 1.4 ? 1 : 0) - sit) * Math.min(1, dt * 5);
+    if (d.perch !== undefined && !d.moving) sit = 1; else sit += ((d.resting && idleFor > 1.4 ? 1 : 0) - sit) * Math.min(1, dt * 5);
     const hurt = Math.max(0, 1 - (now - d.hurtAt) / 0.32), cheer = now - d.cheerAt < 1.1 ? Math.sin(((now - d.cheerAt) / 1.1) * Math.PI) : 0, pick = now - d.pickAt < 0.6 ? Math.sin(((now - d.pickAt) / 0.6) * Math.PI) : 0;
     Object.assign(T, { legL: 0, legR: 0, aLx: 0, aLz: 0.09, aRx: 0, aRy: 0, aRz: -0.09, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.1 + Math.sin(now * 1.3) * 0.04 });
     if (d.moving) {
@@ -91,7 +99,7 @@ export function person(key: string) {
       T.tx = br * 0.015; T.aLz = 0.09 + br * 0.012; T.aRz = -0.09 - br * 0.012;
       T.hy = Math.sin(now * 0.43 + hue(key, 1) % 7) > 0.55 ? Math.sin(now * 0.9) * 0.45 : 0;
     }
-    if (sit > 0.01) { T.legL = T.legL * (1 - sit) - 1.42 * sit; T.legR = T.legR * (1 - sit) - 1.5 * sit; T.by -= 0.3 * sit; T.tx -= 0.12 * sit; T.aLx -= 0.45 * sit; T.aRx -= 0.5 * sit; T.hx += 0.08 * sit; T.cape += 0.5 * sit; }
+    if (sit > 0.01) { const up = (d.perch ?? 0) * 0.6; T.legL = T.legL * (1 - sit) - (1.42 - up) * sit; T.legR = T.legR * (1 - sit) - (1.5 - up) * sit; T.by -= 0.3 * sit; T.tx -= 0.12 * sit; T.aLx -= 0.45 * sit; T.aRx -= 0.5 * sit; T.hx += 0.08 * sit; T.cape += 0.5 * sit; }
     if (pick) { T.tx += 0.8 * pick; T.aRx -= 1.25 * pick; T.aLx -= 0.9 * pick; T.by -= 0.15 * pick; T.legL -= 0.3 * pick; T.legR -= 0.35 * pick; T.hx += 0.2 * pick; }
     if (cheer) { T.aLx = -2.85; T.aRx = -2.85; T.aLz = 0.45; T.aRz = -0.45; T.by += cheer * 0.16; T.hx = -0.25; T.cape = 0.7; }
     T.bx -= hurt * 0.3; T.bz -= hurt * 0.1;
@@ -103,7 +111,7 @@ export function person(key: string) {
     body.position.set(0, J.by, J.bz); body.rotation.x = J.bx;
     capes.forEach((c, i) => { c.rotation.x = J.cape * (i === 0 ? 1 : 0.55) + Math.sin(now * 5 + i * 1.3) * 0.04 * (1 + J.cape * 2); });
   }
-  return { root, animate };
+  return { root, animate, fade, dispose };
 }
 
 // ── creatures ──

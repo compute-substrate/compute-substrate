@@ -6,6 +6,12 @@ import * as S from "./sim";
 import { enhance, paint, hash2 } from "./gfx";
 import { heightAt, tileCentre } from "./land";
 
+// where someone resting at a camp sits, from the fire: [x, z, how high]. Two on the log, the rest on the ground.
+export const SEATS: [number, number, number][] = [[-0.5, -1.12, 0.2], [0.22, -1.06, 0.2], [1.35, 0.85, 0], [-1.05, 1.35, 0], [1.7, -0.1, 0], [0.9, 1.75, 0]];
+// the camps, by name (in the order the rules list them): the middle, the wet woods to the north-west,
+// the open grass to the north-east, the woods among rocks to the south-west, the stony south-east
+export const CAMP_NAMES = ["Heartfire", "Fernhollow", "Longmeadow", "Mossgate", "Stonewatch"];
+
 export function makeCamps(scene: THREE.Scene) {
   const w = S.theWorld();
   const stoneM = enhance(new THREE.MeshStandardMaterial({ color: "#827c74", roughness: 1, flatShading: true }), { clouds: true });
@@ -40,10 +46,19 @@ export function makeCamps(scene: THREE.Scene) {
     const pool = new THREE.CircleGeometry(3.4, 32).rotateX(-Math.PI / 2), pp = pool.attributes.position, pc = new Float32Array(pp.count * 3);
     for (let k = 0; k < pp.count; k++) { const v = Math.max(0, 1 - Math.hypot(pp.getX(k), pp.getZ(k)) / 3.4) ** 1.6; pc.set([v, v * 0.52, v * 0.2], k * 3); }
     pool.setAttribute("color", new THREE.BufferAttribute(pc, 3));
+    // the board: where notes are pinned (tap it to read them)
+    const board = new THREE.Group(), post = (x: number) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.45, 5).translate(0, 0.72, 0), woodM); m.position.x = x; m.castShadow = true; return m; };
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.6, 0.05), new THREE.MeshStandardMaterial({ color: "#7a5636", roughness: 1, flatShading: true })); plank.position.y = 1.12; plank.castShadow = true;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.05, 0.2), woodM); roof.position.set(0, 1.47, 0.02); roof.rotation.x = 0.25;
+    const papers = [0, 1, 2, 3, 4, 5].map(k => { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.24), new THREE.MeshStandardMaterial({ color: ["#f3ecd8", "#f0dfae", "#e9e4d6", "#f5e9c9", "#e6dcc0", "#f2efe6"][k], roughness: 1 })); p.position.set(-0.3 + (k % 3) * 0.3 + (hash2(k, ci) - 0.5) * 0.06, 1.25 - Math.floor(k / 3) * 0.27, 0.03); p.rotation.z = (hash2(ci, k) - 0.5) * 0.3; p.visible = false; return p; });
+    board.add(post(-0.4), post(0.4), plank, roof, ...papers);
+    // off to one side of the log, turned to face the fire
+    board.position.set(-1.95, heightAt(c.x - 1.95, c.y - 1.75) - y, -1.75); board.rotation.y = 0.84; board.userData.camp = ci; board.traverse(x => { x.userData.camp = ci; });
+    g.add(board);
     const glow = new THREE.Mesh(pool, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
     glow.position.y = 0.05; g.add(glow);
     scene.add(g);
-    return { g, flames, glow, at: new THREE.Vector3(c.x, y, c.y) };
+    return { g, flames, glow, board, papers, at: new THREE.Vector3(c.x, y, c.y) };
   });
   // one light, at whichever fire is nearest: a light at every fire costs more than it shows
   const light = new THREE.PointLight("#ff9a4a", 8, 11, 1.5); scene.add(light);
@@ -80,5 +95,7 @@ export function makeCamps(scene: THREE.Scene) {
     light.position.set(best.at.x, best.at.y + 0.8, best.at.z); light.intensity = (5 + night * 9) * fl;
     return Math.sqrt(bd);
   }
-  return { update };
+  // how many notes are pinned at each camp (up to six papers show)
+  const setNotes = (counts: number[]) => camps.forEach((cp, i) => cp.papers.forEach((p, k) => { p.visible = k < (counts[i] ?? 0); }));
+  return { update, setNotes, boards: camps.map(cp => cp.board), at: camps.map(cp => cp.at) };
 }
