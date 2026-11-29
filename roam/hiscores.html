@@ -22,7 +22,8 @@
   main { max-width: 880px; margin: 0 auto; padding: 34px max(16px, env(safe-area-inset-right)) 70px max(16px, env(safe-area-inset-left)); }
   .home { color: var(--gold); font: 700 13px Inter, sans-serif; letter-spacing: .3em; text-transform: uppercase; text-decoration: none; }
   h1 { margin: 6px 0 8px; font: 700 clamp(42px, 9vw, 64px)/1 var(--serif); letter-spacing: .02em; text-wrap: balance; }
-  #how { margin: 0 0 22px; max-width: 62ch; color: var(--muted); }
+  #how { margin: 0 0 22px; max-width: 62ch; color: var(--muted); } #how[hidden] { display: none; }
+  h1 { margin-bottom: 22px; }
   nav { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
   nav button { padding: 8px 15px; border-radius: 999px; border: 1px solid var(--edge); background: none; color: var(--muted); font: 600 13px Inter, sans-serif; cursor: pointer; }
   nav button.on { background: var(--gold); border-color: var(--gold); color: #2a1a06; }
@@ -34,7 +35,7 @@
   tr:last-child td { border-bottom: 0; }
   td.n { color: var(--muted); width: 34px; } td.tot { font: 700 21px var(--serif); color: var(--gold); } td.d { color: var(--muted); }
   td.who { text-align: left; display: grid; grid-template-columns: 12px 1fr; column-gap: 10px; align-items: center; min-width: 190px; }
-  td.who i, .camp i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 2px rgba(255,255,255,.14); }
+  td.who i, .camp small i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 2px rgba(255,255,255,.14); }
   td.who a { color: inherit; text-decoration: none; } td.who a:hover b { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
   td.who b { font: 700 19px/1.2 var(--serif); color: var(--ink); } td.who small { grid-column: 2; color: var(--muted); font-size: 12px; }
   h2 { margin: 38px 0 12px; font: 700 30px var(--serif); }
@@ -44,7 +45,7 @@
   #one[hidden], #all[hidden] { display: none; }
   .back { color: var(--gold); font: 600 13px Inter, sans-serif; text-decoration: none; }
   #one h2 { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; font-size: clamp(34px, 7vw, 46px); } #one h2 i { width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255,255,255,.14); flex: none; }
-  .lead { margin: 0 0 20px; max-width: 62ch; color: #e6dfd2; } .lead b { color: var(--gold); }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 20px; color: var(--muted); } .facts b { color: var(--gold); font: 700 19px var(--serif); margin-left: 3px; }
   .skills { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 10px; }
   .skill { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: baseline; padding: 13px 15px; border: 1px solid var(--edge); border-radius: 14px; background: rgba(255,244,225,.03); }
   .skill span { color: var(--muted); font: 600 12px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; } .skill b { font: 700 26px var(--serif); color: var(--gold); }
@@ -52,7 +53,8 @@
   .skill small { color: var(--muted); font-size: 12px; }
   h3 { margin: 26px 0 6px; font: 700 22px var(--serif); } #one p { margin: 0; color: #e6dfd2; max-width: 62ch; }
   blockquote { margin: 8px 0; padding: 12px 15px; border-radius: 13px; background: rgba(255,244,225,.06); font: 500 italic 20px/1.3 var(--serif); overflow-wrap: anywhere; } blockquote small { display: block; margin-top: 4px; color: var(--muted); font: 400 12px Inter, sans-serif; }
-  .foot { margin-top: 34px; color: var(--muted); font-size: 13px; } .foot a { color: var(--ink); }
+  .camp { align-content: start; } .camp .meter { margin: 4px 0 2px; }
+  .camp small.who { display: block; margin-top: 4px; } .camp small.who i { margin-right: 8px; vertical-align: -1px; }
 </style>
 </head>
 <body>
@@ -70,7 +72,6 @@
   <h2>The camps</h2>
   <div id="camps"></div>
   </div>
-  <p class="foot">Days are the different days someone has rested on the island. <a href="../">Play</a></p>
 </main>
 <script type="module" src="page.js"></script>
 </body>

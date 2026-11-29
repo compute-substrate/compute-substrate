@@ -36,14 +36,15 @@ function tone(type: OscillatorType, f0: number, f1: number, dur: number, vol: nu
   if (!ctx) return;
   const t = now() + (o.at ?? 0), osc = ctx.createOscillator(), g = ctx.createGain(), a = o.attack ?? 0.006;
   osc.type = type; osc.frequency.setValueAtTime(f0, t); osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dur);
+  g.gain.value = 0.0001; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dur);
   osc.connect(g); out(g, o); osc.start(t); osc.stop(t + a + dur + 0.05);
 }
 function hiss(kind: BiquadFilterType, f0: number, f1: number, q: number, dur: number, vol: number, o: Opt = {}) {
   if (!ctx) return;
   const t = now() + (o.at ?? 0), src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), a = o.attack ?? 0.004;
   src.buffer = white; src.loop = true; src.loopStart = Math.random(); f.type = kind; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dur);
+  // (silent until its time: a gain is 1 before its first scheduled value, and a sample of noise let through at that is a click)
+  g.gain.value = 0.0001; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dur);
   src.connect(f); f.connect(g); out(g, o); src.start(t, Math.random() * 1.5); src.stop(t + a + dur + 0.05);
 }
 // a rough voice: a saw through a low filter, trembling
@@ -52,13 +53,13 @@ function growl(f0: number, f1: number, dur: number, vol: number, cut: number, ra
   const t = now() + (o.at ?? 0), osc = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain(), trem = ctx.createOscillator(), depth = ctx.createGain();
   osc.type = "sawtooth"; osc.frequency.setValueAtTime(f0, t); osc.frequency.exponentialRampToValueAtTime(f1, t + dur);
   f.type = "lowpass"; f.frequency.value = cut; f.Q.value = 2;
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  g.gain.value = 0.0001; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   trem.frequency.value = rate; depth.gain.value = vol * 0.5; trem.connect(depth); depth.connect(g.gain);
   osc.connect(f); f.connect(g); out(g, { ...o, wet: o.wet ?? 0.15 }); osc.start(t); trem.start(t); osc.stop(t + dur + 0.05); trem.stop(t + dur + 0.05);
 }
 
 // ── the air of the place ──
-const air = { shore: 0, woods: 0, fire: 0, night: 0, fight: 0 };
+const air = { shore: 0, woods: 0, fire: 0, night: 0, fight: 0, winter: 0 };
 let seaG: GainNode, windG: GainNode, fireG: GainNode, cricketG: GainNode;
 function startAir() {
   const loop = (kind: BiquadFilterType, freq: number, q: number, lfoRate: number, lfoDepth: number) => {
@@ -91,12 +92,12 @@ const hz = (semi: number) => 220 * 2 ** (semi / 12);
 const DAYS = [[5, 9, 12, 16], [0, 4, 7, 12], [2, 5, 9, 14], [-2, 5, 10, 14]], NIGHTS = [[0, 3, 7, 10], [-4, 3, 8, 12], [-2, 2, 5, 10], [-5, 2, 7, 10]];
 const SCALE = [0, 2, 5, 7, 9, 12, 14, 17, 19, 21];
 let nextChord = 0, chordIx = 0, nextNote = 0, noteIx = 4, restUntil = 0, nextDrum = 0;
-function pad(notes: number[], dur: number) {
-  const t = now();
+function pad(notes: number[], dur: number, at = 0) {
+  const t = now() + at;
   for (const n of notes) for (const det of [-5, 6]) {
     const o = ctx!.createOscillator(), f = ctx!.createBiquadFilter(), g = ctx!.createGain();
     o.type = "triangle"; o.frequency.value = hz(n - 12); o.detune.value = det; f.type = "lowpass"; f.frequency.value = 900;
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.028, t + 3); g.gain.setValueAtTime(0.028, t + dur - 2.5); g.gain.linearRampToValueAtTime(0.0001, t + dur + 1.5);
+    g.gain.value = 0.0001; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.028, t + 3); g.gain.setValueAtTime(0.028, t + dur - 2.5); g.gain.linearRampToValueAtTime(0.0001, t + dur + 1.5);
     o.connect(f); f.connect(g); g.connect(musicBus); const s = ctx!.createGain(); s.gain.value = 0.7; g.connect(s); s.connect(wet); o.start(t); o.stop(t + dur + 1.6);
   }
 }
@@ -104,19 +105,76 @@ function pluck(semi: number, vol: number) {
   tone("triangle", hz(semi), hz(semi), 1.5, vol, { wet: 0.9, bus: musicBus, attack: 0.008 });
   tone("sine", hz(semi + 12), hz(semi + 12), 0.9, vol * 0.4, { wet: 0.9, bus: musicBus, attack: 0.008 });
 }
+
+// ── winter's music: the same round of chords, as a slow waltz for bells. It has a tune of its own,
+// sixteen bars over the four chords, that comes round again after a round or two of freer bars; a soft
+// low note on the one of each bar, the chord's middle on the two and three, sleigh bells in the tune's
+// second half. By night it's slower and barer. It plays whenever it's winter on the island, every year. ──
+// the tune: three beats to a bar, four bars to a chord (semitones above A3; 0: the note before rings on)
+const TUNE = [[21, 0, 24], [24, 23, 21], [17, 0, 21], [19, 0, 0], [19, 0, 16], [17, 16, 14], [16, 0, 19], [12, 0, 0], [14, 0, 17], [21, 0, 19], [17, 16, 14], [17, 0, 0], [17, 0, 22], [21, 19, 17], [14, 0, 17], [19, 0, 0]];
+// a struck bell: the note, and above it the quick bright partials of something small and metal
+function bell(semi: number, vol: number, at: number, ring = 2.2) {
+  const f = hz(semi), o = { at, wet: 1, bus: musicBus, attack: 0.004 };
+  tone("sine", f, f, ring, vol, o); tone("sine", f * 2, f * 2, ring * 0.5, vol * 0.4, o); tone("sine", f * 3, f * 3, ring * 0.25, vol * 0.12, o); tone("sine", f * 4.2, f * 4.2, 0.28, vol * 0.06, o);
+}
+// sleigh bells: a handful of small high bells shaken, never quite together (each a thin ring of its own,
+// with the rattle of the thing inside it)
+function jingle(vol: number, at: number) {
+  for (let i = 0, n = 3 + Math.floor(Math.random() * 3); i < n; i++) {
+    const f = 3000 + Math.random() * 1500, v = vol * (0.5 + Math.random() * 0.5), o = { at: at + i * (0.02 + Math.random() * 0.025), wet: 0.4, bus: musicBus, pan: Math.random() * 0.9 - 0.45, attack: 0.002 };
+    tone("sine", f, f * 0.995, 0.16, v, o); tone("sine", f * 1.52, f * 1.52, 0.09, v * 0.5, o); hiss("highpass", 7000, 6000, 0.7, 0.05, v * 1.2, o);
+  }
+}
+// a high, faint, trembling note over a chord: frost on it
+function glass(semi: number, dur: number, at: number) {
+  const t = now() + at, o = ctx!.createOscillator(), g = ctx!.createGain(), l = ctx!.createOscillator(), d = ctx!.createGain(), s = ctx!.createGain();
+  o.frequency.value = hz(semi); g.gain.value = 0.0001; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.011, t + 2.4); g.gain.linearRampToValueAtTime(0.0001, t + dur + 1.2);
+  l.frequency.value = 5.2; d.gain.value = 0.004; l.connect(d); d.connect(g.gain);
+  o.connect(g); g.connect(musicBus); s.gain.value = 1; g.connect(s); s.connect(wet); o.start(t); l.start(t); o.stop(t + dur + 1.3); l.stop(t + dur + 1.3);
+}
+// Kept in time by the sound's own clock: each beat is set down a little before it's due (this is looked
+// at a few times a second, which alone would be far too loose for a waltz).
+let wNext = 0, wBeat = 0, wTune = false, wFree = 0;
+function winterMusic(t: number, night: boolean) {
+  const beat = night ? 0.74 : 0.62;
+  // just begun, or fallen behind (the page was in the background): pick up at the start of a chord
+  if (wNext < t - 0.05) { wNext = t + 0.2; wBeat = Math.ceil(wBeat / 12) * 12; }
+  while (wNext < t + 0.6) {
+    const at = wNext - t, inRound = wBeat % 48, bar = Math.floor(inRound / 3), b = inRound % 3, chord = DAYS[bar >> 2];
+    // a new round: the tune, then a round or two without it
+    if (inRound === 0) { if (wFree > 0) { wFree--; wTune = false; } else { wTune = true; wFree = 1 + Math.floor(Math.random() * 2); } }
+    if (b === 0 && bar % 4 === 0) { pad(chord, 12 * beat, at); if (!night) glass(chord[3] + 12, 12 * beat, at); }
+    // the waltz under it
+    if (b === 0) tone("triangle", hz(chord[0] - 12), hz(chord[0] - 12), 1.7, 0.05, { at, wet: 0.6, bus: musicBus, attack: 0.02 });
+    else if (!night && (wTune || Math.random() < 0.6)) for (const c of [chord[1], chord[2]]) tone("triangle", hz(c), hz(c), 0.9, 0.013, { at, wet: 0.8, bus: musicBus, attack: 0.012 });
+    if (wTune) {
+      const n = TUNE[bar][b], held = b < 2 && !TUNE[bar][b + 1];
+      if (n) bell(n, b === 0 ? 0.056 : 0.046, at, held ? 3 : 2);
+      if (!night && bar >= 8) jingle(b === 0 ? 0.022 : 0.011, at);
+    } else if (Math.random() < (b === 0 ? 0.5 : 0.24) * (night ? 0.7 : 1)) {
+      // freer bars: a bell now and then, from the chord or near it
+      const near = SCALE.map(x => x + 12).filter(x => x >= 12 && x <= 26), inChord = near.filter(x => chord.some(c => (x - c) % 12 === 0));
+      bell(Math.random() < 0.7 && inChord.length ? inChord[Math.floor(Math.random() * inChord.length)] : near[Math.floor(Math.random() * near.length)], 0.04 + Math.random() * 0.014, at, 2.6);
+      if (!night && b === 0 && Math.random() < 0.2) jingle(0.012, at);
+    }
+    wNext += beat; wBeat++;
+  }
+}
 function conduct() {
   if (!ctx || ctx.state !== "running") return;
-  const t = now(), night = air.night > 0.5;
+  const t = now(), night = air.night > 0.5, winter = air.winter > 0.5;
   // the air
   const set = (g: GainNode, v: number) => g.gain.setTargetAtTime(v, t, 0.8);
-  set(seaG, air.shore * 0.11); set(fireG, air.fire * 0.07); set(cricketG, air.night * (1 - air.fire * 0.5) * 0.009); set(windG, 0.04 + (1 - air.woods) * 0.025);
-  if (t > nextBird) { nextBird = t + (night ? 9 + Math.random() * 14 : 1.2 + Math.random() * (5 - air.woods * 3)); if (!night || Math.random() < 0.15) birdsong(); }
+  // (in winter: no crickets, few birds, a little more wind)
+  set(seaG, air.shore * 0.11); set(fireG, air.fire * 0.07); set(cricketG, winter ? 0 : air.night * (1 - air.fire * 0.5) * 0.009); set(windG, 0.04 + (1 - air.woods) * 0.025 + (winter ? 0.012 : 0));
+  if (t > nextBird) { nextBird = t + (night ? 9 + Math.random() * 14 : 1.2 + Math.random() * (5 - air.woods * 3)) * (winter ? 4 : 1); if (!night || Math.random() < 0.15) birdsong(); }
   if (air.fire > 0.05 && t > nextPop) { nextPop = t + 0.05 + Math.random() * 0.45; hiss("highpass", 1800 + Math.random() * 2500, 900, 1, 0.02 + Math.random() * 0.03, air.fire * (0.03 + Math.random() * 0.07), { bus: airBus }); }
   if (night && t > nextOwl) { nextOwl = t + 22 + Math.random() * 30; if (Math.random() < 0.6) { tone("sine", 340, 330, 0.28, 0.03, { wet: 0.8, bus: airBus, attack: 0.05, pan: 0.5 }); tone("sine", 315, 300, 0.5, 0.035, { at: 0.42, wet: 0.8, bus: airBus, attack: 0.06, pan: 0.5 }); } else growlFar(); }
   // the music
   if (!musicOn) return;
-  if (t > nextChord) { const set = night ? NIGHTS : DAYS; chordIx = (chordIx + (Math.random() < 0.8 ? 1 : 2)) % set.length; pad(set[chordIx], 10); nextChord = t + 10; }
-  if (t > nextNote && t > restUntil) {
+  if (winter) winterMusic(t, night);
+  else if (t > nextChord) { const set = night ? NIGHTS : DAYS; chordIx = (chordIx + (Math.random() < 0.8 ? 1 : 2)) % set.length; pad(set[chordIx], 10); nextChord = t + 10; }
+  if (!winter && t > nextNote && t > restUntil) {
     const chord = (night ? NIGHTS : DAYS)[chordIx], inChord = SCALE.filter(s => chord.some(c => (c - s) % 12 === 0 || (s - c) % 12 === 0));
     noteIx = Math.max(0, Math.min(SCALE.length - 1, noteIx + Math.round((Math.random() - 0.5) * 4)));
     const pick = Math.random() < 0.6 && inChord.length ? inChord[Math.floor(Math.random() * inChord.length)] : SCALE[noteIx];

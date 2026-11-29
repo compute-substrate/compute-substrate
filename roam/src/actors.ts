@@ -108,7 +108,8 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
       // back over the shoulder, then down hard; the stroke lands as beat reaches 1
       const p = d.beat, raise = ease((p - 0.42) / 0.46), strike = ease((p - 0.9) / 0.1), after = 1 - ease(p / 0.24);
       const a = p < 0.42 ? -0.45 + 0.55 * after : -0.45 - 2.35 * raise + 2.9 * strike;
-      T.aRx = a; T.aLx = a * 0.96; T.aRz = 0.26; T.aLz = -0.52; T.aRy = 0;
+      // (both hands to the one handle: each arm turned in toward the other. An arm on the left turns in with a positive angle, one on the right with a negative)
+      T.aRx = a; T.aLx = a * 0.96; T.aRz = -0.24; T.aLz = 0.5; T.aRy = 0;
       T.tx = (p < 0.42 ? 0.3 * after : -0.2 * raise + 0.5 * strike); T.ty = (p < 0.42 ? -0.2 * after : 0.28 * raise - 0.48 * strike);
       T.legL = -0.28; T.legR = 0.22; T.hx = p < 0.42 ? 0.12 * after : -0.1 * raise; T.by = -0.03 - (p < 0.42 ? 0.04 * after : 0);
     } else if (d.action === "fish") {

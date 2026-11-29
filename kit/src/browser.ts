@@ -140,7 +140,11 @@ export async function claimInvite(net: Net, linkOrCode: string, to: Hex): Promis
   const utxos = await net.api.utxos(k.addr20);
   const held = utxos.reduce((s, u) => s + u.value, 0n);
   if (held === 0n) throw new Error("This invite holds nothing: someone took it already, or it isn't in a block yet.");
-  const tx = buildSendTx(utxos, k, to, "all");
+  // It arrives as a few coins rather than one. The node only spends coins that are already in a block,
+  // so someone whose whole start was one coin could write one record and then had to wait for it to
+  // settle before the next; with a few, their first few records go straight out.
+  const value = held - SEND_FEE, n = value >= 60_000_000n ? BigInt(Math.min(4, Number(value / 30_000_000n))) : 1n;
+  const tx = n > 1n ? buildSplitTx(utxos, k, [...Array(Number(n))].map((_, i) => ({ to, value: i === 0 ? value - (value / n) * (n - 1n) : value / n })), SEND_FEE) : buildSendTx(utxos, k, to, "all");
   const txid = (await net.api.submit(tx)).toLowerCase() as Hex;
   return { csd: Number(tx.outputs.reduce((s, o) => s + o.value, 0n)) / 1e8, txid };
 }

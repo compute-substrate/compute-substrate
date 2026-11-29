@@ -42,7 +42,9 @@ const net = connect({ node: param.get("node") ?? undefined });
 const me = await writingKey("stillwater-lamplight"), mine = me.address.toLowerCase();
 const LOOK = { bg: "#121a20", edge: "#2a3a44", ink: "#eef1ec", muted: "#9aa8ac", accent: "#f3a33c", accentInk: "#1d1208", accentEdge: "#c77c22" };
 let writerSaid = "";
-const write = makeWriter(net, me, html => { writerSaid = html.replace(/<[^>]+>/g, ""); if (loadingOn) status(writerSaid); }, LOOK, FREE_STARTS, () => {});
+// (what the writer has to say on its way isn't put on the screen: saves are written behind the game, and
+// the one thing worth stopping anyone for, having nothing left to write with, has a panel of its own)
+const write = makeWriter(net, me, () => {}, LOOK, FREE_STARTS, () => {});
 const roam = makeNet(net, mine);
 welcomeNew(net, me).catch(() => {});
 
@@ -420,6 +422,7 @@ async function open() {
       if (live && live.block && live.before === before) { seedBlock = live.block; ({ seed, winter } = await roam.seedFor(seedBlock, before)); s = S.replay(from, seed, live.evs, live.tick, winter); log = live.evs; started = live.at; }
       else { const f = await roam.fresh(before, chain.block); seedBlock = f.block; seed = f.seed; winter = f.winter; s = S.start(from, seed, winter); log = []; started = Date.now(); keepLive(); }
       for (const tag of chain.ahead) flying(tag);
+      pump(true);
       break;
     } catch (e) { console.error(e); status("Can't reach the island just now. Trying again."); await wait(8000); status(""); }
   }
@@ -432,8 +435,10 @@ async function open() {
 }
 const keepLive = () => { if (s) put(liveKey(), { block: seedBlock, before, evs: log, tick: s.tick, at: started }); };
 
-// ── saving: at a fire. You rest a moment while it's written, then carry on; it lands by itself a little
-// later (a small wheel turns until it has), and nothing waits on that ──
+// ── saving: at a fire. You rest a moment, the save is kept here, and you carry on. It's written and
+// lands by itself, behind the game (a small wheel turns until it has), and nothing waits on that: on
+// the network a record has to settle before what's left from it can pay for the next, so writing can
+// take a block or two, and nobody should sit and watch it ──
 const inFlight = new Set<string>();
 let savedAt = 0;
 function wheel() {
@@ -443,11 +448,29 @@ function wheel() {
 async function flying(tag: string) {
   if (inFlight.has(tag)) return;
   inFlight.add(tag); wheel();
-  await roam.landed(tag, write);
+  await roam.landed(tag);
   inFlight.delete(tag); savedAt = performance.now(); wheel(); setTimeout(wheel, 3600);
   if (playing) audio.saved();
   loadIsland();
 }
+// Writing what's kept: tried when a save is made, when the page opens with some still to write, and
+// now and then after that (less and less often while it isn't getting through)
+let pumping = false, tryAt = 0, backoff = 15_000;
+async function pump(now = false) {
+  if (now) { tryAt = 0; backoff = 15_000; }
+  if (pumping || !roam.unsent() || performance.now() < tryAt) return;
+  pumping = true;
+  const ok = await roam.send(write).catch(() => false);
+  pumping = false;
+  if (ok) backoff = 15_000;
+  // nothing left to write with, and the panel has said so: leave it until the next rest, or the next visit
+  else if (write.usedUp) tryAt = Infinity;
+  else { tryAt = performance.now() + backoff; backoff = Math.min(backoff * 2, 5 * 60_000); }
+}
+setInterval(() => pump(), 5000);
+// leaving while a save is still to be written: the browser asks first (it's kept here, and written next visit)
+addEventListener("beforeunload", e => { if (roam.unsent()) { e.preventDefault(); (e as any).returnValue = ""; } });
+const within = <T,>(ms: number, p: Promise<T>) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("slow")), ms))]);
 async function saveNow() {
   playing = false; saving = true; pending = []; writerSaid = "";
   const ss = s!, t0 = performance.now();
@@ -455,19 +478,20 @@ async function saveNow() {
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
     if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed, winter); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
-    const r = await roam.save(write, { block: seedBlock, before, seed }, ss.you, log, noteNext);
-    status("");
-    // written. The next stretch starts here and now, with dice from a block that's already there
+    const o = await roam.saveOf({ block: seedBlock, before, seed }, ss.you, log, noteNext);
+    // dice for the stretch after it, from a block that's already there. (If the island can't be reached
+    // nothing has changed: carry on, and try again at the fire)
     let f: Awaited<ReturnType<typeof roam.fresh>> | null = null;
-    while (!f) { try { f = await roam.fresh(r.tag, seedBlock); } catch { await wait(4000); } }
-    from = structuredClone(ss.you); before = r.tag; seedBlock = f.block; seed = f.seed; winter = f.winter; log = []; started = Date.now();
+    for (let i = 0; !f; i++) { try { f = await within(7000, roam.fresh(o.tag, seedBlock)); } catch (e) { if (i >= 2) throw e; await wait(1500); } }
+    // kept: from here it's written behind the game, and the next stretch starts now
+    roam.hold(o);
+    from = structuredClone(ss.you); before = o.tag; seedBlock = f.block; seed = f.seed; winter = f.winter; log = []; started = Date.now();
     s = S.start(from, seed, winter); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
-    flying(r.tag);
+    flying(o.tag); pump(true);
     await wait(Math.max(0, 2000 - (performance.now() - t0)));
   } catch (e: any) {
-    // it didn't go through: carry on playing, and try again at the fire
     if (e !== HANDLED) console.error(e);
-    status(writerSaid || "Couldn't save just now. Your journey is safe here. Try again at the fire.");
+    status(writerSaid || "Couldn't reach the island just now. Your journey is safe here. Try again at the fire.");
     await wait(3800);
   }
   saving = false;
@@ -729,9 +753,9 @@ function frame(now: number) {
     if (now - placed > 500) {
       placed = now; const { tx, ty } = { tx: Math.floor(p.x + S.W / 2), ty: Math.floor(p.z + S.H / 2) }, w = S.theWorld();
       let trees = 0; for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const x = tx + i, y = ty + j; if (x >= 0 && y >= 0 && x < S.W && y < S.H && w.treeAt[y * S.W + x] >= 0) trees++; }
-      audio.place({ shore: Math.max(0, 1 - waterNear(p.x, p.z) / 9), woods: Math.min(1, trees / 10), fire: Math.max(0, 1 - fireDist / 7), night: st.night, fight: fighting });
+      audio.place({ shore: Math.max(0, 1 - waterNear(p.x, p.z) / 9), woods: Math.min(1, trees / 10), fire: Math.max(0, 1 - fireDist / 7), night: st.night, fight: fighting, winter: G.snow.value > 0.5 ? 1 : 0 });
     }
-  } else audio.place({ night: st.night });
+  } else audio.place({ night: st.night, winter: G.snow.value > 0.5 ? 1 : 0 });
   hurtFlash = Math.max(0, hurtFlash - dt * 2.2);
   if (s) $("hurt").style.opacity = String(Math.min(1, hurtFlash * 0.75 + (s.you.hp / S.maxHp(s.you) < 0.35 ? 0.3 + Math.sin(clock * 5) * 0.12 : 0)));
   // size

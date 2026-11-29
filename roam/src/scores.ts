@@ -2,6 +2,7 @@
 // many different days they've been, what they've given; and what's been built at each camp. Nobody
 // keeps this list. It's worked out here, in your browser, from the saves on the network, each one
 // played again and counted only if it ends where it says (the same check the game makes).
+// The page itself says none of that, and nothing the table already shows: only names and numbers.
 import { connect } from "../../kit/src/index";
 import * as S from "./sim";
 import { makeNet, totalLevel, type Island, type Traveller } from "./net";
@@ -29,11 +30,11 @@ function one(list: Traveller[]) {
   const rank = [...list].sort(SORTS.levels).indexOf(t) + 1, kit = [...S.GEAR.map((g, k) => g.steps[t.you.gear[k]]), t.you.hat ? `Winter hat of ${t.you.hat}` : ""].filter(Boolean);
   const notes = isle!.notes.filter(n => n.by === t.addr && !n.pending), gave = t.you.gave.map((n, c) => n ? `${S.CAMP_NAMES[c]} ${n.toLocaleString("en")}` : "").filter(Boolean);
   el.innerHTML = `<a class="back" href="#">All travellers</a><h2><i style="background:${colour(t.addr)}"></i>${esc(pretty(t.addr))}</h2>
-    <p class="lead">Total level <b>${totalLevel(t.you)}</b>, ${rank === 1 ? "first" : `${rank}${["th", "st", "nd", "rd"][rank % 10 < 4 && (rank % 100 < 11 || rank % 100 > 13) ? rank % 10 : 0]}`} of ${list.length}. Rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}; last at ${S.CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.</p>
+    <div class="facts"><span>Rank <b>${rank}</b></span><span>Total <b>${totalLevel(t.you)}</b></span><span>Days <b>${t.days}</b></span><span>${S.CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</span></div>
     <div class="skills">${S.SKILLS.map((name, i) => { const xp = t.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1)); return `<div class="skill"><span>${name}</span><b>${l}</b><div class="meter"><i style="width:${l >= 99 ? 100 : (xp - a) / (b - a) * 100}%"></i></div><small>${xp.toLocaleString("en")} xp${l >= 99 ? "" : `, ${(b - xp).toLocaleString("en")} to level ${l + 1}`}</small></div>`; }).join("")}</div>
-    <h3>Carries</h3><p>${esc(kit.join(", "))}.</p>
-    <h3>Given to the camps</h3><p>${gave.length ? esc(gave.join(", ")) + "." : "Nothing yet."}</p>
-    ${notes.length ? `<h3>Notes pinned</h3>${notes.map(n => `<blockquote>${esc(n.text)}<small>${S.CAMP_NAMES[n.camp]}, ${ago(n.time)}</small></blockquote>`).join("")}` : ""}`;
+    <h3>Carries</h3><p>${esc(kit.join(", "))}</p>
+    ${gave.length ? `<h3>Given</h3><p>${esc(gave.join(", "))}</p>` : ""}
+    ${notes.length ? `<h3>Notes</h3>${notes.map(n => `<blockquote>${esc(n.text)}<small>${S.CAMP_NAMES[n.camp]}, ${ago(n.time)}</small></blockquote>`).join("")}` : ""}`;
 }
 addEventListener("hashchange", () => draw());
 function draw() {
@@ -41,11 +42,13 @@ function draw() {
   if (!isle) return;
   const list = [...isle.travellers].sort(SORTS[by]);
   one(list);
-  $("how").textContent = list.length ? `${list.length === 1 ? "One traveller has" : `${list.length} travellers have`} rested on the island${whole ? "" : " so far"}.` : whole ? "Nobody has rested on the island yet." : "Reading the island";
+  // (said only while there's nothing to show)
+  $("how").textContent = list.length ? "" : whole ? "Nobody has rested on the island yet." : "Reading the island"; $("how").hidden = !!list.length;
   $("rows").innerHTML = list.map((t, i) => `<tr><td class="n">${i + 1}</td><td class="who"><i style="background:${colour(t.addr)}"></i><a href="#${slug(t.addr)}"><b>${esc(pretty(t.addr))}</b></a><small>${S.CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></td><td class="tot">${totalLevel(t.you)}</td>${t.you.xp.map(x => `<td>${S.levelOf(x)}</td>`).join("")}<td class="d">${t.days}</td><td class="d">${given(t).toLocaleString("en")}</td></tr>`).join("");
   $("camps").innerHTML = S.CAMP_NAMES.map((name, c) => {
     const g = isle!.travellers.filter(t => t.you.gave[c]).sort((a, b) => b.you.gave[c] - a.you.gave[c]), total = g.reduce((n, t) => n + t.you.gave[c], 0), stage = S.campStage(total), next = S.CAMP_AT[stage + 1];
-    return `<div class="camp"><b>${name}</b><span>Has ${S.CAMP_HAS[stage]}.${next ? ` ${total.toLocaleString("en")} of ${next.toLocaleString("en")} given toward ${S.CAMP_HAS[stage + 1]}.` : ` ${total.toLocaleString("en")} given.`}</span>${g.length ? `<small><i style="background:${colour(g[0].addr)}"></i>Flying ${esc(pretty(g[0].addr))}'s colours${g.length > 1 ? `. Then ${g.slice(1, 4).map(t => esc(pretty(t.addr))).join(", ")}` : ""}</small>` : `<small>Nobody has given here yet.</small>`}</div>`;
+    const has = S.CAMP_HAS[stage].replace(/^an? /, ""), then = next ? S.CAMP_HAS[stage + 1].replace(/^an? /, "") : "";
+    return `<div class="camp"><b>${name}</b><span>${has[0].toUpperCase() + has.slice(1)}</span>${next ? `<div class="meter"><i style="width:${Math.min(100, (total - S.CAMP_AT[stage]) / (next - S.CAMP_AT[stage]) * 100)}%"></i></div><small>${total.toLocaleString("en")} of ${next.toLocaleString("en")}, then ${then}</small>` : `<small>${total.toLocaleString("en")} given</small>`}${g.length ? `<small class="who"><i style="background:${colour(g[0].addr)}"></i>${g.slice(0, 4).map(t => esc(pretty(t.addr))).join(", ")}</small>` : ""}</div>`;
   }).join("");
 }
 for (const k of Object.keys(SORTS) as (keyof typeof SORTS)[]) $(`by-${k}`).onclick = () => { by = k; draw(); };

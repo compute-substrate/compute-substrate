@@ -123,11 +123,12 @@ const XP_AT: number[] = (() => { const t = [0, 0]; let p = 0; for (let l = 1; l 
 export const levelOf = (xp: number) => { let l = 1; while (l < 99 && xp >= XP_AT[l + 1]) l++; return l; };
 export const xpFor = (l: number) => XP_AT[l];
 export const maxHp = (p: Player) => 10 + (levelOf(p.xp[0]) >> 1) + 4 * p.gear[2];
-export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills, p.hat].map(n => n.toString(36)).join(".");
+// (24 numbers, and a 25th only for someone with a hat: saves from before there were hats read as they always did)
+export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills, ...(p.hat ? [p.hat] : [])].map(n => n.toString(36)).join(".");
 export function unpackPlayer(s: string): Player | null {
   const v = s.split(".").map(x => parseInt(x, 36));
-  if (v.length !== 25 || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP)) return null;
-  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23], hat: v[24] };
+  if ((v.length !== 24 && v.length !== 25) || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP)) return null;
+  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23], hat: v[24] ?? 0 };
 }
 
 // ── what's made at a fire, and what's given to one ──
@@ -188,7 +189,7 @@ export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.
 const SPEED = 40, SPEED_D = 28, BODY = 70, REACH = 300;
 // `winter`: the winter this stretch is played in (the year it began), or 0. It's winter if the block the
 // stretch's dice came from says so by its own clock; then, once in a long while, a catch is a hat.
-export const HAT_IN = 1500;
+export const HAT_IN = 600;
 export function start(you: Player, seed: string, winter = 0): Session {
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
   const s: Session = {

@@ -96,10 +96,12 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
     onClose: resolve,
   }));
 
-  return async function write(topic: string, text: string): Promise<void> {
+  // (`usedUp`: the last write stopped at the used-up panel, so whoever writes behind the scenes knows not
+  // to keep trying, and showing it, until there's a reason to)
+  const write = Object.assign(async function (topic: string, text: string): Promise<void> {
     let again = false;
     for (let i = 0; ; i++) {
-      try { await net.write(me.signer(net), topic, text); arrived(me); show(""); return; }
+      try { await net.write(me.signer(net), topic, text); arrived(me); write.usedUp = false; show(""); return; }
       catch (e: any) {
         const m = String(e?.message ?? e);
         if (/Declined/.test(m)) { show(""); throw HANDLED; }
@@ -133,7 +135,7 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
           } else none = f.taken === 0;
         }
         // used up, for real
-        show("");
+        show(""); write.usedUp = true;
         const add = await usedUp(none);
         if (!me.doorway && !none && add) saveCopy(me, { game: "Fathom", file: "fathom-key.txt" });
         if (me.doorway && add) {
@@ -144,5 +146,6 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
         throw HANDLED;
       }
     }
-  };
+  }, { usedUp: false });
+  return write;
 }

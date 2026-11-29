@@ -214,5 +214,17 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(tooSoon.journeys.length === 1 && !tooSoon.journeys[0].good && tooSoon.spent === 0, "three hours and more of play as a first save is passed over: there hasn't been the time for it");
   ok(inTime.journeys.length === 2 && inTime.journeys.every(j => j.good), "the same play, after a first save and with the time gone by, counts");
 }
+// Saves from before there were hats. These three were written by the build that first went live (a bot's:
+// woodcutting, then fishing and cooking, then a walk and a gift to the fire), and are kept here as they
+// were: whatever changes after, what people have already saved has to go on counting.
+{
+  const plain = S.packPlayer({ ...S.NEW_PLAYER, logs: 7 }), hatted = S.packPlayer({ ...S.NEW_PLAYER, logs: 7, hat: 2026 });
+  ok(plain.split(".").length === 24 && hatted.split(".").length === 25 && JSON.stringify(S.unpackPlayer(plain)) === JSON.stringify({ ...S.NEW_PLAYER, logs: 7 }) && S.unpackPlayer(hatted)!.hat === 2026, "a traveller with no hat is written down as before there were hats; a hat is one number more");
+  const addr = "0xe07f53b12f888d10c35e7d8c87049202098c7520", then: [number, string][] = [[39752, "roam 711f3b1dfb83 1/1 ui4.~0.a.0.j0.0.0.0.0.e.0.0.0.0.0.0.0.0.0.g.0.0.0.0.0~AOIt9SOI5h0BOJL6XOJK-POIt5zBOI5wxBOJKhNMA0AvkBG0AQAS"], [40820, "roam 0bf03cf96b98 1/1 uo6.711f3b1dfb83~2.b.5k.j0.0.0.sw.gu.7.0.0.0.0.0.o.0.0.0.g.0.0.0.0.4~AOSBwVMBHBH7DOSBmGMBHBHmDOSBiGOSB8ZOR_cOR9iBOR6wmBOR6slBOR5s3BOR2lGOR2nkBOR16vBORz_JMBGAd8FC4AS"], [41900, "roam 2ee23c871a43 1/1 vhu.0bf03cf96b98~0.c.88.1t6.0.0.sw.gu.e.0.0.0.0.0.o.0.0.0.1u.0.0.0.0.6~AOGWgSOA12BOGx9bOHXjYOHY6gBOGxmhBOHX_oBOHYlPOHYwWOGxuaOHX4TMA0AvrDG0AyAS~SGVsbG8gZnJvbSB0aGUgbWlkZGxlIGZpcmUu"]];
+  const rows = then.map(([height, text], i) => ({ id: `old${i}`, text, author: addr, height, time: 1_700_000_000 + height * 120 }));
+  const old = await walk(addr, groupsBy(rows as any).get(addr)!, 60000, async h => ({ hash: (h * 2654435761 % 4294967296).toString(16).padStart(64, "a"), time: 1_700_000_000 + h * 120 }));
+  ok(old.journeys.length === 3 && old.journeys.every(j => j.good) && then.every(([, t]) => / 1\/1 /.test(t) && t.split(" ")[3].split("~")[1].split(".").length === 24) && S.levelOf(old.you.xp[4]) > 1 && S.levelOf(old.you.xp[5]) > 1,
+    "three saves written before there were hats still count, played again by today's rules (fishing and cooking among them)");
+}
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

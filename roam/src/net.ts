@@ -6,9 +6,12 @@
 // where they last rested, their last journey to play back, and the notes they've pinned up. What's
 // been checked and has settled is remembered in this browser, so each visit only plays again what's new.
 //
-// Nobody waits for a save to land. Once it's written you carry on, with dice from a block that's
-// already there; the saves still on their way are kept here (and written again if they never arrive),
-// and the next one says it follows them.
+// Nobody waits for a save. Resting keeps it here, in this browser, and you carry on at once with dice
+// from a block that's already there; the next save says it follows this one. Its records are written
+// behind your back, one after another, as soon as there's something to write them with (a record has
+// to settle before what's left over from it can pay for another, so a long save or two in a row can
+// take a few blocks), and it's kept until it's seen to have landed, all of it (written again if it
+// never does).
 import * as S from "./sim";
 import { fromRecords, toRecords, saveText } from "./log";
 import { groupsBy, walk, seedOf, winterAt, hashText, GRACE, type Journey, type Play, type From } from "./chain";
@@ -25,8 +28,9 @@ export type Island = { travellers: Traveller[]; notes: Note[] };
 export const totalLevel = (p: S.Player) => p.xp.reduce((n, x) => n + S.levelOf(x), 0);
 const allXp = (p: S.Player) => p.xp.reduce((n, x) => n + x, 0);
 type Seen = Record<string, From & { good: string[]; last: { tag: string; from: S.Player; seed: string; block: number; winter: number; ticks: number } | null }>;
-// a save of yours that's been written and hasn't landed yet
-type Out = { tag: string; before: string; text: string; at: number };
+// a save of yours that hasn't landed yet. `sent`: how many of its records have been written so far
+// (none of that: one kept by an earlier build, which wrote them all before keeping it)
+type Out = { tag: string; before: string; text: string; at: number; sent?: number };
 
 // everyone else's saves are played again off to one side (checker.ts, as a worker), so the game never
 // waits on them; where that can't be had, they're played here
@@ -44,6 +48,9 @@ const aside: Play = (you, seed, evs, winter) => new Promise(done => {
   const id = ++asked; asks.set(id, { you, seed, evs, winter, done }); helper.postMessage({ id, you, seed, evs, winter });
 });
 
+// has a save landed, all of it? (every one of its records in a block, not just some of them)
+const whole = (g: { rows: { text: string; height: number; pending?: boolean }[] }, tip: number) => fromRecords(g.rows.filter(r => !r.pending && r.height <= tip).map(r => r.text)) !== null;
+
 export function makeNet(net: any, addr: string) {
   const me = addr.toLowerCase(), block = blockReader(net.node);
   const read = async () => { const tip = (await net.api.tip()).height; (block as any).setTip?.(tip); return { tip, by: groupsBy(await readAll(net, TOPIC, tip)) }; };
@@ -59,7 +66,7 @@ export function makeNet(net: any, addr: string) {
     let seen: Seen = {}; try { seen = JSON.parse(localStorage.getItem(slot) ?? "{}") ?? {}; } catch {}
     const known = walked[me] ?? seen[me], w = await walk(me, groups, tip, block, known && groups.some(g => g.tag === known.tag) ? known : undefined, undefined, aside);
     let you = w.you, before = w.before, last = w.block;
-    const flying = out().filter(o => !groups.some(g => g.tag === o.tag && !g.pending && g.height <= tip)), ahead: Out[] = [];
+    const flying = out().filter(o => !groups.some(g => g.tag === o.tag && whole(g, tip))), ahead: Out[] = [];
     for (;;) {
       const o = flying.find(x => x.before === before && !ahead.includes(x)), r = o && fromRecords(toRecords(o.tag, o.text));
       if (!o || !r) break;
@@ -75,21 +82,40 @@ export function makeNet(net: any, addr: string) {
     return { block: h, seed: await seedOf(b.hash, me, before), winter: winterAt(b.time) };
   }
   const seedFor = async (h: number, before: string) => { const b = await block(h); return { seed: await seedOf(b.hash, me, before), winter: winterAt(b.time) }; };
-  // a save, written: its records, one after another. It's kept here until it's seen to have landed
-  async function save(write: (topic: string, text: string) => Promise<void>, from: { block: number; before: string; seed: string }, you: S.Player, evs: S.Ev[], note = "") {
+  // A save, as it will be written: what it says and the tag it goes by. Nothing's kept or sent yet
+  async function saveOf(from: { block: number; before: string; seed: string }, you: S.Player, evs: S.Ev[], note = "") {
     const text = saveText(from.block, from.before, you, evs, note), tag = (await hashText(`${from.seed}|${text}`)).slice(0, 12);
-    for (const r of toRecords(tag, text)) await write(TOPIC, r);
-    keep([...out(), { tag, before: from.before, text, at: Date.now() }]);
-    return { tag };
+    return { tag, before: from.before, text };
   }
-  // wait until that save has landed, all of it. One that's been a quarter of an hour on its way is written again
-  async function landed(tag: string, write?: (topic: string, text: string) => Promise<void>, every = 8000): Promise<{ height: number }> {
+  // keep it here, to be written (send, below) and watched until it lands
+  const hold = (o: { tag: string; before: string; text: string }) => { if (!out().some(x => x.tag === o.tag)) keep([...out(), { ...o, at: Date.now(), sent: 0 }]); };
+  const left = (o: Out) => o.sent === undefined ? 0 : Math.max(0, toRecords(o.tag, o.text).length - o.sent);
+  // is anything of yours still to be written?
+  const unsent = () => out().some(o => left(o) > 0);
+  // Write what's waiting: the oldest save first, a record at a time, noting each as it goes so a page
+  // closed halfway picks up where it was. True once nothing's left; false if a record couldn't be
+  // written just now (whoever writes has said why, if it needs saying). One of these runs at a time.
+  let sending: Promise<boolean> | null = null;
+  const send = (write: (topic: string, text: string) => Promise<void>) => sending ??= (async () => {
+    try {
+      for (;;) {
+        const o = out().find(x => left(x) > 0);
+        if (!o) return true;
+        await write(TOPIC, toRecords(o.tag, o.text)[o.sent!]);
+        keep(out().map(x => x.tag === o.tag ? { ...x, sent: (x.sent ?? 0) + 1, at: Date.now() } : x));
+      }
+    } catch { return false; } finally { sending = null; }
+  })();
+  // wait until that save has landed, all of it. One that was written a quarter of an hour ago and still
+  // hasn't is put back to be written again
+  async function landed(tag: string, every = 8000): Promise<{ height: number }> {
     for (;;) {
       try {
         const { tip, by } = await read(), g = (by.get(me) ?? []).find(x => x.tag === tag);
-        if (g && !g.pending && g.height <= tip) { keep(out().filter(o => o.tag !== tag)); return { height: g.height }; }
+        if (g && whole(g, tip)) { keep(out().filter(o => o.tag !== tag)); return { height: g.height }; }
         const o = out().find(x => x.tag === tag);
-        if (o && write && Date.now() - o.at > 15 * 60_000) { keep(out().map(x => x.tag === tag ? { ...x, at: Date.now() } : x)); for (const r of toRecords(tag, o.text)) await write(TOPIC, r); }
+        if (!o) return { height: 0 };
+        if (left(o) === 0 && Date.now() - o.at > 15 * 60_000) keep(out().map(x => x.tag === tag ? { ...x, sent: 0, at: Date.now() } : x));
       } catch {}
       await new Promise(r => setTimeout(r, every));
     }
@@ -130,5 +156,5 @@ export function makeNet(net: any, addr: string) {
     try { localStorage.setItem(slot, JSON.stringify(seen)); } catch {}
     return sorted();
   }
-  return { chain, fresh, seedFor, save, landed, island };
+  return { chain, fresh, seedFor, saveOf, hold, send, unsent, landed, island };
 }

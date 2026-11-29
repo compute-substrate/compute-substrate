@@ -31,7 +31,8 @@ const f = (async (u: string, init?: any) => {
 }) as unknown as typeof fetch;
 const net = connect({ node: "http://n", fetch: f });
 const got = await claimInvite(net, `#/invite/${code}`, a.address);
-ok(got.csd === 2 && sent.outputs.length === 1 && bytesToHex(Uint8Array.from(sent.outputs[0].script_pubkey)) === a.address, "claiming moves all of it, less the fee, onto the key");
+ok(got.csd === 2 && sent.outputs.length === 4 && sent.outputs.every((o: any) => bytesToHex(Uint8Array.from(o.script_pubkey)) === a.address) && sent.outputs.reduce((n: bigint, o: any) => n + BigInt(o.value), 0n) === 200_000_000n,
+  "claiming moves all of it, less the fee, onto the key (as a few coins, so the first few records needn't wait on each other)");
 threw = false; try { await claimInvite(net, code, a.address); } catch { threw = true; }
 ok(threw, "a taken invite says so");
 
