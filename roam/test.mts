@@ -2,7 +2,7 @@
 // checks out (or doesn't) by playing it again
 import * as S from "./src/sim";
 import { encode, decode, saveText, toRecords, fromRecords, tidyNote } from "./src/log";
-import { groupsBy, walk, seedOf, hashText, GRACE, type Row } from "./src/chain";
+import { groupsBy, walk, seedOf, hashText, GRACE, deedsOf, memoryOf, type Row } from "./src/chain";
 import { masteryOf } from "./src/capes";
 let f = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) f++; };
 const w = S.theWorld();
@@ -314,6 +314,45 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const rows = then.map(([height, text], i) => ({ id: `two${i}`, text, author: addr, height, time: 1_700_000_000 + height * 120 }));
   const old = await walk(addr, groupsBy(rows as any).get(addr)!, 60000, async h => ({ hash: (h * 2654435761 % 4294967296).toString(16).padStart(64, "a"), time: 1_700_000_000 + h * 120 }));
   ok(old.journeys.length === 3 && old.journeys.every(j => j.good && j.rules === 2) && S.levelOf(old.you.xp[4]) > 1 && S.levelOf(old.you.xp[5]) > 1, "three saves written under the second rules still count, played again under those rules");
+}
+// The standing stones keep what the island remembers: who first rested at each camp, who first brought
+// down a bear, who first mastered a skill. None of it is written into a save; it's counted by whoever
+// plays the saves again, so it can't be claimed, only done.
+{
+  // a bear, met by someone kitted out for it: the stretch counts one bear, and played again from its inputs, the same
+  const strong = { ...S.NEW_PLAYER, gear: [4, 0, 4] as [number, number, number], xp: [S.xpFor(70), 0, 0, 0, 0, 0] as any };
+  const a = S.start(strong, seed), bear = a.foes.find(x => x.kind === "bear")!, evs: S.Ev[] = [{ t: 0, k: "on", id: bear.id }];
+  S.step(a, evs); for (let k = 0; k < 40000 && !bear.dead && !a.deaths; k++) { a.fx.length = 0; S.step(a, []); }
+  const again = S.replay(strong, seed, evs, a.tick);
+  ok(!!bear.dead && a.slain.join() === "0,0,1" && again.slain.join() === a.slain.join(), `a stretch keeps count of what was seen off in it, and played again the count is the same (a bear, in ${(a.tick / S.TPS / 60).toFixed(1)} minutes)`);
+  // a newcomer's first save, a slime seen off on the way: the count comes through the walk with the save
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "c");
+  const addr = "0x" + "9e".repeat(20), block = 700, sd = await seedOf(await hashAt(block), addr, ""), s = S.start(S.NEW_PLAYER, sd), did: S.Ev[] = [], say = (e: S.Ev) => { did.push(e); return [e]; }, c0 = w.camps[0];
+  const slime = s.foes.filter(x => x.kind === "slime").sort((x, y) => ((x.x - s.x) ** 2 + (x.y - s.y) ** 2) - ((y.x - s.x) ** 2 + (y.y - s.y) ** 2))[0];
+  S.step(s, say({ t: 0, k: "on", id: slime.id })); for (let k = 0; k < 20000 && !slime.dead && !s.deaths; k++) S.step(s, []);
+  S.step(s, say({ t: s.tick, k: "to", x: c0.x, y: c0.y + 1 })); for (let k = 0; k < 20000 && (s.path.length || S.atCamp(s) < 0); k++) S.step(s, []);
+  S.step(s, say({ t: s.tick, k: "save" }));
+  const text = saveText(block, "", s.you, did), tag = (await hashText(`${sd}|${text}`)).slice(0, 12), land = block + Math.ceil(s.tick / S.TPS / 120) + 2;
+  const rows: Row[] = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: land, time: land * 120, author: addr }));
+  const went = await walk(addr, groupsBy(rows).get(addr)!, land + 100, async h => ({ hash: await hashAt(h), time: h * 120 })), j = went.journeys[0];
+  ok(!!slime.dead && !s.deaths && j.good && j.slain.join() === "1,0,0", "a save that counts comes with what was seen off in it (a newcomer's slime)");
+  const mine = deedsOf(undefined, went.journeys);
+  ok(mine.camps[0]?.[0] === land && mine.camps.slice(1).every(x => x === null) && mine.bear === null && mine.master === null, "from it: a first rest at Heartfire, and nothing else yet");
+  // what's known of someone carries on; a later rest at the same camp doesn't move the first; a save that doesn't count adds nothing
+  const jn = (o: Partial<typeof j>) => ({ ...j, ...o }), top = S.xpFor(99);
+  const later = deedsOf(mine, [jn({ height: land + 50, time: 1 }), jn({ height: land + 60, time: 2, you: { ...j.you, camp: 3 }, slain: [0, 0, 2] }), jn({ height: land + 70, time: 3, good: false, you: { ...j.you, camp: 4 } }), jn({ height: land + 80, time: 4, you: { ...j.you, camp: 3, xp: [0, 0, 0, 0, top, 0] as any } })]);
+  ok(later.camps[0]![0] === land && later.camps[3]![0] === land + 60 && later.camps[4] === null && later.bear![0] === land + 60 && later.master!.join() === `${land + 80},4,4`, "firsts are kept as they were; a bear, a new camp and a skill at 99 are each marked by the save they came in; a save that doesn't count marks nothing");
+  // the island's memory: for each, whoever's save landed first; two in one block, the lower address
+  const A = "0x" + "aa".repeat(20), B = "0x" + "bb".repeat(20), C = "0x" + "cc".repeat(20), none = [null, null, null, null, null];
+  const m = memoryOf([
+    { addr: B, deeds: { camps: [[100, 11], null, [300, 33], null, null], bear: [400, 44], master: null } },
+    { addr: A, deeds: { camps: [[100, 12], null, [200, 22], null, null], bear: [500, 55], master: [900, 99, 1] } },
+    { addr: C, deeds: { camps: [[150, 15], null, null, null, null], bear: null, master: [950, 95, 4] } },
+  ]);
+  ok(m.camps[0]!.addr === A && m.camps[0]!.since === 2 && m.camps[1] === null && m.camps[2]!.addr === A && m.camps[2]!.time === 22 && m.camps[2]!.since === 1 && m.bear!.addr === B && m.bear!.time === 44 && m.master!.addr === A && m.master!.skill === 1,
+    "the island remembers, for each camp, who rested there first and how many have since; and the first bear, and the first mastery");
+  const empty = memoryOf([{ addr: A, deeds: { camps: none, bear: null, master: null } }]);
+  ok(empty.camps.every(x => x === null) && empty.bear === null && empty.master === null, "and where nobody has yet, it says nothing");
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

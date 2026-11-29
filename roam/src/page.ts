@@ -12,6 +12,7 @@ import { connect, writingKey } from "../../kit/src/index";
 import { makeWriter, welcomeNew, HANDLED, FREE_STARTS } from "../../games/writing";
 import * as S from "./sim";
 import { makeNet, totalLevel, GRACE, type Island } from "./net";
+import { firstsOf } from "./chain";
 import { G } from "./gfx";
 import { makeSky } from "./sky";
 import { makeLand, heightAt, toWorld, tileCentre, waterNear, kindAt } from "./land";
@@ -336,7 +337,7 @@ const TREES = { oak: "oak", pine: "pine", birch: "birch", gold: "golden tree", r
 function what(a: Picked): { verb: string; name: string; look: string } {
   const ss = s!, w = S.theWorld();
   if (a.who) return { verb: "See", name: pretty(a.who), look: a.echo ? `${pretty(a.who)}'s last journey, playing over.` : `${pretty(a.who)}, resting by the fire.` };
-  if (a.stone !== undefined) return { verb: "Look at", name: "the standing stone", look: "An old standing stone. The lines cut into it give off a light of their own. It was here before anyone, and it does nothing that anyone knows of." };
+  if (a.stone !== undefined) return { verb: "Read", name: "the standing stone", look: stoneSays(flora.keeps[a.stone]) };
   if (a.sign !== undefined) return { verb: "Read", name: "the sign", look: `${CAMP_NAMES[a.sign]} camp.${built[a.sign] > 0 ? ` It has ${HAS[built[a.sign]]}.` : ""} The board under it points to the nearest water${a.sign === 0 ? ", and the way there from here is a quiet one" : ""}.` };
   if (a.board !== undefined) { const n = (isle?.notes ?? []).filter(x => x.camp === a.board).length; return { verb: "Read", name: `the board at ${CAMP_NAMES[a.board]}`, look: n ? `${n === 1 ? "One note is" : `${n} notes are`} pinned to it.` : "Nothing's pinned to it yet." }; }
   if (a.id !== null) {
@@ -406,7 +407,7 @@ const LORE = [
   "Die, and you wake at your last fire with half of what you carried.",
   "The island has its own day and night. Everyone on it sees the same sky.",
   `Five fires: ${CAMP_NAMES.join(", ")}.`,
-  "The standing stones were here before anyone.",
+  "The standing stones were here before anyone. Each one keeps a name.",
   "Fireflies come out after dark.",
   "Most online games end the day their company shuts them down. Nobody can shut this one down.",
   "No company keeps your save. Nobody can wipe it, or take it from you.",
@@ -430,6 +431,10 @@ function news(): string[] {
   }
   for (let k = 0; k < Math.max(notes.length, rests.length); k++) { if (rests[k]) out.push(rests[k]); if (notes[k]) out.push(notes[k]); }
   CAMP_NAMES.forEach((name, c) => { if (built[c] > 0) out.push(`${name} has ${HAS[built[c]]} now, built from what travellers gave.`); });
+  // what the stones say, and the ones still waiting
+  const waiting: string[] = [], cut: string[] = [];
+  if (isleWhole) for (let k = 0; k < CAMP_NAMES.length + 2; k++) { const f = cutOn(k); if (!f) waiting.push(`Nobody has ${did(k)} yet. A standing stone is waiting for a name.`); else if (f.addr !== mine) cut.push(`${esc(pretty(f.addr))} was the first to ${deed(k)}. A standing stone says so.`); }
+  out.push(...cut.slice(0, 2), ...waiting.slice(0, 2));
   if (winter) out.push(WINTER);
   if (them.length > 1) out.push(`${them.length} other travellers have rested by these fires.`);
   return out;
@@ -614,6 +619,7 @@ let isle: Island | null = null, isleWhole = false, isleBusy = false, isleAt = 0,
 function takeIsland(next: Island, whole: boolean) {
   if (whole && isle && isleWhole) tell(isle, next);
   isle = next; isleWhole ||= whole;
+  if (isleWhole) flora.setNamed(flora.keeps.map(k => cutOn(k, next.memory)?.addr ?? null));
   const them = next.travellers.filter(t => t.addr !== mine);
   others.set(them); camps.setNotes(CAMP_NAMES.map((_, i) => next.notes.filter(n => n.camp === i).length)); syncCamps();
   setText($("count"), String(them.length)); $("count").hidden = !them.length;
@@ -635,6 +641,10 @@ function tell(prev: Island, next: Island) {
     if (t.addr === mine || !t.last || was.get(t.addr) === t.last.tag) continue;
     heard.push([`${pretty(t.addr)} ${t.last.note ? "pinned a note at" : "rested at"} ${CAMP_NAMES[t.you.camp]}`, t.last.note ? "notes" : "people"]);
   }
+  // a stone that's just been given its name
+  const cut = new Set<string>();
+  for (let k = 0; k < CAMP_NAMES.length + 2; k++) { const f = cutOn(k, next.memory); if (f && !cutOn(k, prev.memory)) cut.add(f.addr); }
+  for (const a of cut) heard.push([a === mine ? "A standing stone carries your name now" : `A standing stone carries ${pretty(a)}'s name now`, null]);
 }
 // said once you're back in play (not behind a loading screen), a line at a time
 const heard: [string, "people" | "notes" | null][] = [];
@@ -644,6 +654,19 @@ function say(now: number) {
   const [text, to] = heard.shift()!, el = document.createElement("button");
   saidAt = now; el.type = "button"; el.textContent = text; if (to) el.onclick = () => openIsland(to);
   $("news").insertBefore(el, $("saving")); setTimeout(() => el.remove(), 9000);
+}
+// ── the standing stones: what the island remembers. One for each camp, with the first to rest there; one
+// for the first to bring down a bear; one for the first to master a skill. All of it read off the saves ──
+const onDay = (sec: number) => new Date(sec * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+const cutOn = (keeps: number, m = isle?.memory) => !m ? null : keeps < CAMP_NAMES.length ? m.camps[keeps] : keeps === CAMP_NAMES.length ? m.bear : m.master;
+const did = (keeps: number) => keeps < CAMP_NAMES.length ? `rested at ${CAMP_NAMES[keeps]}` : keeps === CAMP_NAMES.length ? "brought down a bear" : "mastered a skill";
+const deed = (keeps: number, m = isle?.memory) => keeps < CAMP_NAMES.length ? `rest at ${CAMP_NAMES[keeps]}` : keeps === CAMP_NAMES.length ? "bring down a bear" : m?.master ? `master a skill, ${S.SKILLS[m.master.skill].toLowerCase()}` : "master a skill";
+function stoneSays(keeps: number): string {
+  if (!isle || !isleWhole) return "An old standing stone. The lines cut into it haven't come clear yet.";
+  const f = cutOn(keeps), me = f?.addr === mine;
+  if (!f) return `A name will be cut here: the first traveller to ${deed(keeps)}. Nobody has yet.`;
+  const since = keeps < CAMP_NAMES.length ? (f as unknown as { since: number }).since : -1;
+  return `${me ? "You were" : `${pretty(f.addr)} was`} the first to ${deed(keeps)}, on ${onDay(f.time)}.${since < 0 ? "" : since === 0 ? ` Nobody else has${me ? "" : " yet"}.` : since === 1 ? " One other has rested there since." : ` ${since} others have rested there since.`}`;
 }
 // ── a camp: what you can make at its fire, what's been built there and by whom, and its notes ──
 const HAS = S.CAMP_HAS, DOES = ["Hits harder, and truer", "Quicker work with the axe and the pick", "Softer blows, and more heart"], MAKE_ICON = [IC.sword, IC.axe, IC.shield, IC.tonic, IC.pot];
@@ -719,7 +742,8 @@ function showWho(addr: string, echo = false) {
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
   const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? "", ...raresOf(t.you.rare ?? 0, t.nth)].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
   setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has given ${gave} to the fires.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
-  setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.`);
+  const stones = isleWhole ? firstsOf(addr, isle!.memory).length : 0;
+  setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.${stones ? ` ${addr === mine ? "Your name is" : "Named"} on ${stones === 1 ? "a standing stone" : `${["", "", "two", "three", "four", "five", "six", "seven"][stones]} standing stones`}.` : ""}`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
   $("island").hidden = true; $("camp").hidden = true; $("who").hidden = false;
 }
@@ -850,6 +874,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, pick, doing, get isle() { return isle; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
 requestAnimationFrame(frame);
 open();

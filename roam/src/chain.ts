@@ -23,7 +23,7 @@ import { isWinter, winterOf } from "../../games/season";
 export type Row = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
 export type Group = { tag: string; rows: Row[]; height: number; time: number; pending: boolean };
 // one stretch of play, from a save to the next (`block`: the one its dice came from)
-export type Journey = { tag: string; height: number; time: number; block: number; winter: number; rules: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number };
+export type Journey = { tag: string; height: number; time: number; block: number; winter: number; rules: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number; slain: number[] };
 const sha = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, "0")).join("");
 export const hashText = sha;
 export const winterAt = (time: number) => isWinter(time) ? winterOf(time) : 0;
@@ -70,7 +70,9 @@ export type Walked = { you: S.Player; before: string; block: number; journeys: J
 // save with that tag), so only what's new is played again. `rest`: called between
 // saves, to let whatever else is running have a turn. `play`: who plays a save's inputs again (here, unless
 // someone else is given the job).
-export type Play = (you: S.Player, seed: string, evs: S.Ev[], winter: number, rules: number) => { you: S.Player; tick: number } | Promise<{ you: S.Player; tick: number }>;
+// (`slain`: how many slimes, wolves and bears were seen off in the stretch, for whoever keeps count of such things)
+export type Played = { you: S.Player; tick: number; slain?: number[] };
+export type Play = (you: S.Player, seed: string, evs: S.Ev[], winter: number, rules: number) => Played | Promise<Played>;
 export type From = { tag: string; you: S.Player; block: number; began: number; spent: number };
 export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = (y, sd, evs, wn, ru) => S.replay(y, sd, evs, undefined, wn, ru)): Promise<Walked> {
   let you = S.NEW_PLAYER, before = "", block = 0, ms = 0, waiting: Group | null = null, through: string | null = null, began: number | null = null, spent = 0;
@@ -84,22 +86,58 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
     if (!one) { waiting = next.find(x => !here(x.g))?.g ?? null; break; }
     const g = one.g, r = one.r!, b = await blockAt(g.height);
     used.add(g.tag); began ??= b.time;
-    let good = false, ticks = 0, seed = "", winter = 0;
+    let good = false, ticks = 0, seed = "", winter = 0, slain = [0, 0, 0];
     if (r.block >= 1 && r.block >= block && r.block <= g.height) {
       // the block the dice came from also says, by its own clock, whether it was winter, and whether
       // the rules the save names were to be played under then
       const from = await blockAt(r.block); winter = winterAt(from.time);
       seed = await seedOf(from.hash, addr, before);
-      const t0 = performance.now(), again: { you: S.Player | null; tick: number } = allowed(r.rules, from.time) ? await play(you, seed, r.evs, winter, r.rules) : { you: null, tick: 0 };
-      ms += performance.now() - t0; ticks = again.tick;
+      const t0 = performance.now(), again: { you: S.Player | null; tick: number; slain?: number[] } = allowed(r.rules, from.time) ? await play(you, seed, r.evs, winter, r.rules) : { you: null, tick: 0 };
+      ms += performance.now() - t0; ticks = again.tick; slain = again.slain ?? slain;
       // it counts if playing it again ends where it says, and there's been time for it
       // (compared as they're written down, so someone remembered from before a newer thing could be carried reads the same)
       good = !!again.you && S.packPlayer(again.you) === S.packPlayer(r.you) && spent + ticks <= (b.time - began + GRACE) * S.TPS;
     }
-    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, rules: r.rules, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks });
+    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, rules: r.rules, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks, slain });
     if (good) { you = r.you; spent += ticks; block = r.block; }
     before = g.tag; through = g.tag;
     if (rest) await rest();
   }
   return { you, before, block, journeys, waiting, ms, through, began, spent };
 }
+
+// ── What the island remembers (and its standing stones say): who was first to rest at each camp, and when,
+// and how many have since; who first brought down a bear; who first took a skill to 99. Each is read off
+// the saves, in the order they landed, so it's the same for everyone and can't be claimed after the fact ──
+export type First = { addr: string; time: number };
+export type Memory = { camps: ((First & { since: number }) | null)[]; bear: First | null; master: (First & { skill: number }) | null };
+// a traveller's own firsts: [the block the save landed in, its time] for their first rest at each camp,
+// their first bear, their first 99 (and in what)
+export type Deeds = { camps: ([number, number] | null)[]; bear: [number, number] | null; master: [number, number, number] | null };
+// carried on from what was known of them before, over the journeys of theirs that have counted since
+export function deedsOf(had: Deeds | undefined, fresh: Journey[]): Deeds {
+  const d: Deeds = { camps: S.CAMP_NAMES.map((_, c) => had?.camps[c] ?? null), bear: had?.bear ?? null, master: had?.master ?? null };
+  for (const j of fresh) {
+    if (!j.good) continue;
+    d.camps[j.you.camp] ??= [j.height, j.time];
+    if (!d.bear && j.slain[2] > 0) d.bear = [j.height, j.time];
+    if (!d.master) { const k = j.you.xp.findIndex(x => S.levelOf(x) >= 99); if (k >= 0) d.master = [j.height, j.time, k]; }
+  }
+  return d;
+}
+// for each first, whoever's save landed earliest (two in one block: the lower address, so everyone agrees)
+export function memoryOf(all: { addr: string; deeds: Deeds }[]): Memory {
+  const earliest = (of: (d: Deeds) => number[] | null) => all.map(t => ({ addr: t.addr, d: of(t.deeds) })).filter(x => x.d).sort((x, y) => x.d![0] - y.d![0] || (x.addr < y.addr ? -1 : 1))[0] ?? null;
+  const bear = earliest(d => d.bear), master = earliest(d => d.master);
+  return {
+    camps: S.CAMP_NAMES.map((_, c) => { const f = earliest(d => d.camps[c]); return f ? { addr: f.addr, time: f.d![1], since: all.filter(t => t.deeds.camps[c]).length - 1 } : null; }),
+    bear: bear ? { addr: bear.addr, time: bear.d![1] } : null,
+    master: master ? { addr: master.addr, time: master.d![1], skill: master.d![2] } : null,
+  };
+}
+// the firsts that are one traveller's: what a stone says they were the first to do, and when
+export const firstsOf = (addr: string, m: Memory): { to: string; time: number }[] => [
+  ...m.camps.flatMap((f, c) => f?.addr === addr ? [{ to: `rest at ${S.CAMP_NAMES[c]}`, time: f.time }] : []),
+  ...(m.bear?.addr === addr ? [{ to: "bring down a bear", time: m.bear.time }] : []),
+  ...(m.master?.addr === addr ? [{ to: `master a skill, ${S.SKILLS[m.master.skill].toLowerCase()}`, time: m.master.time }] : []),
+];

@@ -183,7 +183,7 @@ export type Task = { kind: "fight" | "chop" | "pick" | "mine" | "fish"; id: numb
 export type Session = {
   tick: number; rng: Rng; you: Player; x: number; y: number; px: number; py: number; face: number; dir: number;
   path: [number, number][]; task: Task; cool: number; work: number; regen: number; stuck: number;
-  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; rules: number; dry: number; was: Task; fx: Fx[]; saved: boolean; deaths: number;
+  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; rules: number; dry: number; was: Task; slain: [number, number, number]; fx: Fx[]; saved: boolean; deaths: number;
 };
 // the ids `on` names: creatures first, then trees, then herbs, then veins, then places to fish
 export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.foes.length + i, herb: (s: Session, i: number) => s.foes.length + theWorld().trees.length + i, vein: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + i, spot: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + theWorld().veins.length + i };
@@ -252,7 +252,7 @@ export function start(you: Player, seed: string, winter = 0, rules = RULES): Ses
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
   const s: Session = {
     tick: 0, rng, you: structuredClone(you), x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
-    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, rules, dry: 0, was: null, fx: [], saved: false, deaths: 0,
+    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, rules, dry: 0, was: null, slain: [0, 0, 0], fx: [], saved: false, deaths: 0,
   };
   s.px = s.x; s.py = s.y;
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
@@ -474,6 +474,8 @@ export function step(s: Session, evs: Ev[]) {
           s.fx.push({ t: s.tick, kind: "hit", x: f.x, y: f.y, n: dmg, id: f.id });
           if (f.hp <= 0) {
             f.dead = s.tick; gain(s, 0, KINDS[f.kind].xp); you.kills++; you.hides += KINDS[f.kind].hide; s.task = null;
+            // (how many of each this stretch: slimes, wolves, bears. Not kept in the save; anyone playing it again can count)
+            s.slain[f.kind === "slime" ? 0 : f.kind === "wolf" ? 1 : 2]++;
             if (f.kind === "wolf") rare(s, 4);
             // seen off: back to what it broke in on (third rules)
             if (s.was) { s.task = s.was; s.was = null; s.work = 0; s.stuck = 0; s.path = wayTo(s, s.task); }

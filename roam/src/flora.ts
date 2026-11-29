@@ -210,9 +210,10 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     rings[0].instanceMatrix.needsUpdate = rings[1].instanceMatrix.needsUpdate = true;
   }
 
-  // ── the old stones: on the high rock, lines of light cut into them ──
+  // ── the old stones: on the high rock, lines of light cut into them. Each keeps one thing the island
+  // remembers: the one nearest a camp, who first rested there; the two left over, who first brought down
+  // a bear and who first mastered a skill. Blue while it waits for a name, gold once it has one ──
   const stoneG = part(new THREE.CylinderGeometry(0.3, 0.44, 2.7, 6).translate(0, 1.2, 0), "#4d4a48", "#8e8a86", 0, 2.6, 0.1);
-  const runeM = new THREE.MeshBasicMaterial({ color: new THREE.Color("#7fe9ff").multiplyScalar(2.2) });
   const stoneSpots: { x: number; y: number }[] = [];
   const cand: { x: number; y: number; r: number }[] = [];
   for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {
@@ -223,22 +224,48 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   cand.sort((a, b) => a.r - b.r);
   for (const cnd of cand) { if (stoneSpots.length >= 7) break; if (stoneSpots.every(p => Math.hypot(p.x - cnd.x, p.y - cnd.y) > 13) && w.camps.every(c => Math.hypot(c.x - cnd.x, c.y - cnd.y) > 6)) stoneSpots.push(cnd); }
   const stoneM = plain();
+  // what each keeps: 0–4 a camp's first rest, 5 the first bear, 6 the first mastery
+  const keeps: number[] = stoneSpots.map(() => -1);
+  w.camps.forEach((c, ci) => { let best = -1, bd = 1e9; stoneSpots.forEach((p, i) => { const d = Math.hypot(p.x - c.x, p.y - c.y); if (keeps[i] < 0 && d < bd) { bd = d; best = i; } }); if (best >= 0) keeps[best] = ci; });
+  { let next = w.camps.length; keeps.forEach((k, i) => { if (k < 0) keeps[i] = next++; }); }
+  const runeMs = stoneSpots.map(() => new THREE.MeshBasicMaterial({ color: new THREE.Color("#7fe9ff").multiplyScalar(2.2) })), named: boolean[] = stoneSpots.map(() => false);
+  // the lines: one down each of three faces, lying on the stone as it narrows. A stone with a name has
+  // short strokes cut across them as well, which way and how long read off the name, so no two are alike
+  const FACE = Math.cos(Math.PI / 6), faceAt = (y: number) => FACE * (0.44 - 0.14 * (y + 0.15) / 2.7), LEAN = Math.atan(FACE * 0.14 / 2.7);
+  const strokeG = new THREE.BoxGeometry(1, 0.032, 0.02), strokes: THREE.Mesh[][] = stoneSpots.map(() => []);
   const stones = stoneSpots.map((sp, i) => {
     const g = new THREE.Group(), c = tileCentre(sp.x, sp.y), body = new THREE.Mesh(stoneG, stoneM);
     body.castShadow = body.receiveShadow = true; g.add(body);
-    for (let k = 0; k < 3; k++) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.5 + hash2(i, k) * 0.7, 0.02), runeM); r.position.set(0, 1.1 + k * 0.35, 0.33 - k * 0.012); r.rotation.y = 0; const h = new THREE.Group(); h.rotation.y = k * 2.09 + i; h.add(r); g.add(h); }
+    for (let k = 0; k < 3; k++) {
+      const len = 0.75 + hash2(i, k) * 0.45, y = 1.3 + (hash2(i, k + 7) - 0.5) * 0.3, face = new THREE.Group(), cut = new THREE.Group();
+      face.rotation.y = Math.PI / 6 + (k * 2 + (i & 1)) * Math.PI / 3; cut.position.set(0, y, faceAt(y) + 0.004); cut.rotation.x = -LEAN;
+      cut.add(new THREE.Mesh(new THREE.BoxGeometry(0.04, len, 0.02), runeMs[i]));
+      for (let n = 0; n < 5; n++) { const t = new THREE.Mesh(strokeG, runeMs[i]); t.position.y = (n - 2) * len / 6; t.visible = false; cut.add(t); strokes[i].push(t); }
+      face.add(cut); g.add(face);
+    }
     const lo = Math.min(heightAt(c.x - 0.3, c.y), heightAt(c.x + 0.3, c.y), heightAt(c.x, c.y - 0.3), heightAt(c.x, c.y + 0.3));
     g.position.set(c.x, lo - 0.25, c.y); g.rotation.set((hash2(i, 1) - 0.5) * 0.18, hash2(i, 2) * 6, (hash2(i, 3) - 0.5) * 0.18); g.scale.setScalar(1 + hash2(i, 4) * 0.5);
     g.traverse(x => { x.userData.stone = i; });
     scene.add(g); return g;
   });
 
+  // whose name each stone carries (or null while it waits)
+  function setNamed(who: (string | null)[]) {
+    who.forEach((a, i) => {
+      if (i >= named.length) return; named[i] = !!a;
+      strokes[i].forEach((t, n) => {
+        t.visible = !!a; if (!a) return;
+        const d = parseInt(a.replace(/^0x/, "")[n * 2 % 40] ?? "0", 16) || 0, side = d % 3, long = 0.11 + (d >> 2) * 0.02;   // to the left, to the right, or across
+        t.scale.x = side === 2 ? long * 1.5 : long; t.position.x = side === 2 ? 0 : (side ? 1 : -1) * long / 2; t.rotation.z = side === 2 ? ((d >> 3) ? 0.5 : -0.5) : 0;
+      });
+    });
+  }
   const q = new THREE.Quaternion(), ax = new THREE.Vector3(), mm = new THREE.Matrix4();
   function update(t: number, s: S.Session | null) {
     if (s) { treeState(s); herbState(s); veinState(s); }
     spotState(t, s);
     bloomM.emissiveIntensity = 1.5 + Math.sin(t * 2.2) * 0.5;
-    runeM.color.set("#7fe9ff").multiplyScalar(1.7 + Math.sin(t * 0.9) * 0.7);
+    runeMs.forEach((m, i) => m.color.set(named[i] ? "#ffc56a" : "#7fe9ff").multiplyScalar(1.7 + Math.sin(t * 0.9 + i * 1.7) * 0.7));
     // shudders
     const touched = new Set<THREE.InstancedMesh>();
     for (let k = shakes.length - 1; k >= 0; k--) {
@@ -262,5 +289,5 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   // which tree a tapped mesh and instance is
   const treeOf = (obj: THREE.Object3D, instance: number) => (obj.userData.ids as number[])[instance];
   const crown = (i: number) => base[i].p.clone().setY(base[i].p.y + 1.7 * base[i].s.y);
-  return { update, fell, shake, setGrass, pick, stones, treeOf, crown, veinAt, spotAt: (i: number) => spotP[i].clone(), kind: (i: number) => kindOf[i], isFelled: (i: number) => !!felled[i] };
+  return { update, fell, shake, setGrass, pick, stones, keeps, setNamed, treeOf, crown, veinAt, spotAt: (i: number) => spotP[i].clone(), kind: (i: number) => kindOf[i], isFelled: (i: number) => !!felled[i] };
 }

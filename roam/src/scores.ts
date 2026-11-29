@@ -6,6 +6,7 @@
 import { connect } from "../../kit/src/index";
 import * as S from "./sim";
 import { makeNet, totalLevel, type Island, type Traveller } from "./net";
+import { firstsOf } from "./chain";
 import { nameOf, chose, loadNames } from "../../games/names";
 import { friendlyName } from "../../kit/src/index";
 import { masteryOf } from "./capes";
@@ -30,11 +31,13 @@ function one(list: Traveller[]) {
   const h = location.hash.slice(1).toLowerCase(), t = list.find(x => slug(x.addr) === h) ?? list.find(x => slugOf(friendlyName(x.addr)) === h), el = $("one");
   $("all").hidden = !!t; el.hidden = !t; document.title = t ? `${pretty(t.addr)} on Fathom` : "Fathom hiscores"; if (!t) return;
   const rank = [...list].sort(SORTS.levels).indexOf(t) + 1, kit = [...S.GEAR.map((g, k) => g.steps[t.you.gear[k]]), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? "", ...raresOf(t.you.rare ?? 0, t.nth)].filter(Boolean);
+  const firsts = whole ? firstsOf(t.addr, isle!.memory) : [];
   const notes = isle!.notes.filter(n => n.by === t.addr && !n.pending), gave = t.you.gave.map((n, c) => n ? `${S.CAMP_NAMES[c]} ${n.toLocaleString("en")}` : "").filter(Boolean);
   el.innerHTML = `<a class="back" href="#">All travellers</a><h2><i style="background:${colour(t.addr)}"></i>${esc(pretty(t.addr))}</h2>
     <div class="facts"><span>Rank <b>${rank}</b></span><span>Total <b>${totalLevel(t.you)}</b></span><span>Days <b>${t.days}</b></span><span>${S.CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</span></div>
     <div class="skills">${S.SKILLS.map((name, i) => { const xp = t.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1)); return `<div class="skill"><span>${name}</span><b>${l}</b><div class="meter"><i style="width:${l >= 99 ? 100 : (xp - a) / (b - a) * 100}%"></i></div><small>${xp.toLocaleString("en")} xp${l >= 99 ? "" : `, ${(b - xp).toLocaleString("en")} to level ${l + 1}`}</small></div>`; }).join("")}</div>
     <h3>Carries</h3><p>${esc(kit.join(", "))}</p>
+    ${firsts.length ? `<h3>On the standing stones</h3><p>${firsts.map(f => `First to ${esc(f.to)}<small> ${new Date(f.time * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}</small>`).join("<br>")}</p>` : ""}
     ${gave.length ? `<h3>Given</h3><p>${esc(gave.join(", "))}</p>` : ""}
     ${notes.length ? `<h3>Notes</h3>${notes.map(n => `<blockquote>${esc(n.text)}<small>${S.CAMP_NAMES[n.camp]}, ${ago(n.time)}</small></blockquote>`).join("")}` : ""}`;
 }
