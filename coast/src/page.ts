@@ -215,9 +215,8 @@ async function update() {
       scene.focus(picked.x, picked.y);
       if (myWcLevel() < tree.level) bar("locked", `<div class="text"><b>${esc(cap(a(tree.name)))}.</b> <span>Chopping it needs woodcutting level ${tree.level}. You're level ${myWcLevel()}. Birches are open to everyone.</span></div>${stay}`);
       else {
-        bar("pickedtree", `<div class="text"><b>${esc(cap(a(tree.name)))}.</b> <span>${esc(treeSaid(tree))}${moving}</span></div>${stay}<button class="quiet" id="sithour">An hour</button><button id="sitnight">Chop for the night</button>`);
+        bar("pickedtree", `<div class="text"><b>${esc(cap(a(tree.name)))}.</b> <span>${esc(treeSaid(tree))}${moving}</span></div>${stay}<button id="sitnight">Start chopping</button>`);
         const spot = picked;
-        $("sithour").onclick = () => chopDown(spot, 1);
         $("sitnight").onclick = () => chopDown(spot, R.MAX_HOURS);
       }
     } else if (picked) {
@@ -225,9 +224,8 @@ async function update() {
       const w = waterOf(R.world, picked.x, picked.y), need = R.levelNeeded(picked.x, picked.y);
       if (myLevel() < need) bar("locked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>Fishing here needs level ${need}. You're level ${myLevel()}. The shallows are open to everyone.</span></div>${stay}`);
       else {
-        bar("picked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>${esc(waterSaid(w))}${moving}</span></div>${stay}<button class="quiet" id="sithour">An hour</button><button id="sitnight">Sit for the night</button>`);
+        bar("picked", `<div class="text"><b>${esc(cap(WATER_NAME[w]))}.</b> <span>${esc(waterSaid(w))}${moving}</span></div>${stay}<button id="sitnight">Sit down</button>`);
         const spot = picked;
-        $("sithour").onclick = () => sitDown(spot, 1);
         $("sitnight").onclick = () => sitDown(spot, R.MAX_HOURS);
       }
     } else bar("find", `<div class="text">Tap the water near the shore to fish, or a tree to chop. <span>Either way it carries on while you're away.</span></div>`);
@@ -417,7 +415,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
     <div class="catches" id="catches"></div>
     ${rest.length || junk ? `<p class="more">${rest.length ? `And ${rest.length} more: ${esc(restSaid)}.` : ""}${junk ? ` And ${junk} bit${junk === 1 ? "" : "s"} of junk.` : ""}</p>` : ""}
     ${fish.length ? `<p class="more">Pick the ones to keep. The rest go on the fire, food for Lamplight.</p>` : ""}
-    ${stayOn ? `<label class="stay"><input type="checkbox" id="stay" checked> Then stay here another ${s.hours > 1 ? `${s.hours} hours` : "hour"}</label>` : ""}
+    ${stayOn ? `<label class="stay"><input type="checkbox" id="stayon" checked> Then stay on here</label>` : ""}
     <div class="haulfoot" id="haulfoot"><button class="quiet" id="letrest">${fish.length ? "Let them all go" : "Back to the water"}</button>${fish.length ? `<button id="keepsel"></button>` : ""}</div>
   </div>`;
   $("haul").hidden = false;
@@ -458,7 +456,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
   $("haulfoot").style.animationDelay = still ? "0ms" : `${wait + dur * 0.6 + shown.length * 110 + 200}ms`;
   const done = () => { setSeen(s, to); for (const x of fish) decide(`${s.id}:${x.h}`); closeHaul(); };
   $("letrest").onclick = done;
-  if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "One moment…"; const stay = ($("stay") as HTMLInputElement | null)?.checked ? R.sitText(s.spot.x, s.spot.y, s.hours) : undefined; if (await keep(s, [...pick], false, toCook(), stay)) { done(); if (stay) await refresh(); } else label(); };
+  if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "One moment…"; const stay = ($("stayon") as HTMLInputElement | null)?.checked ? R.sitText(s.spot.x, s.spot.y, R.MAX_HOURS) : undefined; if (await keep(s, [...pick], false, toCook(), stay)) { done(); if (stay) await refresh(); } else label(); };
 }
 const unlock = (l: number) => l === 99 ? " You've mastered fishing." : l === R.WATER_LEVEL[REEDS] ? " The reed bed is open to you." : l === R.WATER_LEVEL[LEDGE] ? " The rock ledge is open to you." : l === R.WATER_LEVEL[OPEN] ? " Open water is yours to fish." : l === 99 ? " The most anyone can be." : "";
 // logs that came in while you were away: counted up, a level at a time, and what they make below
@@ -559,7 +557,7 @@ const HELLO = {
   lead: "A coast in Fathom that everyone fishes together, with the deep of Lamplight underneath. Nobody runs it, and what you catch is yours for good.",
   steps: [
     ["Pick a spot", "Tap the water near the shore to fish, or a tree to chop. The shallows and the birches are open to everyone; the rest opens as your levels grow."],
-    ["Stay for an hour, or the night", "Every couple of minutes you cast, or every few a log comes free, even with this page closed. Getting started takes a little while."],
+    ["Stay as long as you like", "Every couple of minutes you cast, or every few a log comes free, for up to eight hours, even with this page closed. Starting somewhere else ends it. Getting started takes a little while."],
     ["Come back to your haul", "Keep the best, and cook the rest on the fire: food to take down into Lamplight. What you keep is numbered and yours for good, and your levels only ever go up."],
   ] as [string, string][],
   note: "Starting is free. Every move you make is saved to a public record that nobody owns. That takes a minute or so, and it's why Fathom needs no server and nobody can take your progress away.",
