@@ -209,8 +209,9 @@ jobs:
 
             The apps are not signed by Apple or Microsoft, so the first launch asks for a confirmation. See app/README.md.
 
-  # A door's programs for Linux servers (scripts/door.sh installs them): the node and the site
-  # store, built for x86-64 and ARM on the oldest supported Ubuntu, so they run on newer ones too
+  # A door's programs for Linux servers (scripts/door.sh installs them): the node, the site store
+  # and the live channel, built for x86-64 and ARM on the oldest supported Ubuntu, so they run on
+  # newer ones too
   door-build:
     strategy:
       fail-fast: false
@@ -224,13 +225,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build the node and the site store
+      - name: Build the node, the site store and the live channel
         run: |
           cargo build --release --locked --bin csd
           (cd sites && cargo build --release --locked)
+          (cd live && cargo test --release --locked && cargo build --release --locked)
           mkdir -p out
           cp target/release/csd out/csd-linux-${{ matrix.arch }}
           cp sites/target/release/csd-sites out/csd-sites-linux-${{ matrix.arch }}
+          cp live/target/release/csd-live out/csd-live-linux-${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
           name: door-${{ matrix.arch }}
@@ -259,7 +262,7 @@ jobs:
       - name: The installer, for this release, and the checksums
         run: |
           sed "s/__TAG__/${GITHUB_REF_NAME}/" scripts/door.sh > out/door.sh
-          cd out && sha256sum csd-linux-* csd-sites-linux-* > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
+          cd out && sha256sum csd-linux-* csd-sites-linux-* csd-live-linux-* > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
       - uses: actions/upload-artifact@v4
         with:
           name: door-linux

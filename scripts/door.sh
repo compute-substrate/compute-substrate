@@ -9,7 +9,9 @@
 # they stay up with no one's own server. This installs:
 #   - the node (csd), syncing the network and checking every block itself;
 #   - the site store (csd-sites), keeping the sites names point to;
-#   - Caddy, serving both over HTTPS: on your domain, or with none, on <your-ip>.sslip.io;
+#   - the live channel (csd-live): what people who are there at the same moment say to each other,
+#     passed along for a few seconds and never kept;
+#   - Caddy, serving them over HTTPS: on your domain, or with none, on <your-ip>.sslip.io;
 #   - an announcement: a record on the network saying "a door, at this address", so the Compute
 #     Substrate Node app finds it. It's written once this door's key holds 0.26 CSD.
 #
@@ -75,7 +77,7 @@ say "Getting the programs ($TAG, $ARCH), checked"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 BASE="https://github.com/$REPO/releases/download/$TAG"
 curl -fsSL -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS-linux.txt"
-for p in csd csd-sites; do
+for p in csd csd-sites csd-live; do
   curl -fsSL -o "$TMP/$p-linux-$ARCH" "$BASE/$p-linux-$ARCH"
   (cd "$TMP" && grep " $p-linux-$ARCH\$" SHA256SUMS | sha256sum -c - >/dev/null) || { echo "$p didn't match its checksum; stopping." >&2; exit 1; }
   install -m 755 "$TMP/$p-linux-$ARCH" "/usr/local/bin/$p"
@@ -137,10 +139,24 @@ Restart=always
 WantedBy=multi-user.target
 EOF
 
+say "The live channel"
+cat > /etc/systemd/system/csd-live.service <<EOF
+[Unit]
+Description=Compute Substrate live channel
+After=network-online.target
+[Service]
+User=csd
+ExecStart=/usr/local/bin/csd-live --listen 127.0.0.1:8796
+Restart=always
+[Install]
+WantedBy=multi-user.target
+EOF
+
 say "HTTPS, at $URL"
 cat > /etc/caddy/csd-door.caddy <<EOF
-# A Compute Substrate door (scripts/door.sh). Pages on any site may read the node and its sites:
-# everything here is public, and a transaction is only accepted if its owner signed it.
+# A Compute Substrate door (scripts/door.sh). Pages on any site may read the node and its sites, and
+# speak and listen on its live channel: everything here is public, and a transaction or a message is
+# only accepted if its owner signed it.
 $NAMES {
 	header {
 		Access-Control-Allow-Origin "*"
@@ -157,6 +173,12 @@ $NAMES {
 			max_size 70MB
 		}
 		reverse_proxy 127.0.0.1:8795
+	}
+	handle /live* {
+		request_body {
+			max_size 4KB
+		}
+		reverse_proxy 127.0.0.1:8796
 	}
 	@read {
 		method GET
@@ -254,6 +276,7 @@ if [ -z "$ONLY" ]; then
   # only a node this script set up; one given with --node is left running as it is
   if [ -n "$OWN_NODE" ]; then systemctl enable csd >/dev/null 2>&1; systemctl restart csd; fi
   systemctl enable --now csd-sites >/dev/null 2>&1 && systemctl restart csd-sites
+  systemctl enable --now csd-live >/dev/null 2>&1 && systemctl restart csd-live
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
 else
   systemctl restart csd-sites 2>/dev/null || true
@@ -266,6 +289,7 @@ say "Done. This door is $URL"
 cat <<EOF
 - The node is syncing. Check it with:   curl -s $URL/tip
 - Its sites:                             curl -s $URL/sites
+- Its live channel:                      curl -s $URL/live
 $(if [ -f /var/lib/csd/door-announce.json ]; then echo "- It has announced itself on the network."; else printf '%s\n' "- It announces itself once its key holds 0.3 CSD: send it to $ADDR" "  (or run this again with --invite <link>). See how it's going with:" "  journalctl -u csd-door-announce -n 5"; fi)
 - Sites you won't keep or serve go in /etc/csd/deny.txt (CIDs or .csd names, one per line). A door
   is a host: what it serves is yours to answer for.

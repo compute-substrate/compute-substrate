@@ -579,6 +579,21 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     "a save counts just the same with a look in it as without; only its name differs");
 }
 
+// ── who's here now (here.ts): what a traveller says of themselves, written down and read back ──
+{
+  const Hr = await import("./src/here"), w = S.theWorld(), c = w.camps[0], x = c.x + 0.5 - S.W / 2, z = c.y + 1.5 - S.H / 2;
+  const me: import("./src/here").Here = { x, z, h: -2.5, st: "w", gear: [2, 0, 4], hat: 2026, rare: 5, mast: 0b100001, look: 3053 };
+  const text = Hr.tellHere(me), back = Hr.readHere(text);
+  ok(!!back && back.x === +x.toFixed(2) && back.z === +z.toFixed(2) && back.h === -2.5 && back.st === "w" && back.gear.join() === "2,0,4" && back.hat === 2026 && back.rare === 5 && back.mast === 33 && back.look === 3053 && new TextEncoder().encode(text).length < 64,
+    `where someone is, what they're doing and what they're wearing goes into a few dozen characters and comes back (${text})`);
+  ok(Hr.readHere(Hr.tellHere({ ...me, look: undefined }))!.look === undefined && Hr.readHere(Hr.tellHere({ ...me, st: "s", h: 3.14 }))!.st === "s", "with no look chosen, and sat by a fire, the same");
+  const sea = w.tiles.findIndex(t => t === S.T.Water), rock = w.tiles.findIndex(t => t === S.T.Rock), at = (i: number) => ({ x: i % S.W + 0.5 - S.W / 2, z: Math.floor(i / S.W) + 0.5 - S.H / 2 });
+  const bad = [text.replace("f1", "f2"), text + ",1", text.replace(",w,", ",q,"), text.replace(",204,", ",205,"), text.replace(",3053", ",8191"), text.replace(",5,33,", ",99,33,"), text.replace(",5,33,", ",5,64,"), Hr.tellHere({ ...me, x: 60 }), Hr.tellHere({ ...me, ...at(sea) }), Hr.tellHere({ ...me, ...at(rock) }), Hr.tellHere({ ...me, x: NaN }), Hr.tellHere({ ...me, h: 12.3 }), "", "f1,,,,,,,,,", text.replace(/^f1,[^,]+/, "f1,1e2")];
+  ok(bad.every(t => Hr.readHere(t) === null), "what doesn't make sense isn't read: another version, a stance or a look there isn't, more than can be carried, out at sea, up in the rock, off the map");
+  const xp = S.SKILLS.map((_, i) => i === 0 || i === 5 ? S.xpFor(99) : S.xpFor(40));
+  ok(Hr.mastered(xp) === 0b100001 && Hr.mastered(Hr.xpOf(0b100001)) === 0b100001 && Hr.mastered(S.NEW_PLAYER.xp) === 0 && masteryOf(Hr.xpOf(0b100001))?.id === masteryOf(xp)?.id, "the skills someone has mastered are said as a bit each, and the cape drawn from that is the one they wear");
+}
+
 // ── things to be seen (sights.ts): by the clock, the same for everyone, and each of them where it can be ──
 {
   const G = await import("./src/sights"), { DAY, timeOfDay } = await import("./src/sky"), w = S.theWorld();

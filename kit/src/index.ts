@@ -20,6 +20,7 @@ export { friendlyName, looksFriendly } from "./friendly";
 export { keepRecord, keptSites, keepCost, heightToDate, KEEP_TOPIC, BURN, YEAR_BLOCKS, PER_YEAR, MAX_YEARS, monthYear } from "./keep";
 import { keepRecord, keptSites, BURN } from "./keep";
 export { discoverCairn, type CairnProvider } from "./cairn";
+export { live, liveDoors, signSaid, signGrant, whoSaid, saidDigest, grantDigest, LIVE_TEXT_MAX, type Live, type Said, type Grant, type Wire } from "./live";
 export { browserKey, writingKey, doorwayKey, doorwayAdd, claimInvite, inviteKeyFrom, makeInvites, openInvites, welcome, INVITES_MAX, WELCOME_TOPIC, type BrowserKey } from "./browser";
 
 export const PUBLIC_NODE = "https://csd.aon.network";

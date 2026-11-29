@@ -1,0 +1,25 @@
+[package]
+name = "csd-live"
+version = "0.1.0"
+edition = "2021"
+description = "A door's live channel: short signed messages passed between people who are there at the same moment, held a few seconds, and never written to the network"
+license = "MIT"
+publish = false
+
+# A program of its own, beside the node, with its own Cargo.lock. Nothing here is consensus, and it
+# needs nothing from the node: it only checks signatures made with the network's keys.
+
+[dependencies]
+axum = { version = "0.7", default-features = false, features = ["http1", "http2", "json", "query", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+secp256k1 = { version = "0.29", features = ["global-context"] }
+sha2 = "0.10"
+ripemd = "0.1"
+hex = "0.4"
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

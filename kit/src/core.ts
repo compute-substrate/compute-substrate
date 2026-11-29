@@ -23,7 +23,7 @@ export const MAX_URI_BYTES = 512;
 export const MAX_DOMAIN_BYTES = 128;
 
 // sha256("compute-substrate-mainnet"), params/mod.rs CHAIN_ID_HASH
-const CHAIN_ID_HASH = hexToBytes("0x1b17c7b04d05394674ca2c8e24f7433e251a1973cac2000c7b60966546e0b875");
+export const CHAIN_ID_HASH = hexToBytes("0x1b17c7b04d05394674ca2c8e24f7433e251a1973cac2000c7b60966546e0b875");
 
 // ── bytes ───────────────────────────────────────────────────────────────────
 export function hexToBytes(h: string): Bytes {

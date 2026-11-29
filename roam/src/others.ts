@@ -6,6 +6,10 @@
 //             figure out walking, chopping, fighting, round and round with a pause between
 // Where in its round an echo is comes from the clock and who they are, so everyone looking at the
 // island sees the same figure in the same place. Only the most recent travellers are shown.
+//
+// And when someone is here at the same moment, they're shown where they say they are (here.ts): a
+// solid figure, walking as they walk, a second or so behind. While they are, their resting figure and
+// their echo step aside: nobody is in two places.
 import * as THREE from "three";
 import * as S from "./sim";
 import { person, type Doing } from "./actors";
@@ -15,6 +19,7 @@ import type { Traveller } from "./net";
 import { capeShown } from "./capes";
 import { rareShown } from "./goals";
 import { lookOf } from "./look";
+import { xpOf, type Here, type Stance } from "./here";
 
 const PAUSE = 40;                       // seconds an echo is gone between rounds
 const LONGEST = 6 * 60 * S.TPS;         // of a long journey, only its last six minutes are walked again
@@ -25,11 +30,16 @@ type Other = {
   t: Traveller; rest: Fig; echo: Fig | null; seat: [number, number, number] | null;
   s: S.Session | null; ev: number; tag: string; first: number; span: number; round: number; off: number;
 };
+// someone here now: where they've said they were, lately; how far their clock is from this one; when they were last heard
+type Sample = { at: number; x: number; z: number; h: number; st: Stance };   // (at: when, by their clock)
+type Live = { f: Fig; samples: Sample[]; lead: number; heard: number; known: boolean; was: Stance; turn: number; ox: number; oz: number };
+const HOLD = 1200;    // ms: they're drawn where they were this long ago, so there's always a next place to be moving toward
+const GONE = 7500;    // ms with nothing heard from them, and they're taken to have left
 const hashOf = (a: string) => { let h = 7; for (const c of a) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const still = (): Doing => ({ moving: false, action: "idle", beat: 1, swings: 0, pickAt: -10, hurtAt: -10, cheerAt: -10, resting: false, heading: 0 });
 
 export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (addr: string) => string; tap: (addr: string, echo: boolean) => void }) {
-  const all = new Map<string, Other>(), w = S.theWorld(), v = new THREE.Vector3(), seen: Fig[] = [], placed: [number, number, number][] = [];
+  const all = new Map<string, Other>(), live = new Map<string, Live>(), w = S.theWorld(), v = new THREE.Vector3(), seen: Fig[] = [], placed: [number, number, number][] = [];
   function figure(addr: string, ghost: boolean): Fig {
     const fig = person(addr, { ghost }), label = document.createElement("button");
     label.className = ghost ? "name echo" : "name"; label.type = "button"; label.hidden = true; label.onclick = () => o.tap(addr, ghost); o.layer.appendChild(label);
@@ -59,14 +69,34 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
     for (const x of [...all.values()].sort((a, b) => a.t.time - b.t.time || (a.t.addr < b.t.addr ? -1 : 1))) { const c = Math.min(x.t.you.camp, w.camps.length - 1), k = sat.get(c) ?? 0; x.seat = layoutOf(c).seats[k] ?? null; sat.set(c, k + 1); }
     rename();
   }
-  function rename() { for (const x of all.values()) { const n = o.name(x.t.addr); x.rest.label.textContent = n; if (x.echo) x.echo.label.textContent = n; } }
+  function rename() { for (const x of all.values()) { const n = o.name(x.t.addr); x.rest.label.textContent = n; if (x.echo) x.echo.label.textContent = n; } for (const [a, l] of live) l.f.label.textContent = o.name(a); }
+  // Someone's said where they are (here.ts). `at`: when, by their clock. `known`: they've rested on the
+  // island before (anyone can say they're here; only so many strangers are drawn). True if they've just arrived.
+  function hear(addr: string, at: number, h: Here, nowMs: number, known: boolean): boolean {
+    let l = live.get(addr), came = false;
+    if (!l) {
+      if (live.size >= 60 || (!known && [...live.values()].filter(x => !x.known).length >= 12)) return false;
+      const f = figure(addr, false); f.fig.root.userData.live = true; f.label.textContent = o.name(addr);
+      l = { f, samples: [], lead: nowMs - at, heard: 0, known, was: "i", turn: h.h, ox: 0, oz: 0 }; live.set(addr, l); came = true;
+    } else if (nowMs - l.heard > GONE) { came = true; l.samples.length = 0; l.lead = nowMs - at; }
+    // (their clock against this one: the quickest anything of theirs has got here is how far apart the two are)
+    l.lead = Math.min(l.lead, nowMs - at);
+    const last = l.samples[l.samples.length - 1];
+    if (last && at <= last.at) return false;
+    l.samples.push({ at, x: h.x, z: h.z, h: h.h, st: h.st }); if (l.samples.length > 12) l.samples.shift();
+    l.heard = nowMs; l.known = known;
+    l.f.fig.wear(h.gear, h.hat, capeShown(xpOf(h.mast), hashOf(addr)), rareShown(h.rare, hashOf(addr))); l.f.fig.look(lookOf(addr, h.look));
+    return came;
+  }
+  const isHere = (addr: string, nowMs = Date.now()) => { const l = live.get(addr); return !!l && nowMs - l.heard < GONE; };
 
   function update(nowMs: number, clock: number, dt: number, camera: THREE.Camera, focus: THREE.Vector3, cw: number, ch: number) {
     let spare = CATCH; seen.length = 0;
     for (const x of all.values()) {
-      // by the fire
+      // by the fire (unless they're up and about this very moment)
       let want = 0;
-      if (x.seat) {
+      const about = isHere(x.t.addr, nowMs);
+      if (x.seat && !about) {
         const c = w.camps[Math.min(x.t.you.camp, w.camps.length - 1)], f = tileCentre(c.x, c.y), px = f.x + x.seat[0], pz = f.y + x.seat[1], d = x.rest.d;
         x.rest.at.set(px, heightAt(px, pz) + x.seat[2], pz);
         d.resting = true; d.perch = x.seat[2] > 0 ? 1 : 0; d.heading = Math.atan2(-x.seat[0], -x.seat[1]);
@@ -76,6 +106,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
       // out walking: the journey, a tick at a time, kept in step with the clock
       const l = x.t.last, e = x.echo;
       if (!e || !l) continue;
+      if (about) { show(e, 0, false, clock, dt, camera, focus, cw, ch); continue; }
       const round = x.round, at = ((nowMs / 1000 + x.off) % round + round) % round, d = e.d;
       want = 0;
       if (at < PAUSE) {
@@ -100,6 +131,37 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
       }
       // their name goes with them, except close to where they're sat (one of them named is enough)
       show(e, want, !x.seat || e.at.distanceToSquared(x.rest.at) > 120, clock, dt, camera, focus, cw, ch);
+    }
+    // whoever's here now: where they were a moment ago, between the two places they've said either side of it
+    // (`stood`: where you are, and where each of them has been put, so nobody stands inside anybody else:
+    // everyone who walks up to a fire stops on the same spot, and they're drawn round it instead)
+    const stood: [number, number][] = [[focus.x, focus.z]];
+    for (const [a, l] of [...live].sort((x, y) => x[0] < y[0] ? -1 : 1)) {
+      const T = nowMs - HOLD - l.lead, s = l.samples, d = l.f.d;   // (that moment, by their clock)
+      if (s.length) {
+        let i = s.length - 1; while (i > 0 && s[i].at > T) i--;
+        const from = s[i], to = s[Math.min(s.length - 1, i + 1)], span = to.at - from.at, u = span > 0 ? Math.max(0, Math.min(1, (T - from.at) / span)) : 1;
+        const far = Math.hypot(to.x - from.x, to.z - from.z), leap = far > 9, moving = !leap && far > 0.06 && u < 1;
+        const x = leap ? to.x : from.x + (to.x - from.x) * u, z = leap ? to.z : from.z + (to.z - from.z) * u, st: Stance = moving ? "w" : u >= 1 ? to.st : from.st;
+        let ox = 0, oz = 0;
+        if (!moving && nowMs - l.heard < GONE) for (let k = 0; k < 7 && stood.some(q => Math.hypot(q[0] - x - ox, q[1] - z - oz) < 0.6); k++) { const b = (hashOf(a) % 628) / 100 + k * 1.05; ox = Math.sin(b) * 0.78; oz = Math.cos(b) * 0.78; }
+        l.ox += (ox - l.ox) * Math.min(1, dt * 4); l.oz += (oz - l.oz) * Math.min(1, dt * 4);
+        l.f.at.set(x + l.ox, heightAt(x + l.ox, z + l.oz), z + l.oz);
+        if (nowMs - l.heard < GONE) stood.push([x + ox, z + oz]);
+        // (turned toward where they say they face, the short way round)
+        const want = moving ? Math.atan2(to.x - from.x, to.z - from.z) : to.h; let turn = want - l.turn; while (turn > Math.PI) turn -= Math.PI * 2; while (turn < -Math.PI) turn += Math.PI * 2;
+        l.turn += turn * Math.min(1, dt * 10); d.heading = l.turn;
+        d.moving = moving; d.resting = st === "s"; d.settle = st === "s";
+        d.action = st === "c" ? "chop" : st === "m" ? "mine" : st === "f" ? "fish" : st === "x" ? "fight" : "idle";
+        // (what they're at is shown at its own pace here: a stroke about every second, a cast every couple)
+        const pace = st === "x" ? 0.7 : st === "f" ? 2.3 : 1.1, beat = (clock / pace) % 1;
+        if (d.action !== "idle") { if (beat < d.beat && st === "x") d.swings++; d.beat = beat; } else d.beat = 1;
+        if (st === "p" && l.was !== "p") d.pickAt = clock;
+        if (st === "d" && l.was !== "d") { d.downAt = clock; d.upAt = undefined; } else if (st !== "d" && l.was === "d") { d.downAt = undefined; d.upAt = clock; }
+        l.was = st;
+      }
+      show(l.f, s.length && nowMs - l.heard < GONE ? 1 : 0, true, clock, dt, camera, focus, cw, ch);
+      if (!l.f.shown && nowMs - l.heard > 20_000) { drop(l.f); live.delete(a); }
     }
     // names, nearest first; one that would sit on another is lifted clear of it
     seen.sort((a, b) => a.sz - b.sz); placed.length = 0;
@@ -141,7 +203,9 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
     return n > 4 ? n : 0;
   }
   return {
-    set, rename, update, all,
-    get roots() { const out: THREE.Object3D[] = []; for (const x of all.values()) { if (x.rest.shown > 0.2) out.push(x.rest.fig.root); if (x.echo && x.echo.shown > 0.2) out.push(x.echo.fig.root); } return out; },
+    set, rename, update, all, hear, isHere,
+    // how many are here now
+    get here() { const now = Date.now(); let n = 0; for (const l of live.values()) if (now - l.heard < GONE) n++; return n; },
+    get roots() { const out: THREE.Object3D[] = []; for (const x of all.values()) { if (x.rest.shown > 0.2) out.push(x.rest.fig.root); if (x.echo && x.echo.shown > 0.2) out.push(x.echo.fig.root); } for (const l of live.values()) if (l.f.shown > 0.2) out.push(l.f.fig.root); return out; },
   };
 }

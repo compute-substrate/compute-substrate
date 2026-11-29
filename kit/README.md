@@ -63,6 +63,28 @@ doesn't make people wait for that: what this browser just wrote comes first, wit
 until the block has it (then it's read from the block, checked, like everything else). Show it
 dimmed, or "on its way", as the template does.
 
+## Live: what's said and not kept
+
+Some things people say to each other aren't worth a record: where they are right now, that they're
+typing, a move shown the moment it's made while its record settles. Doors pass those along for a few
+seconds and forget them (`live/`, csd-live). Nothing is written, and it costs nothing.
+
+```js
+import { live, liveDoors } from "compute-substrate";
+const here = live("guestbook.here", { doors: await liveDoors(net), key });   // key: keyFromPrivate(hexToBytes(me.backup()))
+const stop = here.listen(said => { for (const s of said) show(s.from, s.text); });
+await here.say("typing");
+```
+
+Each message is signed with the key that writes records, so `from` is the address a record of theirs
+would carry, and each is checked in the page: a door can lose what's said, but can't put words in
+anyone's mouth. What's said goes to every door given and is heard from every one, so two people
+needn't be on the same door to meet.
+
+Two things are yours to decide. A door takes a message from any key, a few a second, so show only
+people the network gives you a reason to (a guestbook: those who've signed it). And nothing here is
+kept, so anything that should last still needs its record.
+
 ## Keeping a site up, for years
 
 A site lives on the doors while a name points to it. To keep one up longer, with or without a name,
@@ -124,6 +146,8 @@ someone presses *Buy with 1 USDC*: posting with no CSD shows the three ways to g
 | `makeInvites(net, key, { topic, count, each })` | split `each` CSD into `count` invites (up to 10) off a key you hold, and list them under `topic` in the same transaction |
 | `openInvites(net, topic)` | the invites listed under `topic` that still hold CSD (Commonplace's `cp.invites` too) |
 | `welcome(net, me, topic)` | once per browser: if this writing key has never held CSD, take one of those invites onto it |
+| `liveDoors(net, { most?, also? })` | the doors that have a live channel: the node you read from and those announced on the network, each asked |
+| `live(topic, { doors, key?, grant?, check? })` | a topic's live channel: `say(text)` (up to 256 bytes; resolves to how many doors took it), `listen(heard)` (returns a way to stop), `close()`. Without `key` it only listens |
 | `newKey()` | a fresh private key (hex) |
 | `keySigner(net, privateKey)` | sign with a key you hold |
 | `cairnSigner()` | sign with [Cairn Wallet](https://cairn-substrate.com), approving each record in its window |

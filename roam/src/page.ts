@@ -8,7 +8,8 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { connect, writingKey, keyFromPrivate, hexToBytes } from "../../kit/src/index";
+import { connect, writingKey, keyFromPrivate, hexToBytes, live, liveDoors, type Live } from "../../kit/src/index";
+import { HERE, tellHere, readHere, mastered, type Stance } from "./here";
 import { saveCopy } from "../../games/keepsafe";
 import { makeWriter, welcomeNew, HANDLED, FREE_STARTS } from "../../games/writing";
 import * as S from "./sim";
@@ -301,7 +302,7 @@ const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number; sign?: number; stone?: number; sight?: string };
+type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; live?: boolean; board?: number; sign?: number; stone?: number; sight?: string };
 // Everything under the pointer, nearest first: whatever a line from the eye through that spot passes
 // through, down to the ground. A creature within a finger's width of the spot comes before anything
 // else, so one standing among the trees can always be got at (`reach`: how near, on the screen).
@@ -330,7 +331,7 @@ function thingAt(h: THREE.Intersection): Thing | null {
     if (h.object.userData.camp !== undefined) return { id: null, tx: -1, ty: -1, board: h.object.userData.camp };
     let o: THREE.Object3D | null = h.object;
     while (o && o.userData.foe === undefined && o.userData.other === undefined && o.parent) o = o.parent;
-    if (o?.userData.other !== undefined) return { id: null, tx: -1, ty: -1, who: o.userData.other, echo: o.userData.echo };
+    if (o?.userData.other !== undefined) return { id: null, tx: -1, ty: -1, who: o.userData.other, echo: o.userData.echo, live: !!o.userData.live };
     if (o?.userData.foe !== undefined) return s.foes[o.userData.foe].dead ? null : { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 };
     if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); return s.treeBack[i] <= s.tick ? { id: S.idOf.tree(s, i), tx: 0, ty: 0 } : null; }
     if (h.object.name === "herbs" && h.instanceId !== undefined) return { id: S.idOf.herb(s, h.instanceId), tx: 0, ty: 0 };
@@ -404,7 +405,7 @@ function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
 const TREES = { oak: "oak", pine: "pine", birch: "birch", gold: "golden tree", red: "red maple" }, FOES = { slime: "A slime. Slow and soft, and it never starts a fight.", wolf: "A wolf. Quick, and it bites. Better met with a real blade and something on your back.", bear: "A bear. Best left alone until you're well kitted out." };
 function what(a: Picked): { verb: string; name: string; look: string } {
   const ss = s!, w = S.theWorld();
-  if (a.who) return { verb: "See", name: pretty(a.who), look: a.echo ? `${pretty(a.who)}'s last journey, playing over.` : `${pretty(a.who)}, resting by the fire.` };
+  if (a.who) return { verb: "See", name: pretty(a.who), look: a.live ? `${pretty(a.who)}, here on the island right now.` : a.echo ? `${pretty(a.who)}'s last journey, playing over.` : `${pretty(a.who)}, resting by the fire.` };
   if (a.sight === "stag") return { verb: "Look at", name: "the white stag", look: "A white stag. It knows you're there, and doesn't mind. Whoever else is on the island is seeing it too." };
   if (a.sight === "whale") return { verb: "Look at", name: "the whale", look: "A whale, out past the shallows. It blows, rolls, and goes under again." };
   if (a.stone !== undefined) return { verb: "Read", name: "the standing stone", look: stoneSays(flora.keeps[a.stone]) };
@@ -562,7 +563,7 @@ async function open() {
   await wait(1200);
   await begin();
   await done();
-  playing = true; hud();
+  playing = true; hud(); goLive();
   // someone who's only just arrived: here you are, and you can be whoever you like
   if (firstJourney && !get(lookedSlot, 0) && s && S.atCamp(s) >= 0) openLooks(true);
 }
@@ -697,11 +698,54 @@ function toast(text: string, over = "", under = "") {
 function place(name: string) { const el = $("place"); el.innerHTML = `<b>${name}</b>`; el.classList.remove("on"); void el.offsetWidth; el.classList.add("on"); }
 let wasAt = -2;
 
+// ── who else is here right now (here.ts): said through the doors' live channel, and drawn from it. ──
+// Each traveller says where they stand about once a second while they're walking and every few seconds
+// while they're not; what's heard from others is handed to the figures (others.ts). It's tried once the
+// island is open, and again now and then if no door answers. Nothing here is waited for by anything.
+const rested = new Set<string>();   // who's rested on the island before, as its saves say
+let hereCh: Live | null = null, hereAt = 0, hereWas = "", hereBegan = 0, hereTold = false;
+const arrived: string[] = [], toldHere = new Map<string, number>();
+async function goLive() {
+  if (hereCh) return;
+  try {
+    // (?live=<address>: a live channel to use besides those the network knows of, for trying things out)
+    const doors = await liveDoors(net, { also: param.get("live") ? [param.get("live")!] : [] });
+    if (!doors.length) { setTimeout(goLive, 10 * 60_000); return; }
+    // (a key Doorway holds can't sign here yet: through Doorway you see who's about, and aren't seen)
+    hereCh = live(HERE, { doors, key: me.doorway ? undefined : keyFromPrivate(hexToBytes(me.backup())) });
+    hereBegan = performance.now();
+    hereCh.listen(said => {
+      const now = Date.now();
+      for (const m of said) {
+        if (m.from === mine) continue;
+        const h = readHere(m.text);
+        if (h && others.hear(m.from, m.at, h, now, rested.has(m.from)) && now - (toldHere.get(m.from) ?? 0) > 600_000) { toldHere.set(m.from, now); arrived.push(m.from); }
+      }
+    });
+  } catch (e) { console.error(e); }
+}
+// a line when someone comes onto the island: whoever was already here when you came, in one; after that, each as they come
+function sayArrived(now: number) {
+  if (!arrived.length || now - hereBegan < 5000 || !playing) return;
+  if (!hereTold) { hereTold = true; const n = arrived.length; heard.push([n === 1 ? `${pretty(arrived[0])} is on the island right now` : `${n} others are on the island right now`, "people"]); arrived.length = 0; return; }
+  heard.push([`${pretty(arrived.shift()!)} has come onto the island`, "people"]); arrived.length = Math.min(arrived.length, 3);
+}
+// where you are, for whoever else is here
+function sayHere(ss: S.Session, p: THREE.Vector3, moving: boolean, camp: number, now: number) {
+  if (!hereCh?.speaks || !(playing || saving)) return;
+  const st: Stance = dead ? "d" : moving ? "w" : clock - doing.pickAt < 0.6 ? "p" : doing.action === "chop" ? "c" : doing.action === "mine" ? "m" : doing.action === "fish" ? "f" : doing.action === "fight" ? "x" : camp >= 0 && !dressing && !ss.task ? "s" : "i";
+  if (now - hereAt < 350 || (st === hereWas && now - hereAt < (st === "w" ? 900 : 3000))) return;
+  hereAt = now; hereWas = st;
+  const h = Math.atan2(Math.sin(doing.heading), Math.cos(doing.heading));
+  hereCh.say(tellHere({ x: p.x, z: p.z, h, st, gear: ss.you.gear, hat: ss.you.hat, rare: ss.you.rare ?? 0, mast: mastered(ss.you.xp), look: lookCode() })).catch(() => {});
+}
+
 // ── everyone else: who's rested here, how far they've come, what they've pinned up ──
 let isle: Island | null = null, isleWhole = false, isleBusy = false, isleAt = 0, noteNext = "", tab: "people" | "notes" = "people";
 function takeIsland(next: Island, whole: boolean) {
   if (whole && isle && isleWhole) tell(isle, next);
   isle = next; isleWhole ||= whole;
+  rested.clear(); for (const t of next.travellers) if (t.sure) rested.add(t.addr);
   if (isleWhole) flora.setNamed(flora.keeps.map(k => cutOn(k, next.memory)?.addr ?? null));
   const them = next.travellers.filter(t => t.addr !== mine);
   others.set(them); camps.setNotes(CAMP_NAMES.map((_, i) => next.notes.filter(n => n.camp === i).length)); syncCamps();
@@ -822,7 +866,7 @@ function drawIsland() {
   const el = $("isle"), here = !!s && playing && S.atCamp(s) >= 0;
   if (!isle) { el.innerHTML = `<p class="quiet">Looking over the island</p>`; return; }
   if (tab === "people") {
-    el.innerHTML = isle.travellers.map((t, i) => `<button type="button" class="trav${t.addr === mine ? " me" : ""}" data-who="${t.addr}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(t.addr).getStyle()}"></i><span class="nm"><b>${esc(pretty(t.addr))}${t.addr === mine ? " <em>you</em>" : ""}</b><small>${t.days === 1 ? "1 day" : `${t.days} days`}. ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></span><span class="lv">${lv(t.you)}</span><b class="tot">${totalLevel(t.you)}</b></button>`).join("")
+    el.innerHTML = isle.travellers.map((t, i) => `<button type="button" class="trav${t.addr === mine ? " me" : ""}" data-who="${t.addr}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(t.addr).getStyle()}"></i><span class="nm"><b>${esc(pretty(t.addr))}${t.addr === mine ? " <em>you</em>" : others.isHere(t.addr) ? " <em>here now</em>" : ""}</b><small>${t.days === 1 ? "1 day" : `${t.days} days`}. ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></span><span class="lv">${lv(t.you)}</span><b class="tot">${totalLevel(t.you)}</b></button>`).join("")
       + (isle.travellers.some(t => t.addr === mine) ? "" : `<p class="quiet">${isle.travellers.length ? "Rest at a fire and you'll be here too." : "Nobody has rested here yet. Rest at a fire and you'll be the first."}</p>`);
   } else {
     el.innerHTML = `<button type="button" class="leave" id="leave"${here ? "" : " disabled"}>${IC.pen}${here ? "Leave a note here" : "Leave a note at any fire"}</button>`
@@ -832,11 +876,13 @@ function drawIsland() {
 }
 function openIsland(t: "people" | "notes") { tab = t; $("who").hidden = true; $("island").hidden = false; drawIsland(); }
 function showWho(addr: string, echo = false) {
-  const t = isle?.travellers.find(x => x.addr === addr); if (!t) return;
+  const t = isle?.travellers.find(x => x.addr === addr), about = addr !== mine && others.isHere(addr);
+  // (someone who's here and hasn't rested anywhere yet: there's nothing known of them but that)
+  if (!t) { if (about) heard.push([`${pretty(addr)} has only just come to the island`, null]); return; }
   const note = isle!.notes.find(n => n.by === addr && !n.pending);
   ($("whodot") as HTMLElement).style.background = capeOf(addr).getStyle(); setText($("whoname"), pretty(addr));
   $("wholv").innerHTML = `<b>${totalLevel(t.you)}</b>${lv(t.you)}`;
-  setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
+  setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : about ? `On the island right now. Last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
   const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? "", ...raresOf(t.you.rare ?? 0, t.nth)].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
   setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has brought ${gave} to build the camps.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
   const stones = isleWhole ? firstsOf(addr, isle!.memory).length : 0;
@@ -984,6 +1030,7 @@ function frame(now: number) {
     if (dressing && !moving) doing.heading = dressFace;
     // fishing: a float out on the rings, nodding
     const out = ss.task?.kind === "fish" && doing.action === "fish"; bobber.visible = out; if (out) { const q = flora.spotAt(ss.task!.id); bobber.position.set(q.x, 0.06 + Math.sin(clock * 2.3) * 0.025 - (doing.beat > 0.9 ? 0.06 : 0), q.z); }
+    sayHere(ss, p, moving, camp, now); sayArrived(now);
     you.animate(doing, clock, dt, () => { if (!playing) return; const sand = kindAt(p.x, p.z) === S.T.Sand; audio.step(sand); fx.bits(p.clone().setY(p.y + 0.05), { n: 2, colors: sand ? ["#e2cb93", "#cdb680"] : ["#9db86a", "#8a7a55"], speed: 0.5, up: 0.5, size: 0.1, life: 0.45, gravity: 1.5 }); });
     // them
     const safe = doing.resting; let fighting = 0;
