@@ -41,3 +41,10 @@ export function friendlyName(addr: string): string {
   // from the address's last bytes, which are as random as any
   return `${ADJ[parseInt(h.slice(-4, -2), 16) % ADJ.length]}-${NOUN[parseInt(h.slice(-2), 16) % NOUN.length]}`;
 }
+
+// whether a chosen name reads like an everyday one ("amber-heron"): an app showing chosen names next
+// to everyday ones can leave these out, so nobody can take someone else's two words
+export function looksFriendly(name: string): boolean {
+  const [a, b, ...rest] = name.toLowerCase().split("-");
+  return !rest.length && ADJ.includes(a) && NOUN.includes(b ?? "");
+}

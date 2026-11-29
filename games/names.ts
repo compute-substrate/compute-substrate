@@ -1,0 +1,56 @@
+// Chosen names. Someone who has a name on the network (got in Doorway) is shown by it everywhere in
+// Fathom, instead of the two words their key makes. Read the same way as everything else here: the
+// network's own name records, from the node, replayed by the names' own rules (Cairn's), each address
+// shown by the one name those rules make its own. Nothing to set up in Fathom: get a name, and it
+// shows. A name that reads like someone's two words ("amber-heron") is left out, so nobody can take
+// another player's.
+import { resolve, pickPrimaryName, ACTIVATION_HEIGHT } from "@inversealtruism/cairnx-core";
+import { eventOf, parseTx, hex } from "../app/resolver/src/main";
+import { friendlyName, looksFriendly } from "../kit/src/index";
+
+const DOMAIN = "cairnx:v1", SPAN = 2000, SETTLED = 30;
+let named = new Map<string, string>();
+const KEY = (node: string) => `fathom.names.${node}`;
+try { named = new Map(Object.entries(JSON.parse(localStorage.getItem("fathom.names.shown") ?? "{}"))); } catch {}
+
+// someone's name: their chosen one if they have one, else their two words
+export const nameOf = (a: string) => named.get(a.toLowerCase()) ?? friendlyName(a);
+export const chose = (a: string) => named.has(a.toLowerCase());
+
+// every name record, kept (those settled) so later visits only read what's new
+const memo = new Map<string, Promise<boolean>>();
+export function loadNames(node: string, tip: number): Promise<boolean> {
+  const k = `${node}|${tip}`;
+  if (!memo.has(k)) memo.set(k, load(node, tip).catch(() => false));
+  return memo.get(k)!;
+}
+async function load(node: string, tip: number): Promise<boolean> {
+  let kept: { to: number; events: any[] } = { to: ACTIVATION_HEIGHT - 1, events: [] };
+  try { const j = JSON.parse(localStorage.getItem(KEY(node)) ?? "null"); if (j && Array.isArray(j.events)) kept = j; } catch {}
+  const froms: number[] = [];
+  for (let from = kept.to + 1; from <= tip; from += SPAN) froms.push(from);
+  const fresh: any[] = [];
+  for (let i = 0; i < froms.length; i += 6) {
+    const parts = await Promise.all(froms.slice(i, i + 6).map(async from => {
+      const r = await fetch(`${node}/events/${encodeURIComponent(DOMAIN)}/${from}/${SPAN}`, { signal: AbortSignal.timeout(60_000) });
+      const j = r.ok ? await r.json() : null;
+      if (!j?.ok) throw new Error("no names");
+      return (j.events as any[]).map(e => { try { return eventOf(e.txid, parseTx(hex(e.tx_raw)), e.height, e.pos); } catch { return null; } }).filter(Boolean);
+    }));
+    for (const p of parts) fresh.push(...p);
+  }
+  const all = [...kept.events, ...fresh];
+  const settled = tip - SETTLED;
+  try { localStorage.setItem(KEY(node), JSON.stringify({ to: Math.max(kept.to, settled), events: all.filter(e => e.height <= settled) })); } catch {}
+  const st = resolve(all, tip), names = Object.values(st.names) as any[];
+  const owners = new Set(names.map(n => String(n.owner ?? "").toLowerCase()));
+  const next = new Map<string, string>();
+  for (const a of owners) {
+    const n = a && pickPrimaryName(names.filter(x => !x.pending && !looksFriendly(x.name)), a);
+    if (n) next.set(a, n);
+  }
+  const changed = next.size !== named.size || [...next].some(([a, n]) => named.get(a) !== n);
+  named = next;
+  try { localStorage.setItem("fathom.names.shown", JSON.stringify(Object.fromEntries(next))); } catch {}
+  return changed;
+}

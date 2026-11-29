@@ -3,7 +3,8 @@
 // leave your name where you fell (a post). Anyone can replay the moves, so every relic belongs to
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
 import { blockReader } from "../../games/blocks";
-import { connect, writingKey, friendlyName } from "../../kit/src/index";
+import { connect, writingKey } from "../../kit/src/index";
+import { nameOf, loadNames } from "../../games/names";
 import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, rarityOf, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
@@ -21,7 +22,7 @@ const net = connect({ node: new URLSearchParams(location.search).get("node") ?? 
 // one key for both games: on the same site, you're the same person at the water and down below
 const me = await writingKey("stillwater-lamplight");
 const mine = me.address.toLowerCase();
-const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : friendlyName(a);
+const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : nameOf(a);
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const list = (xs: string[]) => xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 const the = (id: string) => isBottom(id) ? `the ${relicName(id)}` : relicName(id);
@@ -50,6 +51,8 @@ async function refresh() {
   try {
     W = await loadWorld(net as any, block, "lamplight");
     tip = W.tip; gos = W.gos; ends = W.ends; hist = W.deep;
+    // chosen names (got in Doorway): once read, everyone is shown by theirs
+    loadNames(net.node, tip).then(changed => { if (changed) { ghostLabels.forEach(el => el.remove()); ghostLabels.clear(); refresh(); } });
     banner($("news"), W.messages, tip, a => who(a));
     $("sleepsign").hidden = W.eventNow !== "sleep";
     scene.setLook(W.look(mine), mine);

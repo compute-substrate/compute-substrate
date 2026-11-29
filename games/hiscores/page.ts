@@ -2,6 +2,7 @@
 // Lamplight, and the totals across both. Every rank is arithmetic anyone can redo from the records.
 import { blockReader } from "../blocks";
 import { connect, writingKey, friendlyName } from "../../kit/src/index";
+import { nameOf, loadNames, chose } from "../names";
 import * as R from "../../coast/src/rules";
 import { rarity, type Catch } from "../../coast/src/fish";
 import { fishImage } from "../../coast/src/fishart";
@@ -13,10 +14,12 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined });
 const me = await writingKey("stillwater-lamplight"), mine = me.address.toLowerCase();
-const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : friendlyName(a);
+const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : nameOf(a);
 const Who = (a?: string) => { const w = who(a); return w[0].toUpperCase() + w.slice(1); };
 // someone's page is at #p-their-name (their friendly name, not their key)
-const slug = (a: string) => `p-${friendlyName(a).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+const slug = (a: string) => `p-${nameOf(a).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+// an older link, by someone's two words, still finds them after they get a name
+const oldSlug = (a: string) => `p-${friendlyName(a).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 const link = (a?: string) => a ? `<a class="who" href="#${slug(a)}">${esc(Who(a))}</a>` : "someone";
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -113,7 +116,7 @@ void EMPTY;
 function player(t: string) {
   const C = W!.coast, h = W!.deep, tip = W!.tip;
   const everyone = [...new Set([...C.fishers, ...C.choppers, ...C.cooks, ...h.returns.map(r => r.by), ...h.falls.map(f => f.by)])];
-  const a = everyone.find(x => slug(x) === t) ?? (slug(mine) === t ? mine : null);
+  const a = everyone.find(x => slug(x) === t) ?? everyone.find(x => oldSlug(x) === t) ?? (slug(mine) === t || oldSlug(mine) === t ? mine : null);
   $("which").textContent = "";
   if (!a) { $("tabview").innerHTML = `<p class="empty">Nobody by that name has been here yet. <a class="who" href="#overall">Back to the hiscores</a></p>`; return; }
   const look = W!.look(a), skills = [["Fishing", C.xpOf(a, tip)], ["Woodcutting", C.wcXpOf(a, tip)], ["Cooking", C.cookXpOf(a, tip)]] as [string, number][];
@@ -127,7 +130,7 @@ function player(t: string) {
   const wear = Object.values(look.wear).map(p => p!.cape ? `the ${p!.name}` : `the ${p!.name}`);
   $("tabview").innerHTML = `<div class="person">
     <div class="who-top"><canvas id="portrait" width="13" height="18" aria-label="${esc(Who(a))}"></canvas>
-      <div><h2>${esc(Who(a))}</h2><p class="muted">Total level ${total}${deepest ? `. Deepest: floor ${deepest}` : ""}${mineRelics.length ? `. ${mineRelics.length} relic${mineRelics.length === 1 ? "" : "s"} brought up` : ""}.</p>${wear.length ? `<p>Wearing ${esc(wear.length > 1 ? `${wear.slice(0, -1).join(", ")} and ${wear[wear.length - 1]}` : wear[0])}.</p>` : ""}</div></div>
+      <div><h2>${esc(Who(a))}</h2><p class="muted">Total level ${total}${deepest ? `. Deepest: floor ${deepest}` : ""}${mineRelics.length ? `. ${mineRelics.length} relic${mineRelics.length === 1 ? "" : "s"} brought up` : ""}.</p>${wear.length ? `<p>Wearing ${esc(wear.length > 1 ? `${wear.slice(0, -1).join(", ")} and ${wear[wear.length - 1]}` : wear[0])}.</p>` : ""}${a === mine && !chose(mine) ? `<p class="muted namehint">Others see you as ${esc(friendlyName(mine))}. ${me.doorway ? "Get a name of your own in Doorway" : `Want a name of your own? Bring yourself into <a href="https://doorway.place" target="_blank" rel="noopener">Doorway</a> and get one there`}, and it shows here by itself.</p>` : ""}</div></div>
     <div class="cols">
       <section><h3>Skills</h3><table><tbody>${skills.map(([n, x]) => `<tr><td class="l">${n}</td><td class="lvlcell">${R.levelFor(x)}</td><td>${num(x)} xp</td></tr>`).join("")}</tbody></table></section>
       <section><h3>The deep</h3><table><tbody><tr><td class="l">Deepest</td><td>${deepest ? `floor ${deepest}` : "Not yet"}</td></tr><tr><td class="l">Runs</td><td>${ups.length + falls.length}</td></tr><tr><td class="l">Back up</td><td>${ups.length}</td></tr><tr><td class="l">Deaths</td><td>${falls.length}</td></tr></tbody></table></section>
@@ -144,7 +147,7 @@ function player(t: string) {
 }
 
 async function refresh() {
-  try { W = await loadWorld(net as any, block); draw(); }
+  try { W = await loadWorld(net as any, block); draw(); loadNames(net.node, W.tip).then(changed => { if (changed) { $("me").setAttribute("href", `#${slug(mine)}`); draw(); } }); }
   catch (e) { console.error(e); if (!W) $("tabview").innerHTML = `<p class="empty">Couldn't reach the network just now. It tries again by itself.</p>`; }
 }
 draw();

@@ -3,7 +3,8 @@
 // haul: keep what's worth keeping, and it's yours for good, numbered and checked by anyone
 // (src/rules.ts). Drawn as a small pixel scene of where you are (src/scene.ts).
 import { blockReader } from "../../games/blocks";
-import { connect, writingKey, friendlyName } from "../../kit/src/index";
+import { connect, writingKey } from "../../kit/src/index";
+import { nameOf, loadNames } from "../../games/names";
 import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN, type TreeKind } from "./world";
 import { TORCH_LOGS } from "../../deep/src/dungeon";
 import { rarity, type Catch } from "./fish";
@@ -24,7 +25,7 @@ const net = connect({ node: new URLSearchParams(location.search).get("node") ?? 
 // one key for both games: on the same site, you're the same person at the water and down below
 const me = await writingKey("stillwater-lamplight");
 const mine = me.address.toLowerCase();
-const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : friendlyName(a);
+const who = (a?: string) => !a ? "someone" : a.toLowerCase() === mine ? "you" : nameOf(a);
 const Who = (a?: string) => { const w = who(a); return w[0].toUpperCase() + w.slice(1); };
 const cm = (n: number) => n >= 100 ? `${(n / 100).toFixed(2)} m` : `${n.toFixed(1)} cm`;
 const a = (n: string) => n === "driftwood" ? n : (/^[aeiou]/.test(n) ? "an " : "a ") + n;
@@ -57,6 +58,8 @@ async function refresh() {
     W = await loadWorld(net as any, block, "stillwater");
     tip = W.tip; sitRecs = W.sits; chopRecs = W.chops; keepRecs = W.keeps; sayRecs = W.says.filter(r => r.author && R.parseSay(r.text));
     C = W.coast;
+    // chosen names (got in Doorway): once read, everyone is shown by theirs
+    loadNames(net.node, tip).then(changed => { if (changed) refresh(); });
     banner($("news"), W.messages, tip, a => who(a));
     $("shoal").hidden = W.eventNow !== "shoal";
     await update(); drawTalk(); celebrate();
@@ -185,7 +188,7 @@ async function update() {
     const many = (W?.deep.ages.length ?? 1) > 1;
     const pieces = Object.values(l?.wear ?? {}).map(p => p!.cape || p!.id.startsWith("hat:") ? `the ${p!.name}` : (() => { const c = copiesOf(p!.name); return `${c === 1 ? "the" : a(p!.name).split(" ")[0]} ${p!.name}${c === 1 ? ", the only one" : `, one of ${c}`}${many ? `, from the ${ordinalWord(ageOfId(p!.id))} deep` : ""}`; })());
     const wearing = pieces.length ? ` Wearing ${pieces.length > 1 ? `${pieces.slice(0, -1).join("; ")} and ${pieces[pieces.length - 1]}` : pieces[0]}.` : "";
-    bar(`look${k}`, `<div class="text"><b>${esc(Who(k))}.</b> <span>Total level ${total}.${esc(wearing)}</span></div><a class="quietlink" href="../hiscores/#p-${friendlyName(k).toLowerCase().replace(/[^a-z0-9]+/g, "-")}">Their page</a><button class="quiet" id="lookdone">Close</button>`);
+    bar(`look${k}`, `<div class="text"><b>${esc(Who(k))}.</b> <span>Total level ${total}.${esc(wearing)}</span></div><a class="quietlink" href="../hiscores/#p-${nameOf(k).toLowerCase().replace(/[^a-z0-9]+/g, "-")}">Their page</a><button class="quiet" id="lookdone">Close</button>`);
     $("lookdone").onclick = () => { inspecting = null; update(); };
     return;
   }
