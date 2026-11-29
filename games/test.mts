@@ -29,5 +29,24 @@ const old = await readAll({ ...net, node: "http://other" }, "t", tip);
 ok(old.length > 0 && old.length <= 500, "a node that doesn't page: the newest page, and no loop");
 const talk = await readAll(net, "talk", tip, 60);
 ok(talk.length <= 60, "just the newest, when that's all that's wanted");
+
+// chosen names: an address is shown by a name it owns
+{
+  const { chosenNames } = await import("./chosen.ts");
+  const before = (a: any, b: any) => a.effectiveHeight < b.effectiveHeight || (a.effectiveHeight === b.effectiveHeight && a.claimId < b.claimId);
+  const A = "0x" + "a1".repeat(20), B = "0x" + "b2".repeat(20), C = "0x" + "c3".repeat(20);
+  const names = [
+    { name: "ada", owner: A, claimId: "02", effectiveHeight: 50, locked: false },                       // got in Doorway: owned, pointed nowhere
+    { name: "ada2", owner: A, claimId: "01", effectiveHeight: 90, locked: false },                      // a later one of hers
+    { name: "bee", owner: B, claimId: "03", effectiveHeight: 10, locked: false, addr: B },              // pointed at its owner
+    { name: "notyours", owner: B, claimId: "04", effectiveHeight: 5, locked: false, addr: C },          // B's name pointed at C: not C's name, and not B's either
+    { name: "amber-heron", owner: C, claimId: "05", effectiveHeight: 1, locked: false },                // reads like someone's two words
+    { name: "gone", owner: C, claimId: "06", effectiveHeight: 2, locked: false, expired: true },
+    { name: "soon", owner: C, claimId: "07", effectiveHeight: 3, locked: false, pending: true },
+  ];
+  const got = chosenNames(names, before);
+  ok(got.get(A) === "ada", "a name got in Doorway (owned, pointed nowhere) is the one its owner is shown by, the earliest if there are several");
+  ok(got.get(B) === "bee" && !got.has(C), "a name pointed at someone else isn't theirs; lapsed, unfinished and look-alike names aren't shown");
+}
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all games checks passed");

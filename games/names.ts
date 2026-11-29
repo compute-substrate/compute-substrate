@@ -4,9 +4,10 @@
 // shown by the one name those rules make its own. Nothing to set up in Fathom: get a name, and it
 // shows. A name that reads like someone's two words ("amber-heron") is left out, so nobody can take
 // another player's.
-import { resolve, pickPrimaryName, ACTIVATION_HEIGHT } from "@inversealtruism/cairnx-core";
+import { resolve, primaryRankBefore, ACTIVATION_HEIGHT } from "@inversealtruism/cairnx-core";
 import { eventOf, parseTx, hex } from "../app/resolver/src/main";
-import { friendlyName, looksFriendly } from "../kit/src/index";
+import { friendlyName } from "../kit/src/index";
+import { chosenNames } from "./chosen";
 
 const DOMAIN = "cairnx:v1", SPAN = 2000, SETTLED = 30;
 let named = new Map<string, string>();
@@ -42,13 +43,9 @@ async function load(node: string, tip: number): Promise<boolean> {
   const all = [...kept.events, ...fresh];
   const settled = tip - SETTLED;
   try { localStorage.setItem(KEY(node), JSON.stringify({ to: Math.max(kept.to, settled), events: all.filter(e => e.height <= settled) })); } catch {}
-  const st = resolve(all, tip), names = Object.values(st.names) as any[];
-  const owners = new Set(names.map(n => String(n.owner ?? "").toLowerCase()));
-  const next = new Map<string, string>();
-  for (const a of owners) {
-    const n = a && pickPrimaryName(names.filter(x => !x.pending && !looksFriendly(x.name)), a);
-    if (n) next.set(a, n);
-  }
+  // (not the names' own "primary name" pick: that wants a name pointed at its owner by a record of its
+  // own, which getting a name in Doorway doesn't write, so nobody's name ever showed)
+  const next = chosenNames(Object.values(resolve(all, tip).names) as any[], primaryRankBefore);
   const changed = next.size !== named.size || [...next].some(([a, n]) => named.get(a) !== n);
   named = next;
   try { localStorage.setItem("fathom.names.shown", JSON.stringify(Object.fromEntries(next))); } catch {}
