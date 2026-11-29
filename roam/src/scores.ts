@@ -26,7 +26,7 @@ const slug = (a: string) => slugOf(pretty(a));
 function one(list: Traveller[]) {
   const h = location.hash.slice(1).toLowerCase(), t = list.find(x => slug(x.addr) === h) ?? list.find(x => slugOf(friendlyName(x.addr)) === h), el = $("one");
   $("all").hidden = !!t; el.hidden = !t; document.title = t ? `${pretty(t.addr)} on Fathom` : "Fathom hiscores"; if (!t) return;
-  const rank = [...list].sort(SORTS.levels).indexOf(t) + 1, kit = [...S.GEAR.map((g, k) => g.steps[t.you.gear[k]]), t.you.hat ? `The winter hat of ${t.you.hat}` : ""].filter(Boolean);
+  const rank = [...list].sort(SORTS.levels).indexOf(t) + 1, kit = [...S.GEAR.map((g, k) => g.steps[t.you.gear[k]]), t.you.hat ? `Winter hat of ${t.you.hat}` : ""].filter(Boolean);
   const notes = isle!.notes.filter(n => n.by === t.addr && !n.pending), gave = t.you.gave.map((n, c) => n ? `${S.CAMP_NAMES[c]} ${n.toLocaleString("en")}` : "").filter(Boolean);
   el.innerHTML = `<a class="back" href="#">All travellers</a><h2><i style="background:${colour(t.addr)}"></i>${esc(pretty(t.addr))}</h2>
     <p class="lead">Total level <b>${totalLevel(t.you)}</b>, ${rank === 1 ? "first" : `${rank}${["th", "st", "nd", "rd"][rank % 10 < 4 && (rank % 100 < 11 || rank % 100 > 13) ? rank % 10 : 0]}`} of ${list.length}. Rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}; last at ${S.CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.</p>
