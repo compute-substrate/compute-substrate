@@ -2,72 +2,96 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Roam</title>
-<meta name="description" content="A prototype: a real-time game that saves to the network at campfires, with no server.">
+<meta name="description" content="An island in 3D you play by tapping, saved to the network at campfires. No server.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-  :root { --bg: #0e1418; --card: #151f25; --line: #26343c; --ink: #eef1ec; --muted: #93a3a6; --gold: #e8c26a; --ember: #f3a33c; color-scheme: dark; }
+  :root { --ink: #f4efe6; --muted: #c4bcae; --ember: #f3a33c; --gold: #f0c56a; --glass: rgba(14,18,22,.58); --edge: rgba(255,240,220,.12); color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
-  .wrap { max-width: 1100px; margin: 0 auto; padding: 18px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); }
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-  header h1 { margin: 0; font: 700 26px Georgia, serif; }
-  header p { margin: 0; color: var(--muted); font-size: 14px; }
-  .stage { position: relative; height: min(72vh, 680px); min-height: 380px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #16384f; touch-action: none; user-select: none; -webkit-user-select: none; }
-  #world { width: 100%; height: 100%; display: block; cursor: pointer; }
-  #hud { position: absolute; left: 10px; top: 10px; display: grid; gap: 6px; pointer-events: none; padding: 9px 10px; background: rgba(12,16,20,.72); border: 1px solid rgba(255,255,255,.08); border-radius: 10px; backdrop-filter: blur(4px); min-width: 186px; }
-  .hp { position: relative; height: 14px; background: #3a1d1a; border-radius: 4px; overflow: hidden; }
-  .hp i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(#e8604a, #b8382a); transition: width .2s; }
-  .hp span { position: absolute; inset: 0; text-align: center; font: 600 10px/14px -apple-system, sans-serif; color: #fff; text-shadow: 0 1px 1px #000; }
-  .skills { display: grid; gap: 4px; }
-  .skill { display: grid; grid-template-columns: 24px 1fr; grid-template-rows: auto 3px; column-gap: 7px; align-items: center; font-size: 12px; }
-  .skill b { grid-row: span 2; font: 700 15px Georgia, serif; color: var(--gold); text-align: center; }
-  .skill span { color: #d8dcd6; }
-  .skill i { display: block; height: 3px; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; } .skill u { display: block; height: 100%; background: var(--gold); }
-  .pack { display: flex; gap: 10px; font-size: 12px; color: #c9cec6; } .pack b { color: #fff; }
-  .corner { position: absolute; right: 10px; top: 10px; display: flex; gap: 8px; }
-  .corner button { background: rgba(12,16,20,.72); color: #d8dcd6; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; padding: 6px 10px; font: 13px -apple-system, sans-serif; cursor: pointer; }
-  #save { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--ember); color: #1d1208; border: 0; border-radius: 10px; padding: 12px 22px; font: 700 15px -apple-system, sans-serif; box-shadow: 0 6px 18px rgba(0,0,0,.4), 0 0 30px rgba(243,163,60,.35); cursor: pointer; }
-  #unsaved { position: absolute; left: 10px; bottom: 10px; font-size: 12px; color: #c9cec6; background: rgba(12,16,20,.6); padding: 4px 8px; border-radius: 6px; pointer-events: none; max-width: calc(100% - 20px); }
-  #loading { position: absolute; inset: 0; display: grid; place-content: center; gap: 14px; text-align: center; padding: 24px; background: radial-gradient(circle at 50% 45%, #1c2a33, #0a0f12 70%); z-index: 5; }
-  #loading[hidden], #save[hidden] { display: none; }
-  #loading h2 { margin: 0; font: 700 28px Georgia, serif; letter-spacing: .02em; }
-  #loading p { margin: 0 auto; color: var(--muted); max-width: 46ch; font-size: 14px; min-height: 3em; }
-  #loadbar { width: min(320px, 70vw); height: 6px; margin: 0 auto; background: rgba(255,255,255,.08); border-radius: 3px; overflow: hidden; }
-  #loadbar i { display: block; width: 0; height: 100%; background: linear-gradient(90deg, #f3a33c, #ffd27a); }
-  .below { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; margin-top: 16px; }
-  .below h3 { margin: 0 0 6px; font: 600 11px Georgia, serif; letter-spacing: .18em; text-transform: uppercase; color: var(--gold); }
-  .below p, .below li { font-size: 14px; color: #c9cec6; }
-  .below ul { margin: 0; padding-left: 18px; } .muted { color: var(--muted); }
-  #reset { background: none; border: 0; color: var(--muted); text-decoration: underline; font: 13px -apple-system, sans-serif; padding: 0; cursor: pointer; margin-top: 8px; }
-  kbd { font: 12px ui-monospace, monospace; background: #222c33; border: 1px solid #34424b; border-radius: 4px; padding: 0 5px; }
-  @media (max-width: 700px) { .below { grid-template-columns: 1fr; } #hud { min-width: 0; padding: 7px 8px; } .skill { font-size: 11px; } header h1 { font-size: 22px; } }
+  html, body { margin: 0; height: 100%; background: #0b0f12; color: var(--ink); font: 15px/1.45 Inter, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  #floats { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .float { position: absolute; left: 0; top: 0; font: 700 20px Inter, sans-serif; text-shadow: 0 2px 6px rgba(0,0,0,.65), 0 0 2px #000; white-space: nowrap; will-change: transform; }
+  .float.hit { color: #fff; } .float.miss { color: #c9d1d8; font-size: 13px; font-weight: 600; } .float.hurt { color: #ff7a63; }
+  .float.log { color: var(--gold); font-size: 14px; } .float.herb { color: #d9b2ff; font-size: 14px; } .float.loot { color: var(--gold); font-size: 14px; }
+  .float.level { color: #a8ecff; font: 700 26px "Cormorant Garamond", Georgia, serif; letter-spacing: .02em; } .float.rest { color: #b6f0a8; font-size: 14px; }
+  .float.fallen { color: #ffb3a3; font: 700 24px "Cormorant Garamond", Georgia, serif; }
+  /* the HUD */
+  #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .8s; }
+  #hud.away { opacity: 0; }
+  #hudbox { position: absolute; left: max(14px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top)); width: 200px; padding: 11px 12px 10px; border-radius: 14px; background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(10px) saturate(1.2); -webkit-backdrop-filter: blur(10px) saturate(1.2); display: grid; gap: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .hp { position: relative; height: 15px; border-radius: 8px; background: rgba(90,20,18,.6); overflow: hidden; }
+  .hp i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(180deg, #ff7c62, #c8392b); transition: width .3s; border-radius: 8px; }
+  .hp span { position: absolute; inset: 0; text-align: center; font: 600 10px/15px Inter, sans-serif; text-shadow: 0 1px 2px #000; }
+  .skills { display: grid; gap: 5px; }
+  .skill { display: grid; grid-template-columns: 16px 22px 1fr; align-items: center; gap: 6px; }
+  .skill .ic { width: 16px; height: 16px; color: var(--muted); } .skill svg { width: 16px; height: 16px; display: block; }
+  .skill b { font: 700 17px "Cormorant Garamond", Georgia, serif; color: var(--gold); text-align: center; }
+  .skill i { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; } .skill u { display: block; height: 100%; background: linear-gradient(90deg, #e8b25a, #ffd88a); }
+  .pack { display: flex; gap: 10px; font-size: 12px; color: var(--muted); } .pack b { color: var(--ink); font-weight: 600; }
+  .corner { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 8px; pointer-events: auto; }
+  .corner button { background: var(--glass); color: var(--ink); border: 1px solid var(--edge); border-radius: 10px; padding: 8px 12px; font: 600 13px Inter, sans-serif; cursor: pointer; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  #unsaved { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); font-size: 12px; color: var(--muted); text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  #save { position: absolute; left: 50%; bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px)); transform: translateX(-50%); pointer-events: auto; background: linear-gradient(180deg, #ffbb55, #ee8e2c); color: #2a1606; border: 0; border-radius: 14px; padding: 14px 26px; font: 700 16px Inter, sans-serif; box-shadow: 0 10px 28px rgba(0,0,0,.4), 0 0 40px rgba(243,163,60,.45); cursor: pointer; animation: glow 2.4s ease-in-out infinite; }
+  #save[hidden] { display: none; }
+  @keyframes glow { 50% { box-shadow: 0 10px 28px rgba(0,0,0,.4), 0 0 60px rgba(243,163,60,.7); } }
+  /* the loading screen */
+  #loading { position: fixed; inset: 0; display: grid; grid-template-rows: 1fr auto; pointer-events: auto; transition: opacity .9s ease; }
+  #loading[hidden] { display: none; }
+  #loading.out { opacity: 0; }
+  #loading::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,10,14,.55) 0%, rgba(8,10,14,.05) 30%, rgba(8,10,14,.05) 55%, rgba(8,10,14,.85) 100%); }
+  .ltop { position: relative; align-self: start; text-align: center; padding-top: max(9vh, env(safe-area-inset-top)); }
+  #ltitle { margin: 0; font: 700 clamp(48px, 11vw, 96px)/1 "Cormorant Garamond", Georgia, serif; letter-spacing: .06em; text-shadow: 0 4px 30px rgba(0,0,0,.5); }
+  .ltop p { margin: 8px 0 0; color: var(--muted); font: 500 clamp(15px, 2.4vw, 19px) "Cormorant Garamond", Georgia, serif; letter-spacing: .18em; text-transform: uppercase; }
+  .lbottom { position: relative; padding: 0 max(20px, env(safe-area-inset-right)) max(34px, calc(env(safe-area-inset-bottom) + 18px)) max(20px, env(safe-area-inset-left)); display: grid; justify-items: center; gap: 14px; }
+  .hintcard { max-width: 560px; text-align: center; min-height: 3.2em; }
+  .hintcard small { display: block; color: var(--gold); font: 600 10px Inter, sans-serif; letter-spacing: .24em; text-transform: uppercase; margin-bottom: 6px; }
+  #hint { font: 500 clamp(19px, 3.2vw, 24px)/1.3 "Cormorant Garamond", Georgia, serif; opacity: 0; transform: translateY(6px); transition: opacity .6s, transform .6s; }
+  #hint.in { opacity: 1; transform: none; }
+  #bar { width: min(420px, 80vw); height: 4px; border-radius: 2px; background: rgba(255,255,255,.14); overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #f3a33c, #ffe1a0); box-shadow: 0 0 12px rgba(255,190,100,.8); transition: width .5s linear; }
+  #status { color: var(--muted); font-size: 13px; text-align: center; max-width: 520px; min-height: 1.4em; }
+  /* the panel */
+  #panel { position: fixed; right: max(14px, env(safe-area-inset-right)); top: calc(max(14px, env(safe-area-inset-top)) + 48px); width: min(380px, calc(100vw - 28px)); max-height: calc(100vh - 100px); overflow: auto; padding: 18px 18px 14px; border-radius: 16px; background: rgba(14,18,22,.88); border: 1px solid var(--edge); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  #panel[hidden] { display: none; }
+  #panel h2 { margin: 0 0 6px; font: 700 26px "Cormorant Garamond", Georgia, serif; }
+  #panel h3 { margin: 16px 0 4px; color: var(--gold); font: 600 10px Inter, sans-serif; letter-spacing: .22em; text-transform: uppercase; }
+  #panel p, #panel li { color: #d8d1c4; font-size: 14px; margin: 0 0 8px; }
+  #panel ul { margin: 0; padding-left: 18px; } #panel em { color: #ff9f8a; font-style: normal; }
+  #close { float: right; background: none; border: 0; color: var(--muted); font: 600 13px Inter, sans-serif; cursor: pointer; }
+  .muted { color: var(--muted); }
+  @media (max-width: 700px) { #hudbox { width: 168px; padding: 9px 10px; gap: 6px; } .pack { gap: 8px; font-size: 11px; } }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header><h1>Roam</h1><p>A prototype: play in real time, save at a campfire. No server.</p></header>
-  <div class="stage">
-    <canvas id="world" aria-label="The world"></canvas>
-    <div id="hud"></div>
-    <div class="corner"><button id="sound" type="button">Sound on</button></div>
-    <div id="unsaved"></div>
-    <button id="save" type="button" hidden>Rest and save</button>
-    <div id="loading" hidden><h2 id="loadtitle">Loading</h2><div id="loadbar"><i></i></div><p id="loadline"></p></div>
+<canvas id="world" tabindex="0" aria-label="The island"></canvas>
+<div id="floats"></div>
+<div id="hud" class="away">
+  <div id="hudbox"></div>
+  <div class="corner"><button id="sound" type="button">Sound on</button><button id="menu" type="button">Journal</button></div>
+  <div id="unsaved"></div>
+  <button id="save" type="button" hidden>Rest and save</button>
+</div>
+<div id="loading">
+  <div class="ltop"><h1 id="ltitle">Roam</h1><p>An island, kept by no one</p></div>
+  <div class="lbottom">
+    <div class="hintcard"><small>While you wait</small><div id="hint"></div></div>
+    <div id="bar"><i></i></div>
+    <div id="status"></div>
   </div>
-  <div class="below">
-    <section>
-      <h3>How to play</h3>
-      <p>Move with <kbd>WASD</kbd> or the arrow keys, and act on what's in front of you with <kbd>Space</kbd>. Or just tap: tap the ground to walk there, tap a creature to fight it, a tree to chop it, an herb to pick it. Fires are safe. Rest by one to heal, and save there.</p>
-      <p>Saving writes down what you did since your last save and where you ended up. Anyone can play it again to check it, which is how this works with no server. Opening the game checks every save that way. What you haven't saved stays in this browser until you do.</p>
-    </section>
-    <section>
-      <h3>Written so far</h3>
-      <ul id="saves"></ul>
-      <p class="muted">Here the records stay in this browser, and saving takes seconds. On the network it's the same records, and a couple of minutes.</p>
-      <button id="reset" type="button">Start over</button>
-    </section>
-  </div>
+</div>
+<div id="panel" hidden>
+  <button id="close" type="button">Close</button>
+  <h2>Journal</h2>
+  <h3>How to play</h3>
+  <p>Tap the ground to walk there. Tap a creature to fight it, a tree to chop it, an herb to pick it. Drag to look around, pinch or scroll to come closer. Fires are safe: rest by one to heal, and save there.</p>
+  <h3>How saving works</h3>
+  <p>Saving writes down your taps since your last save and where you ended up, as records on the network: a public record nobody owns. Anyone can check a save by playing it again. When you open the game, every one of your saves is checked that way before you carry on. After a save, the creatures and their dice come from the block it landed in, which nobody could know while you played.</p>
+  <p class="muted" id="who"></p>
+  <h3>Your saves</h3>
+  <ul id="saves"></ul>
 </div>
 <script type="module" src="page.js"></script>
 </body>
