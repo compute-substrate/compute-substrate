@@ -315,8 +315,8 @@ function pickAll(cx: number, cy: number, reach = 22): Thing[] {
   for (const [, i] of near.sort((a, b) => a[0] - b[0])) add({ id: S.idOf.foe(i), tx: 0, ty: 0 });
   const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...sights.roots.filter(x => x.visible), ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, land.terrain], true);
   for (const h of hits) {
-    const one = thingAt(h); if (!one) continue;
-    add(one); if (h.object.name === "land") break;
+    const one = thingAt(h); if (one) add(one);
+    if (h.object.name === "land") break;
   }
   return out;
 }
@@ -338,6 +338,8 @@ function thingAt(h: THREE.Intersection): Thing | null {
     if (h.object.name === "veins" && h.instanceId !== undefined) return s.veinBack[h.instanceId] <= s.tick ? { id: S.idOf.vein(s, h.instanceId), tx: 0, ty: 0 } : null;
     if (h.object.name === "land") {
       const tx = Math.floor(h.point.x + S.W / 2), ty = Math.floor(h.point.z + S.H / 2);
+      // (past the edge of the map: the rocks drawn there, which nobody can walk on. Nothing to do there, and nothing that needs saying)
+      if (tx < 0 || ty < 0 || tx >= S.W || ty >= S.H) return null;
       // a tap on a camp means: go and stand by the fire
       const camp = S.theWorld().camps.find(c => Math.abs(c.x - tx) <= 1 && Math.abs(c.y - ty) <= 1);
       return camp ? { id: null, tx: camp.x, ty: camp.y + 1 } : { id: null, tx, ty };
@@ -396,7 +398,6 @@ function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
-  else say1(what(a).look, x, y);
 }
 // ── what a thing is, before you do anything to it: its name by the pointer as you pass over it; and on a
 // right click (or a finger held still), a little list: do it, or have a look ──
@@ -419,8 +420,6 @@ function what(a: Picked): { verb: string; name: string; look: string } {
     const v = w.veins[h - w.herbs.length];
     return { verb: "Mine", name: v.rich ? "the rich ore" : "the ore", look: v.rich ? `A rich vein. A good deal of ore before it's worked out.${ss.rules >= 3 && S.levelOf(ss.you.xp[2]) < S.NEEDS ? ` It wants Mining ${S.NEEDS}.` : ""}` : "Ore, showing in the rock." };
   }
-  // (past the edge of the map: the rocks drawn there, which nobody can walk on)
-  if (a.tx < 0 || a.ty < 0 || a.tx >= S.W || a.ty >= S.H) return { verb: "Look at", name: "the island's edge", look: "The edge of the island. Bare rock, and then the sea." };
   const camp = w.camps.findIndex(c => c.x === a.tx && c.y + 1 === a.ty), t = w.tiles[a.ty * S.W + a.tx];
   if (camp >= 0) return { verb: "Go to", name: CAMP_NAMES[camp], look: `The fire at ${CAMP_NAMES[camp]}. Nothing follows you into its light.` };
   return { verb: "Walk", name: "here", look: t === S.T.Sand ? "Sand. The sea's just there." : t === S.T.Forest ? "The woods." : t === S.T.Rock ? "Rock. There's no way up." : t === S.T.Water ? "The sea." : "Open grass." };
