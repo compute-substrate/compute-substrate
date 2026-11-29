@@ -33,16 +33,18 @@ export const MASTERY = [50, 75, 90, 99];
 export async function loadWorld(net: Net, block: (h: number) => Promise<Block>, only?: "stillwater" | "lamplight"): Promise<World> {
   const tip = (await net.api.tip()).height;
   (block as { setTip?: (t: number) => void }).setTip?.(tip);
-  const [sits, keeps, says, gos, ups, falls, downs, chops] = await Promise.all([
+  const [sits0, keeps, says, gos0, ups, falls, downs, chops0] = await Promise.all([
     // every record each topic has ever had (talk: just the newest), kept in this browser once settled
     readAll(net, Coast.SIT, tip), readAll(net, Coast.KEEP, tip), only === "lamplight" ? [] : readAll(net, Coast.SAY, tip, 60),
     readAll(net, Deep.GO, tip), readAll(net, Deep.UP, tip), readAll(net, Deep.FELL, tip), readAll(net, Deep.DOWN, tip), readAll(net, Coast.CHOP, tip),
   ]);
+  // a keep that carries on is a sitting too, and an ending that goes again is a going-down too
+  const more = Coast.unfold(keeps), sits = [...sits0, ...more.sits], chops = [...chops0, ...more.chops];
   const coast = await Coast.coast(sits, keeps, block, tip, chops);
   const fishing = (who: string, at = tip) => Coast.levelFor(coast.xpOf(who.toLowerCase(), at));
   const woodcutting = (who: string, at = tip) => Coast.levelFor(coast.wcXpOf(who.toLowerCase(), at));
   const logs = (who: string, at: number) => coast.logsOf(who.toLowerCase(), at);
-  const ends = [...ups, ...falls, ...downs];
+  const ends = [...ups, ...falls, ...downs], gos = Deep.withGos(gos0, ends);
   const cooking = (who: string, at = tip) => Coast.levelFor(coast.cookXpOf(who.toLowerCase(), at));
   const food = (who: string, at: number) => coast.foodOf(who.toLowerCase(), at).map(c => ({ sit: c.sit, height: c.height, heal: c.heal }));
   const deep = await Deep.history(gos, ends, block, logs, food, tip);

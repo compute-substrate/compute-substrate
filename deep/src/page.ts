@@ -3,7 +3,7 @@
 // leave your name where you fell (a post). Anyone can replay the moves, so every relic belongs to
 // whoever brought it up first, for good (src/rules.ts). Records are on their own page.
 import { blockReader } from "../../games/blocks";
-import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
+import { connect, writingKey, friendlyName } from "../../kit/src/index";
 import { start, step, pack, tileAt, onRope, relicName, copiesOf, isBottom, rarityOf, FW, FH, FLOOR, LAMP, MAX_HP, DEPTH, EMPTY, type Run } from "./dungeon";
 import { createScene, visible, type Ghost } from "./scene";
 import * as R from "./rules";
@@ -12,10 +12,9 @@ import { waitBar, clearWait } from "../../games/wait";
 import { loadWorld, banner, type World } from "../../games/world";
 import { descend, atStairs, TORCH, type Start } from "./dungeon";
 import { keepSafe } from "../../games/keepsafe";
-import { makeWriter } from "../../games/writing";
+import { makeWriter, welcomeNew, FREE_STARTS } from "../../games/writing";
 import { welcome as hello } from "../../games/welcome";
 
-const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined });
@@ -35,7 +34,7 @@ const owned = (id: string) => { const c = copiesOf(relicName(id)); return c === 
 const say = (t: string) => { $("said").textContent = t; };
 // writing that waits for a first-timer's free start by itself
 const LOOK = { bg: "#17151c", edge: "#3b3546", ink: "#eeebe6", muted: "#aaa5b0", accent: "#f3b45c", accentInk: "#1a140c", accentEdge: "#b97f31" };
-const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES, () => {});
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, FREE_STARTS, () => {});
 // lines from the game name people as "@0x…"
 const named = (line: string) => line.replace(/@(0x[0-9a-fA-F]{40})/g, (_, a) => who(a));
 
@@ -293,9 +292,9 @@ function render() {
   } else if (state === "grave") bar(`<div class="text"><b>Your name is on floor ${r!.floor.depth}.</b> <span>${r!.carried.length ? `${esc(cap(list(r!.carried.map(the))))} lie${r!.carried.length === 1 ? "s" : ""} with you, for whoever comes next.` : "For whoever comes next."}</span></div>${downsOnly}`);
   else if (state === "late") bar(`<div class="text">This one's too old to put on the record. <span>A descent has a day to end.</span></div>${downsOnly}`);
   else if (r && (r.over === "dead" || r.over === "dark")) {
-    bar(`<div class="text"><b>${r.over === "dark" ? `Your lamp went out on floor ${r.floor.depth}.` : `The ${r.killedBy} killed you on floor ${r.floor.depth}.`}</b> <span>${r.carried.length ? `Leave your name here, and ${esc(list(r.carried.map(the)))} lie${r.carried.length === 1 ? "s" : ""} with you for whoever comes next.` : "Leave your name here, for whoever comes next."}</span></div><button class="quiet" id="go">Go down again</button><button id="fell">Leave your name</button>`);
+    bar(`<div class="text"><b>${r.over === "dark" ? `Your lamp went out on floor ${r.floor.depth}.` : `The ${r.killedBy} killed you on floor ${r.floor.depth}.`}</b> <span>${r.carried.length ? `Leave your name here, and ${esc(list(r.carried.map(the)))} lie${r.carried.length === 1 ? "s" : ""} with you for whoever comes next.` : "Leave your name here, for whoever comes next."}</span></div><button class="quiet" id="fell">Leave your name</button><button id="fellgo">Go down again</button>`);
   } else if (r && r.over === "out") {
-    bar(`<div class="text"><b>You're out${r.carried.length ? `, with ${esc(list(r.carried.map(the)))}` : ""}.</b> <span>${r.carried.length ? "Bring it home first and it's yours, for good. Nobody else can ever have it." : `Floor ${r.deepest} and back. Bring it home to put it on the record${r.deepest > (hist?.stateAt(Infinity).rope?.depth ?? 0) ? ", and leave your rope as the deepest" : ""}.`}</span></div><button id="home">Bring it home</button>`);
+    bar(`<div class="text"><b>You're out${r.carried.length ? `, with ${esc(list(r.carried.map(the)))}` : ""}.</b> <span>${r.carried.length ? "Bring it home first and it's yours, for good. Nobody else can ever have it." : `Floor ${r.deepest} and back. Bring it home to put it on the record${r.deepest > (hist?.stateAt(Infinity).rope?.depth ?? 0) ? ", and leave your rope as the deepest" : ""}.`}</span></div><button class="quiet" id="homego">Home, and down again</button><button id="home">Bring it home</button>`);
   } else if (r && sentDown()) {
     bar(`<div class="text"><b>Down to floor ${r.floor.depth + 1}</b>${waitBar(`down.${here!.go}.${part()}`)}</div>`);
   } else if (r && atStairs(r)) {
@@ -308,6 +307,8 @@ function render() {
   if ($("rope")) $("rope").onclick = () => goDown(rope!.depth);
   if ($("home")) $("home").onclick = () => end("up");
   if ($("fell")) $("fell").onclick = () => end("fell");
+  if ($("fellgo")) $("fellgo").onclick = () => end("fell", true);
+  if ($("homego")) $("homego").onclick = () => end("up", true);
   if ($("wait")) $("wait").onclick = () => move("z");
   if ($("drink")) $("drink").onclick = () => move("q");
   if ($("torch")) $("torch").onclick = () => move("t");
@@ -391,11 +392,18 @@ const goDown = once(async (from: number) => {
   try { await write(R.GO, R.goText(from)); say(""); await refresh(); }
   catch (e: any) { failed("go.next"); await trouble(e); }
 });
-const end = once(async (kind: "up" | "fell") => {
+// `again`: go straight back down in the same record (going again costs nothing extra), if it fits
+const end = once(async (kind: "up" | "fell", again = false) => {
   if (!here) return;
-  const key = `end.${here.go}`;
-  loadingFor(kind === "up" ? "Bringing it home" : "Leaving your name", key);
-  try { await write(kind === "up" ? R.UP : R.FELL, R.endText(kind, here.go, pack(here.parts[part()]))); say(""); await refresh(); }
+  const key = again ? "go.next" : `end.${here.go}`;
+  loadingFor(again ? "The way down is opening" : kind === "up" ? "Bringing it home" : "Leaving your name", key);
+  const plain = R.endText(kind, here.go, pack(here.parts[part()])), both = R.endText(kind, here.go, pack(here.parts[part()]), 1);
+  const fits = new TextEncoder().encode(both).length <= 500;
+  try {
+    await write(kind === "up" ? R.UP : R.FELL, again && fits ? both : plain);
+    if (again && !fits) await write(R.GO, R.goText(1));
+    say(""); await refresh();
+  }
   catch (e: any) { failed(key); await trouble(e); }
 });
 // going down the stairs: this floor's moves, written, and the next floor waits for the block after
@@ -413,7 +421,7 @@ async function trouble(e: any) {
   say("That didn't go through. Nothing was spent. Try again in a minute.");
 }
 
-if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
+welcomeNew(net, me).catch(() => {});
 sound.cave(); sound.button($("sound") as HTMLButtonElement);
 // the first time here: what this is
 const HELLO = {

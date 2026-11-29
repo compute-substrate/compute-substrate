@@ -136,5 +136,19 @@ ok(burnt > 700 && burnt < 1100 && burntLate === 0, `a beginner burns some (${bur
   const all = [fishing, wood, cooking];
   ok(all.every(d => d > 120 && d < 180) && Math.max(...all) / Math.min(...all) < 1.25, `about as long to 99 for every skill, sitting all day: fishing ${fishing.toFixed(0)} days, woodcutting ${wood.toFixed(0)}, cooking ${cooking.toFixed(0)}`);
 }
+
+// carrying on: one record that keeps the last haul and sits down again
+{
+  const carry = { ...keep([bit[0]], 1000 + R.SIT_BLOCKS + 2), id: "0x" + "c".repeat(64) };
+  carry.text = R.andThen(carry.text, R.sitText(sx, sy));
+  const u = R.unfold([carry]);
+  const cc = await R.coast([sit], [carry], block, TIP);
+  const next = cc.sittings.find(x => x.id === carry.id);
+  ok(u.sits.length === 1 && cc.kept.length === 1 && !!next && next.valid && next.height === carry.height && next.end === carry.height + R.SIT_BLOCKS,
+    "keeping and sitting again in one record: the fish is kept, and a new hour starts where it landed");
+  const twice = await R.coast([sit, ...u.sits], [carry], block, TIP);
+  ok(twice.sittings.length === 2, "read twice (as a keep and as a sitting), it still counts once");
+  ok(!R.unfold([{ ...carry, text: R.andThen("keep nonsense", R.sitText(sx, sy)) }]).sits.length, "only a keep that checks out can carry on");
+}
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all coast checks passed");

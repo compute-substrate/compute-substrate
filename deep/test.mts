@@ -183,5 +183,14 @@ const lk = lookOf(alice, [["15.0", 100], ["1.0", 50]], { fishing: 99, woodcuttin
 ok(lookOf(alice, [], {}).coat.join() === lookOf(alice, [], {}).coat.join() && lookOf(alice, [], {}).coat.join() !== lookOf(eve, [], {}).coat.join(), "everyone's own colours, from their key, the same everywhere");
 ok(lk.wear.back?.name === "fishing cape" && Object.keys(lk.wear).length >= 1, `what they wear: ${Object.values(lk.wear).map(p => p!.name).join(", ")}`);
 ok(MOVES.length === 7 && R.ordinal(2) === "2nd" && R.ordinal(13) === "13th", "and the small things");
+
+// going again: one record that brings it home and goes straight back down
+{
+  const both = { ...upA, text: R.endText("up", ga.id, pack(ma[ma.length - 1]), 1) };
+  const hb = await R.history([ga], [...recA.slice(0, -1), both], block);
+  ok(hb.returns.length === 1 && R.unfoldGos([both]).length === 1 && R.unfoldGos([both])[0].id === both.id && R.goFrom(R.unfoldGos([both])[0].text) === 1,
+    "bringing it home and going again in one record: home it is, and a new descent starts from it");
+  ok(R.parseEnd(`down ${ga.id} ${pack("e")} then go`) === null, "a floor gone down can't go again");
+}
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all deep checks passed");

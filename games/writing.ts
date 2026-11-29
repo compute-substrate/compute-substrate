@@ -11,7 +11,7 @@
 //   - the network didn't answer: say so, and that nothing was spent
 //
 // It throws HANDLED when it has already said everything; the page only says "" or nothing.
-import { welcome, openInvites, claimInvite, doorwayAdd, type BrowserKey } from "../kit/src/index";
+import { openInvites, claimInvite, doorwayAdd, type BrowserKey } from "../kit/src/index";
 import { notice, type Look } from "./welcome";
 import { saveCopy } from "./keepsafe";
 
@@ -28,7 +28,39 @@ const busy = (m: string) => /already spent|in mempool|conflict|missing utxo|prev
 // While a move is on its way, the page shows one loading bar for the whole of it (a free start,
 // waiting for coins to arrive or settle, and the move itself landing), not a line per step: `quiet`
 // is told when the writer is working on something behind it, so the page can keep that bar up.
-export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites = "csd.welcome", quiet?: (on: boolean) => void) {
+// Where free starts come from, in order: Fathom's own (bigger, left for Fathom's newcomers), then the
+// pool every app shares
+export const FREE_STARTS = ["fathom.welcome", "csd.welcome"];
+// A free start is once per key, kept count of in this browser: one, and a second only if the first
+// never arrived (someone took the same invite a moment before, say). `arrived` is set by any move
+// that goes through.
+const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const set = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} };
+export function freeStarts(me: BrowserKey) {
+  let taken = +(get(`games.freestart.${me.address}`) ?? 0);
+  if (!taken && get(`${me.slot}.welcomed`) === me.address) taken = 1; // from before this was counted here
+  return { taken, arrived: get(`games.freestart.arrived.${me.address}`) === "1" };
+}
+const arrived = (me: BrowserKey) => set(`games.freestart.arrived.${me.address}`, "1");
+// take one from the first pool with one open; true when it was taken
+export async function takeFreeStart(net: any, me: BrowserKey, pools: string[] = FREE_STARTS): Promise<boolean> {
+  if (me.doorway) return false;
+  for (const pool of pools) {
+    const open = await openInvites(net, pool).catch(() => []);
+    for (const o of open.sort(() => Math.random() - 0.5)) {
+      try { await claimInvite(net, o.code, me.address); set(`games.freestart.${me.address}`, String(freeStarts(me).taken + 1)); return true; } catch {}
+    }
+  }
+  return false;
+}
+// on opening a game: a key that's never had anything gets its free start right away
+export async function welcomeNew(net: any, me: BrowserKey) {
+  if (me.doorway || !me.kept || freeStarts(me).taken) return;
+  if ((await net.api.utxos(me.address, true).catch(() => [1])).length) return;
+  await takeFreeStart(net, me);
+}
+
+export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites: string[] = FREE_STARTS, quiet?: (on: boolean) => void) {
   let starting: Promise<boolean> | null = null;
   const sum = (us: { value: bigint | number | string }[]) => us.reduce((s, u) => s + BigInt(u.value), 0n);
   // what can be spent now, and what's tied up in moves still on their way
@@ -37,13 +69,6 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
       const [now, all] = await Promise.all([net.api.utxos(me.address), net.api.utxos(me.address, true)]);
       return { now: sum(now), settling: sum(all) > sum(now) };
     } catch { return null; }
-  };
-  // true when a free start was actually taken for this key
-  const freeStart = async (again: boolean) => {
-    if (!again && await welcome(net, me, invites).catch(() => null)) return true;
-    const open = await openInvites(net, invites).catch(() => []);
-    for (const o of open.sort(() => Math.random() - 0.5)) { try { await claimInvite(net, o.code, me.address); return true; } catch {} }
-    return false;
   };
   // wait until there's enough for a record (or give up after `ms`), saying `line` meanwhile
   const waitFor = async (line: string, ms: number) => {
@@ -72,11 +97,9 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
   }));
 
   return async function write(topic: string, text: string): Promise<void> {
-    // a free start is for a newcomer: twice at most for a key, ever (the second if the first never came)
-    const tried = `games.freestart.${me.address}`;
-    let freeTries = 0; try { freeTries = +(localStorage.getItem(tried) ?? 0); } catch {}
+    let again = false;
     for (let i = 0; ; i++) {
-      try { await net.write(me.signer(net), topic, text); show(""); return; }
+      try { await net.write(me.signer(net), topic, text); arrived(me); show(""); return; }
       catch (e: any) {
         const m = String(e?.message ?? e);
         if (/Declined/.test(m)) { show(""); throw HANDLED; }
@@ -94,17 +117,20 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
           if (await waitFor("Waiting for what you added. Your move goes through by itself", 15 * 60_000)) continue;
           show(""); throw HANDLED;
         }
-        // a first-timer here on the web: a free start, then by itself. Only a start actually taken
-        // counts towards the two; when none were open, say so, and the next move tries again
+        // a newcomer here on the web: their free start (or a second, if the first never came), then
+        // by itself. If none are open just now, say so: the next move tries again
+        const f = freeStarts(me);
         let none = false;
-        if (!me.doorway && freeTries < 2) {
+        if (!me.doorway && !again && (f.taken === 0 || (f.taken === 1 && !f.arrived))) {
+          again = true;
           if (quiet) quiet(true); else show(working("Getting your free start ready. The first time takes a minute or two"));
-          starting ??= freeStart(freeTries === 1).finally(() => { starting = null; });
+          // one taken a moment ago (as the page opened) and still on its way: wait for that first
+          if (f.taken === 1 && await waitFor("Getting your free start ready. The first time takes a minute or two", 3 * 60_000)) continue;
+          starting ??= takeFreeStart(net, me, invites).finally(() => { starting = null; });
           if (await starting) {
-            freeTries++; try { localStorage.setItem(tried, String(freeTries)); } catch {}
             if (await waitFor("Getting your free start ready. The first time takes a minute or two", 3 * 60_000)) continue;
-            if (freeTries < 2) continue;
-          } else none = freeTries === 0;
+            show("Your free start is still on its way. Try again in a minute."); throw HANDLED;
+          } else none = f.taken === 0;
         }
         // used up, for real
         show("");

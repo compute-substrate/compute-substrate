@@ -3,7 +3,7 @@
 // haul: keep what's worth keeping, and it's yours for good, numbered and checked by anyone
 // (src/rules.ts). Drawn as a small pixel scene of where you are (src/scene.ts).
 import { blockReader } from "../../games/blocks";
-import { connect, writingKey, welcome, friendlyName } from "../../kit/src/index";
+import { connect, writingKey, friendlyName } from "../../kit/src/index";
 import { castable, waterOf, WATER_NAME, SHALLOWS, REEDS, LEDGE, OPEN, type TreeKind } from "./world";
 import { TORCH_LOGS } from "../../deep/src/dungeon";
 import { rarity, type Catch } from "./fish";
@@ -12,13 +12,12 @@ import { copiesOf, ageOfId, ordinalWord } from "../../deep/src/dungeon";
 import { fishImage } from "./fishart";
 import * as R from "./rules";
 import { keepSafe } from "../../games/keepsafe";
-import { makeWriter } from "../../games/writing";
+import { makeWriter, welcomeNew, FREE_STARTS } from "../../games/writing";
 import { welcome as hello } from "../../games/welcome";
 import { sound } from "../../games/sound";
 import { waitBar, clearWait } from "../../games/wait";
 import { loadWorld, banner, type World } from "../../games/world";
 
-const INVITES = "csd.welcome";
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined });
@@ -34,7 +33,7 @@ const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const say = (t: string) => { $("said").textContent = t; };
 // writing that waits for a first-timer's free start by itself
 const LOOK = { bg: "#14262e", edge: "#2b4652", ink: "#eef1ec", muted: "#a9b6b4", accent: "#e8c26a", accentInk: "#1a1408", accentEdge: "#b88a32" };
-const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, INVITES, () => {});
+const write = makeWriter(net, me, html => { $("said").innerHTML = html; }, LOOK, FREE_STARTS, () => {});
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} } };
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const waterSaid = (w: number) => w === REEDS ? "Perch and roach, pike in the shadows, eels after dark." : w === LEDGE ? "Wrasse and coalfish off the rock; conger and ling for the patient." : w === SHALLOWS ? "Flatfish over the sand, bass at dawn and dusk." : "Herring and mackerel, cod in the cold months, and something very big, once in a while.";
@@ -408,6 +407,8 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
   const before = C!.xpOf(mine, from), after = C!.xpOf(mine, tip);
   const water = cap(WATER_NAME[waterOf(R.world, s.spot.x, s.spot.y)]);
   const restSaid = (() => { const n = new Map<string, number>(); for (const x of rest) n.set(x.c!.species.name, (n.get(x.c!.species.name) ?? 0) + 1); return [...n].sort((p, q) => q[1] - p[1]).map(([k, v]) => `${v} ${k}`).join(", "); })();
+  // your time's up and there's something to keep: staying on goes in the same record, for nothing more
+  const stayOn = to >= s.end && fish.length > 0 && s.id === mySitting()?.id && !((myChopping()?.height ?? 0) > s.height) && !pending() && R.levelFor(C!.xpOf(mine, tip)) >= R.levelNeeded(s.spot.x, s.spot.y);
   $("haul").innerHTML = `<div class="haulcard">
     <p class="kicker">${to >= s.end ? "Your time by the water is up" : "While you were away"}</p>
     <h2>${esc(water)}, ${hoursSaid(to - from)}</h2>
@@ -416,6 +417,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
     <div class="catches" id="catches"></div>
     ${rest.length || junk ? `<p class="more">${rest.length ? `And ${rest.length} more: ${esc(restSaid)}.` : ""}${junk ? ` And ${junk} bit${junk === 1 ? "" : "s"} of junk.` : ""}</p>` : ""}
     ${fish.length ? `<p class="more">Pick the ones to keep. The rest go on the fire, food for Lamplight.</p>` : ""}
+    ${stayOn ? `<label class="stay"><input type="checkbox" id="stay" checked> Then stay here another ${s.hours > 1 ? `${s.hours} hours` : "hour"}</label>` : ""}
     <div class="haulfoot" id="haulfoot"><button class="quiet" id="letrest">${fish.length ? "Let them all go" : "Back to the water"}</button>${fish.length ? `<button id="keepsel"></button>` : ""}</div>
   </div>`;
   $("haul").hidden = false;
@@ -456,7 +458,7 @@ async function openHaul(s: R.Sitting, from: number, to: number, casts: { h: numb
   $("haulfoot").style.animationDelay = still ? "0ms" : `${wait + dur * 0.6 + shown.length * 110 + 200}ms`;
   const done = () => { setSeen(s, to); for (const x of fish) decide(`${s.id}:${x.h}`); closeHaul(); };
   $("letrest").onclick = done;
-  if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "One moment…"; if (await keep(s, [...pick], false, toCook())) done(); else label(); };
+  if (keepBtn) keepBtn.onclick = async () => { keepBtn.disabled = true; keepBtn.textContent = "One moment…"; const stay = ($("stay") as HTMLInputElement | null)?.checked ? R.sitText(s.spot.x, s.spot.y, s.hours) : undefined; if (await keep(s, [...pick], false, toCook(), stay)) { done(); if (stay) await refresh(); } else label(); };
 }
 const unlock = (l: number) => l === 99 ? " You've mastered fishing." : l === R.WATER_LEVEL[REEDS] ? " The reed bed is open to you." : l === R.WATER_LEVEL[LEDGE] ? " The rock ledge is open to you." : l === R.WATER_LEVEL[OPEN] ? " Open water is yours to fish." : l === 99 ? " The most anyone can be." : "";
 // logs that came in while you were away: counted up, a level at a time, and what they make below
@@ -523,9 +525,12 @@ async function goTo(topic: string, text: string) {
   finally { sitting = false; }
   await refresh();
 }
-async function keep(s: R.Sitting, heights: number[], refreshAfter = true, cook: number[] = []): Promise<boolean> {
+// `then`: a sitting to start in the same record (staying on costs nothing extra), if it fits in one
+async function keep(s: R.Sitting, heights: number[], refreshAfter = true, cook: number[] = [], then?: string): Promise<boolean> {
   try {
-    await write(R.KEEP, R.cookText(s.id, heights.slice(0, R.MAX_KEEP), cook.slice(0, R.MAX_KEEP - heights.length)));
+    const text = R.cookText(s.id, heights.slice(0, R.MAX_KEEP), cook.slice(0, R.MAX_KEEP - heights.length));
+    const both = then ? R.andThen(text, then) : text;
+    await write(R.KEEP, new TextEncoder().encode(both).length <= 500 ? both : text);
     for (const h of [...heights, ...cook]) decide(`${s.id}:${h}`);
     sound.kept();
     if (refreshAfter && heights.length) { const c = await R.castWith(s, heights[0], block).catch(() => null); if (c) floatUp([[`+${num(R.XP_KEEP[rarity(c.species)])} xp`, "xp big"]]); }
@@ -543,7 +548,7 @@ async function trouble(e: any) {
 }
 
 
-if (me.kept && !me.doorway) welcome(net as any, me, INVITES).catch(() => {});
+welcomeNew(net, me).catch(() => {});
 sound.sea(); sound.button($("sound") as HTMLButtonElement);
 // chopping you can hear: every bite of an axe on screen (but not a whole forest of them at once)
 let lastKnock = 0;

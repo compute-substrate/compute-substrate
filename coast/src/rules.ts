@@ -69,7 +69,25 @@ export function parseChop(text: string): { x: number; y: number; hours: number; 
   return m && tree ? { x: +m[1], y: +m[2], hours: m[3] ? +m[3] : 1, tree } : null;
 }
 const hs = (t?: string) => t ? [...new Set(t.split(",").map(Number))] : [];
-export function parseKeep(text: string): { sit: string; heights: number[]; cook: number[] } | null {
+// Carrying on: a keep can end with " then sit x y [h]" or " then chop x y [h]". One record keeps (and
+// cooks) the last haul and starts the next sitting, so staying on costs one record, not two. It lands
+// as both: a keep, and a sitting (or chopping) whose id is the record's own.
+export const THEN = " then ";
+const keepPart = (t: string) => { const i = t.indexOf(THEN); return i < 0 ? t : t.slice(0, i); };
+const nextPart = (t: string) => { const i = t.indexOf(THEN); return i < 0 ? null : t.slice(i + THEN.length); };
+export const andThen = (keep: string, next: string) => `${keep}${THEN}${next}`;
+export function unfold(keeps: Rec[]): { sits: Rec[]; chops: Rec[] } {
+  const sits: Rec[] = [], chops: Rec[] = [];
+  for (const k of keeps) {
+    const n = nextPart(k.text);
+    if (!n || !parseKeep(k.text)) continue;
+    if (parseSit(n)) sits.push({ ...k, text: n }); else if (parseChop(n)) chops.push({ ...k, text: n });
+  }
+  return { sits, chops };
+}
+const once = (rs: Rec[]) => [...new Map(rs.map(r => [r.id.toLowerCase(), r])).values()];
+export function parseKeep(full: string): { sit: string; heights: number[]; cook: number[] } | null {
+  const text = keepPart(full);
   const m = /^(?:keep (0x[0-9a-f]{64}) (\d{1,10}(?:,\d{1,10}){0,39})(?: cook (\d{1,10}(?:,\d{1,10}){0,39}))?|cook (0x[0-9a-f]{64}) (\d{1,10}(?:,\d{1,10}){0,39}))$/.exec(text);
   if (!m) return null;
   const heights = hs(m[2]), cook = hs(m[3] ?? m[5]).filter(h => !heights.includes(h));
@@ -123,6 +141,7 @@ export type Coast = {
 // Every sitting and every kept fish that checks out, and everyone's experience, worked out in the
 // order things landed
 export async function coast(sits: Rec[], keeps: Rec[], block: (h: number) => Promise<Block>, tip: number, chops: Rec[] = []): Promise<Coast> {
+  const u = unfold(keeps); sits = once([...sits, ...u.sits]); chops = once([...chops, ...u.chops]);
   const all: Sitting[] = [], wood: Chopping[] = [];
   for (const s of sits) { const p = !s.pending && s.author ? parseSit(s.text) : null; if (p) all.push({ id: s.id.toLowerCase(), by: s.author!.toLowerCase(), height: s.height, spot: { x: p.x, y: p.y }, hours: p.hours, end: s.height + p.hours * SIT_BLOCKS, valid: false }); }
   for (const c of chops) { const p = !c.pending && c.author ? parseChop(c.text) : null; if (p) wood.push({ id: c.id.toLowerCase(), by: c.author!.toLowerCase(), height: c.height, spot: { x: p.x, y: p.y }, tree: p.tree, hours: p.hours, end: c.height + p.hours * SIT_BLOCKS, valid: false }); }

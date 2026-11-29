@@ -27,8 +27,18 @@ export type Block = { hash: string; time: number };
 
 export const goText = (from = 1) => from > 1 ? `go ${from}` : "go";
 export function goFrom(text: string): number | null { const m = /^go(?: ([1-9]\d?))?$/.exec(text); return m ? (m[1] ? Math.min(+m[1], DEPTH) : 1) : null; }
-export const endText = (kind: "up" | "fell" | "down", go: string, packed: string) => `${kind} ${go.toLowerCase()} ${packed}`;
-export function parseEnd(text: string): { kind: "up" | "fell" | "down"; go: string; moves: string } | null {
+// Going again: an ending (up or fell) can end with " then go [n]". One record ends this descent and
+// starts the next, so going again costs one record, not two. It lands as both: an ending, and a
+// going-down whose id is the record's own.
+const THEN_GO = / then (go(?: [1-9]\d?)?)$/;
+export const endText = (kind: "up" | "fell" | "down", go: string, packed: string, then?: number) => `${kind} ${go.toLowerCase()} ${packed}${then && kind !== "down" ? ` then ${goText(then)}` : ""}`;
+export function unfoldGos(ends: Rec[]): Rec[] {
+  return ends.flatMap(e => { const m = THEN_GO.exec(e.text), p = m && parseEnd(e.text); return m && p && p.kind !== "down" ? [{ ...e, text: m[1] }] : []; });
+}
+export const withGos = (gos: Rec[], ends: Rec[]) => [...new Map([...gos, ...unfoldGos(ends)].map(r => [r.id.toLowerCase(), r])).values()];
+export function parseEnd(full: string): { kind: "up" | "fell" | "down"; go: string; moves: string } | null {
+  const text = full.replace(THEN_GO, "");
+  if (text !== full && /^down /.test(text)) return null;
   const m = /^(up|fell|down) (0x[0-9a-f]{64}) ([0-9a-zA-U]{1,450})$/.exec(text);
   const moves = m && unpack(m[3]);
   return m && moves && moves.length <= LAMP + MAX_TORCHES * (TORCH + 1) ? { kind: m[1] as "up" | "fell" | "down", go: m[2], moves } : null;
@@ -93,6 +103,7 @@ export type History = {
 
 // The whole history of the deep, worked out from its records
 export async function history(gos: Rec[], ends: Rec[], block: (h: number) => Promise<Block>, logs?: Logs, cooked?: Food, tip?: number): Promise<History> {
+  gos = withGos(gos, ends);
   // the deeps, in order: each opens when the last one's bottom comes up (from the block that landed
   // in), or AGE_BLOCKS after it opened if nobody got there (from the block before)
   const ages: (Age & { ended?: { by?: string; height: number } })[] = [{ ...AGE1 }];
