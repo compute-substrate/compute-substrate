@@ -10,6 +10,7 @@ await build({ entryPoints: ["src/checker.ts"], bundle: true, format: "iife", min
 await build({ entryPoints: ["src/scores.ts"], bundle: true, format: "esm", minify: true, target: "es2022", outfile: "out/hiscores/page.js", nodePaths: ["./node_modules", "../app/resolver/node_modules", "../kit/node_modules"], logLevel: "warning" });
 cpSync("hiscores.html", "out/hiscores/index.html"); cpSync("out/checker.js", "out/hiscores/checker.js");
 cpSync("index.html", "out/index.html");
+cpSync("icon.svg", "out/icon.svg"); cpSync("icon-180.png", "out/icon-180.png"); // the browser tab's picture, and a phone's home screen's
 cpSync("card.png", "out/card.png"); // the picture shown when the link is shared (index.html says where it will live)
 writeFileSync("out/doorway.json", JSON.stringify({ about: "Roam reads and writes your saves through the network and its doors, and reads blocks for each stretch of play's seed.", connect: ["https://*.aon.network", "https://fonts.googleapis.com", "https://fonts.gstatic.com"] }, null, 2) + "\n");
 console.log("built out/");

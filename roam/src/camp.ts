@@ -76,8 +76,8 @@ export function makeCamps(scene: THREE.Scene) {
     sp.castShadow = sb.castShadow = true; sign.add(sp, sb);
     // and under it, a pointed board that shows the way to the nearest water
     const [sx, sy] = S.seaOf(ci), way = Math.atan2(sx - cp.x, sy - cp.y), arm = new THREE.Group(), seaM = nameFace("The sea", 300, 96, 56);
-    const ab = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.17, 0.04), [signM, signM, signM, signM, seaM, seaM]), tip = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.04, 3).rotateX(Math.PI / 2).rotateZ(-Math.PI / 2), signM);
-    ab.position.set(0.12, 0, 0); tip.position.set(0.468, 0, 0); ab.castShadow = tip.castShadow = true; arm.add(ab, tip);
+    const ab = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.17, 0.04), [signM, signM, signM, signM, seaM, seaM]), tip = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.04, 3).rotateX(Math.PI / 2).rotateZ(Math.PI / 2), signM);   // (its point outward, away from the post)
+    ab.position.set(0.12, 0, 0); tip.position.set(0.469, 0, 0); ab.castShadow = tip.castShadow = true; arm.add(ab, tip);
     // (the board lies along x; turned so that points the way, whichever way the post itself faces)
     arm.position.set(0, 0.62, 0.045); arm.rotation.y = way - Math.PI / 2 - Math.atan2(-2.4, 2.1); sign.add(arm);
     sign.position.set(2.4, heightAt(c.x + 2.4, c.y - 2.1) - y, -2.1); sign.rotation.y = Math.atan2(-2.4, 2.1); sign.traverse(x => { x.userData.sign = ci; });

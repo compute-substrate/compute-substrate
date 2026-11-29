@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import * as S from "./sim";
 import { enhance, paint, hash2 } from "./gfx";
-import { heightAt, tileCentre, wetAt, steepAt } from "./land";
+import { heightAt, tileCentre, wetAt, steepAt, groundAt, beyond, fringe } from "./land";
 
 const W = S.W, H = S.H;
 const part = (g: THREE.BufferGeometry, low: string, high: string, y0: number, y1: number, rough = 0.08) => paint(g.index ? g.toNonIndexed() : g, low, high, y0, y1, rough);
@@ -104,6 +104,16 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     o.position.set(x, h - 0.03, z); o.rotation.set(0, hash2(k, 3) * 6.28, 0); o.scale.set(1 + hash2(k, 4) * 0.6, tall, 1); o.updateMatrix(); grassAt.push(o.matrix.clone());
     const dry = hash2(Math.floor(x / 5) + 20, Math.floor(z / 5) + 20);
     grassC.push(GL.clone().lerp(GD, Math.max(0, Math.min(1, (wetAt(x, z) - 112) / 46))).lerp(GY, dry > 0.75 ? 0.45 : 0).offsetHSL(0, 0, (hash2(k, 2) - 0.5) * 0.07));
+  }
+  // and on the turf that runs a little past the map's edge (land.ts), so the grass doesn't stop along a ruler
+  for (let k = 0, put = 0; put < Math.min(7000, opts.grass * 0.09) && k < 60000; k++) {
+    const side = Math.floor(hash2(k, 401) * 4), along = hash2(k, 402), bx = side < 2 ? along * W - W / 2 : side === 2 ? -W / 2 : W / 2, bz = side < 2 ? (side ? H / 2 : -H / 2) : along * H - H / 2;
+    const d = 0.03 + hash2(k, 403) * fringe(bx, bz), x = side < 2 ? bx : bx + (side === 2 ? -d : d), z = side < 2 ? bz + (side ? d : -d) : bz;
+    if (beyond(x, z).rock < 0.8) continue;
+    const h = groundAt(x, z), t = w.tiles[Math.max(0, Math.min(H - 1, Math.floor(bz + H / 2))) * W + Math.max(0, Math.min(W - 1, Math.floor(bx + W / 2)))];
+    if (h < 0.5 || h > 4.4 || (t !== S.T.Grass && t !== S.T.Forest)) continue;
+    o.position.set(x, h - 0.03, z); o.rotation.set(0, hash2(k, 404) * 6.28, 0); o.scale.set(1 + hash2(k, 405) * 0.6, 0.55 + hash2(k, 406) * 0.75, 1); o.updateMatrix(); grassAt.push(o.matrix.clone()); put++;
+    grassC.push(GL.clone().lerp(GD, Math.max(0, Math.min(1, (wetAt(x, z) - 112) / 46))).offsetHSL(0, 0, (hash2(k, 407) - 0.5) * 0.07));
   }
   const grass = new THREE.InstancedMesh(blade, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }), { wind: 0.24, bend: true, clouds: true, up: true, snow: 0.8 }), grassAt.length);
   grassAt.forEach((m, i) => { grass.setMatrixAt(i, m); grass.setColorAt(i, grassC[i]); });

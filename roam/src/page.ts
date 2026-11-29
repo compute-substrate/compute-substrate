@@ -20,6 +20,7 @@ import { makeFlora } from "./flora";
 import { makeCamps, CAMP_NAMES } from "./camp";
 import { makeLife } from "./life";
 import { makeFx } from "./fx";
+import { makeShips, shipIn, passage } from "./ships";
 import { person, creature, capeOf, type Doing, type Being } from "./actors";
 import { makeOthers } from "./others";
 import { masteryOf, capeShown } from "./capes";
@@ -42,7 +43,9 @@ const ago = (sec: number) => { const d = Math.max(0, Date.now() / 1000 - sec); r
 // ── the network ──
 const net = connect({ node: param.get("node") ?? undefined });
 // (the same key as the two earlier games on this site: one traveller, wherever on it they are)
-const me = await writingKey("stillwater-lamplight"), mine = me.address.toLowerCase();
+// (was there a key in this browser before this visit? One made just now has nothing saved under it to look for)
+let hadKey = true; try { hadKey = !!localStorage.getItem("stillwater-lamplight.key"); } catch {}
+const me = await writingKey("stillwater-lamplight"), mine = me.address.toLowerCase(), newKey = !hadKey && (me as any).slot === "stillwater-lamplight.key";
 const LOOK = { bg: "#121a20", edge: "#2a3a44", ink: "#eef1ec", muted: "#9aa8ac", accent: "#f3a33c", accentInk: "#1d1208", accentEdge: "#c77c22" };
 let writerSaid = "";
 // (what the writer has to say on its way isn't put on the screen: saves are written behind the game, and
@@ -67,7 +70,9 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.2, 900);
 const sky = makeSky(scene, Q.level >= 2 ? 2048 : 1024), land = makeLand(scene), flora = makeFlora(scene, { grass: Q.level >= 2 ? 85000 : Q.level === 1 ? 38000 : 16000 });
-const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene);
+const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene), ships = makeShips(scene);
+// (?ship: the clock the ships sail by is set on to when the next one is part of the way across, for a look)
+const shipClock = param.has("ship") ? shipIn(Date.now() / 1000, +(param.get("ship") || 0.5)) : 0;
 const you = person(mine); scene.add(you.root);
 const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshStandardMaterial({ color: "#e2452f", roughness: 0.5 })); bobber.add(new THREE.Mesh(new THREE.SphereGeometry(0.071, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#f6f1e7", roughness: 0.5 }))); bobber.visible = false; scene.add(bobber);
 const others = makeOthers(scene, { layer: $("names"), name: pretty, tap: (a, echo) => showWho(a, echo) });
@@ -366,6 +371,7 @@ function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
+  else say1(what(a).look, x, y);
 }
 // ── what a thing is, before you do anything to it: its name by the pointer as you pass over it; and on a
 // right click (or a finger held still), a little list: do it, or have a look ──
@@ -386,7 +392,9 @@ function what(a: Picked): { verb: string; name: string; look: string } {
     const v = w.veins[h - w.herbs.length];
     return { verb: "Mine", name: v.rich ? "the rich ore" : "the ore", look: v.rich ? `A rich vein. A good deal of ore before it's worked out.${ss.rules >= 3 && S.levelOf(ss.you.xp[2]) < S.NEEDS ? ` It wants Mining ${S.NEEDS}.` : ""}` : "Ore, showing in the rock." };
   }
-  const camp = w.camps.findIndex(c => c.x === a.tx && c.y + 1 === a.ty), t = a.tx >= 0 ? w.tiles[a.ty * S.W + a.tx] : -1;
+  // (past the edge of the map: the rocks drawn there, which nobody can walk on)
+  if (a.tx < 0 || a.ty < 0 || a.tx >= S.W || a.ty >= S.H) return { verb: "Look at", name: "the island's edge", look: "The edge of the island. Bare rock, and then the sea." };
+  const camp = w.camps.findIndex(c => c.x === a.tx && c.y + 1 === a.ty), t = w.tiles[a.ty * S.W + a.tx];
   if (camp >= 0) return { verb: "Go to", name: CAMP_NAMES[camp], look: `The fire at ${CAMP_NAMES[camp]}. Nothing follows you into its light.` };
   return { verb: "Walk", name: "here", look: t === S.T.Sand ? "Sand. The sea's just there." : t === S.T.Forest ? "The woods." : t === S.T.Rock ? "Rock. There's no way up." : t === S.T.Water ? "The sea." : "Open grass." };
 }
@@ -503,7 +511,8 @@ async function open() {
   loading("Fathom", "An island nobody can shut down", 5000);
   for (;;) {
     try {
-      const chain = await roam.chain();
+      // (a key brought here from somewhere else has its saves looked for through the island's whole history, which can take a while: say so)
+      const chain = await roam.chain({ fresh: newKey, told: () => status("Looking for where you left off") });
       from = chain.you; before = chain.before; firstJourney = chain.began === null && !chain.ahead.length;
       // the stretch you were in the middle of, if it follows on from the same save; else a new one, with fresh dice
       // (it carries on under the rules it was begun under: one from before rules were numbered, under the first)
@@ -563,7 +572,7 @@ const within = <T,>(ms: number, p: Promise<T>) => Promise.race([p, new Promise<n
 async function saveNow() {
   playing = false; saving = true; pending = []; writerSaid = "";
   const ss = s!, t0 = performance.now();
-  loading("Resting", "Kept where no one can delete it", 3200);
+  loading("Resting", "Kept where no one can delete it", 5600);
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
     if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed, winter, rules); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
@@ -578,7 +587,8 @@ async function saveNow() {
     from = structuredClone(ss.you); before = o.tag; seedBlock = f.block; seed = f.seed; winter = f.winter; rules = f.rules; log = []; started = Date.now();
     s = S.start(from, seed, winter, rules); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
     flying(o.tag); pump(true);
-    await wait(Math.max(0, 2000 - (performance.now() - t0)));
+    // (a rest is a rest: long enough to sit, read the line on the screen, and breathe out)
+    await wait(Math.max(0, 4400 - (performance.now() - t0)));
   } catch (e: any) {
     if (e !== HANDLED) console.error(e);
     status(writerSaid || "Couldn't reach the island just now. Your journey is safe here. Try again at the fire.");
@@ -666,8 +676,14 @@ function takeIsland(next: Island, whole: boolean) {
 async function loadIsland() {
   if (isleBusy) return; isleBusy = true;
   try {
-    takeIsland(await roam.island(isleWhole ? undefined : so => takeIsland(so, false)), true);
-    net.api.tip().then((t: any) => loadNames(net.node, Number(t.height))).then(changed => { if (changed) { others.rename(); if (!$("island").hidden) drawIsland(); } }).catch(() => {});
+    // (the island's history comes a few pages at a time, from the newest back: what's there so far is shown, and it's "whole" when the beginning is reached)
+    for (let named = false; ;) {
+      const so = await roam.island(isleWhole ? undefined : part => takeIsland(part, false));
+      takeIsland(so, so.whole);
+      if (!named) { named = true; net.api.tip().then((t: any) => loadNames(net.node, Number(t.height))).then(changed => { if (changed) { others.rename(); if (!$("island").hidden) drawIsland(); } }).catch(() => {}); }
+      if (so.whole) break;
+      await roam.more(4); await wait(150);
+    }
   } catch (e) { console.error(e); }
   isleBusy = false; isleAt = performance.now();
 }
@@ -817,7 +833,7 @@ function frame(now: number) {
   for (let i = later.length - 1; i >= 0; i--) if (clock >= later[i].at) { later[i].run(); later.splice(i, 1); }
   const st = sky.update(cam.at, Date.now(), forceTod);
   renderer.toneMappingExposure = st.exposure;
-  land.update(st); flora.update(clock, s); life.update(clock, st, cam.at); snowfall(clock, cam.at);
+  land.update(st); flora.update(clock, s); life.update(clock, st, cam.at); snowfall(clock, cam.at); ships.update(Date.now() / 1000 + shipClock, st);
   const fireDist = camps.update(clock, st.night, cam.at);
   if (s) {
     syncFoes();
@@ -911,6 +927,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, toolCursors, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
 requestAnimationFrame(frame);
 open();

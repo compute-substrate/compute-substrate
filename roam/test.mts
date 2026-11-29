@@ -3,6 +3,7 @@
 import * as S from "./src/sim";
 import { encode, decode, saveText, saveDense, toRecords, fromRecords, tidyNote } from "./src/log";
 import * as D from "./src/dense";
+import * as H from "../games/history";
 import { groupsBy, walk, seedOf, hashText, GRACE, deedsOf, memoryOf, type Row } from "./src/chain";
 import { masteryOf } from "./src/capes";
 let f = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) f++; };
@@ -489,6 +490,56 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(old.journeys.length === 6 && old.journeys.every(j => j.good && j.rules === 3) && then.slice(0, 2).every(([, t]) => /^roam \w+ 1\/1 [0-9a-z]+\.[0-9a-f]*\.3~/.test(t)) && then.slice(2).every(([, t]) => /^roam \w+ 1\/1 [0-9a-z]+\.[0-9a-f]+\.3\.2~/.test(t))
     && old.journeys.map(j => j.ticks).join() === "9766,12157,10990,12219,9649,8566" && old.journeys.map(j => j.evs.length).join() === "28,35,45,15,30,25" && S.packPlayer(old.you) === "0.b.52.5ju.4cy.es.1ou.18y.p.b.7.1.0.3.1b.2.2.0.8y.0.0.0.0.1.0.8",
     "six saves kept from the build that brought in the second way of writing (two written the first way, four the second) still count, and end where they did");
+}
+// A topic's history is read as a book that fills in from the newest page back (games/history.ts): up
+// to date at the top in a page or two, further back for as long as it's asked, kept as it goes, and
+// carried on by the next visit. Here a node with a long history, a page of 500 at a time.
+{
+  type Rec = { id: string; uri: string; height: number; time: number };
+  const all: Rec[] = []; let asked = 0, checked = 0;
+  // 1,730 records over 900 blocks: mostly one or two a block, one block with 40, one with 700 (more than a page)
+  for (let h = 1, n = 0; h <= 900; h++) { const k = h === 300 ? 40 : h === 520 ? 700 : h % 3 === 0 ? 2 : 1; for (let j = 0; j < k && n < 1730 + 600; j++, n++) all.push({ id: `0x${(h * 1000 + j).toString(16).padStart(8, "0")}`, uri: `r${h}.${j}`, height: h, time: h * 120 }); }
+  const lies = new Set([all[77].id, all[250].id]);
+  const net = { node: "https://node.test", read: async (_t: string, o: any) => [...all].reverse().slice(0, o.limit).map(r => ({ id: r.id, text: r.uri, height: r.height, time: r.time })), check: async (id: string) => { checked++; return lies.has(id) ? { ok: false } : { ok: true, author: "0x" + id.slice(-4).padStart(40, "a") }; } };
+  const realFetch = globalThis.fetch;
+  (globalThis as any).fetch = async (url: string) => { asked++; const m = /\/proposals\/[^/]+\/(\d+)\?before=(\d+)$/.exec(url)!, rows = [...all].reverse().filter(r => r.height < +m[2]).slice(0, +m[1]); return { ok: true, json: async () => ({ proposals: rows.map(r => ({ proposal_id: r.id, uri: r.uri, height: r.height, time: r.time })) }) } as any; };
+  try {
+    let b = H.book(net, "t.long");
+    await b.top(950);
+    const first = b.rows(), lowest = Math.min(...first.map(r => r.height));
+    ok(first.length > 0 && first.length <= 500 && !b.complete() && b.floor() === lowest && asked === 0 && first.every(r => r.author) && new Set(first.map(r => r.id)).size === first.length && all.filter(r => r.height >= lowest && !lies.has(r.id)).length === first.length,
+      `a first look reads the newest page and no more (${first.length} records, back to block ${lowest}); every block it shows is whole, and every author proven`);
+    await b.back(0, 1);
+    const second = b.rows();
+    ok(second.length > first.length && b.floor() < lowest && !b.complete() && asked === 1 && all.filter(r => r.height >= b.floor() && !lies.has(r.id)).length === second.length, `asked for a page more, it reads one page further back (to block ${b.floor()}) and stops`);
+    // a new visit carries on where the last one stopped, without reading again what's kept
+    H.newVisit(); b = H.book(net, "t.long"); const before = checked;
+    await b.top(950);
+    ok(b.rows().length === second.length && checked === before && b.floor() < lowest, "a later visit has what the last one read, proves none of it again, and carries on from there");
+    await b.back(0);
+    const whole = b.rows(), want = all.filter(r => !lies.has(r.id));
+    // (the block of 700: a node lists 500 of a block at most, so 200 of that one can't be had; everything else is there, once each)
+    const missing = want.filter(r => !whole.some(x => x.id === r.id));
+    ok(b.complete() && new Set(whole.map(r => r.id)).size === whole.length && missing.every(r => r.height === 520) && missing.length === 200 && !whole.some(r => lies.has(r.id)) && whole[0].height === 900 && whole[whole.length - 1].height === 1,
+      `read to the beginning it has everything, once each, newest first (${whole.length} records; a record that doesn't prove is left out; of a block holding more than a page, what a node will list)`);
+    // new records at the top: a page, and what's newer than what's kept
+    const n0 = asked; for (let j = 0; j < 12; j++) all.push({ id: `0xnew${j.toString().padStart(4, "0")}`, uri: `n${j}`, height: 960 + j, time: (960 + j) * 120 });
+    await b.top(1010);
+    ok(b.rows().length === whole.length + 12 && asked === n0 && b.complete(), "what's new since comes with the next look at the top, at no more cost than the look");
+    // a long time away: the top is read down until it meets what's kept
+    for (let h = 1011, j = 0; h < 2300; h++, j++) all.push({ id: `0xgap${j.toString().padStart(5, "0")}`, uri: `g${j}`, height: h, time: h * 120 });
+    H.newVisit(); b = H.book(net, "t.long"); await b.top(2400);
+    ok(b.complete() && b.rows().length === whole.length + 12 + 1289 && new Set(b.rows().map(r => r.id)).size === b.rows().length, "after a long while away, the top is read down until it meets what was kept, and nothing is missed or doubled");
+    // a node too old to page (it lists the newest 500 whatever it's asked): no going round in circles
+    const paging = globalThis.fetch;
+    (globalThis as any).fetch = async (url: string) => { asked++; const m = /\/proposals\/[^/]+\/(\d+)\?before=(\d+)$/.exec(url)!, rows = [...all].reverse().slice(0, +m[1]); return { ok: true, json: async () => ({ proposals: rows.map(r => ({ proposal_id: r.id, uri: r.uri, height: r.height, time: r.time })) }) } as any; };
+    H.newVisit(); const old = H.book({ ...net, node: "https://old.test" }, "t.long"), a0 = asked; await old.top(2400); await old.back(0);
+    ok(old.complete() && old.rows().length > 0 && old.rows().length <= 500 && asked - a0 <= 2, "a node that can only list the newest page is asked once more and left at that");
+    globalThis.fetch = paging;
+    // whoever needs it all at once still can
+    H.newVisit(); const everything = await H.readAll(net, "t.other", 2400);
+    ok(everything.length === whole.length + 12 + 1289, "and read all at once, as before, it's the same history");
+  } finally { globalThis.fetch = realFetch; }
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

@@ -6,6 +6,8 @@
 <title>Fathom hiscores</title>
 <meta name="description" content="Everyone who has rested on the island: how far they have come, how many days they have been, and what the camps have been given.">
 <meta name="theme-color" content="#0b0f12">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../icon-180.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Fathom">
 <meta property="og:title" content="Fathom hiscores">
@@ -24,9 +26,6 @@
   h1 { margin: 6px 0 8px; font: 700 clamp(42px, 9vw, 64px)/1 var(--serif); letter-spacing: .02em; text-wrap: balance; }
   #how { margin: 0 0 22px; max-width: 62ch; color: var(--muted); } #how[hidden] { display: none; }
   h1 { margin-bottom: 22px; }
-  nav { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-  nav button { padding: 8px 15px; border-radius: 999px; border: 1px solid var(--edge); background: none; color: var(--muted); font: 600 13px Inter, sans-serif; cursor: pointer; }
-  nav button.on { background: var(--gold); border-color: var(--gold); color: #2a1a06; }
   .wide { overflow-x: auto; border: 1px solid var(--edge); border-radius: 16px; background: rgba(255,244,225,.03); }
   table { width: 100%; border-collapse: collapse; min-width: 640px; font-variant-numeric: tabular-nums; }
   th { padding: 11px 8px; color: var(--muted); font: 600 11px Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; text-align: right; border-bottom: 1px solid var(--edge); white-space: nowrap; }
@@ -64,7 +63,6 @@
   <p id="how">Reading the island</p>
   <div id="one" hidden></div>
   <div id="all">
-  <nav aria-label="Order by"><button id="by-levels" type="button" class="on">Levels</button><button id="by-days" type="button">Days rested</button><button id="by-given" type="button">Given to the camps</button></nav>
   <div class="wide"><table>
     <thead><tr><th></th><th>Traveller</th><th>Total</th><th>Combat</th><th>Wood</th><th>Mining</th><th>Herbs</th><th>Fishing</th><th>Cooking</th><th>Days</th><th>Given</th></tr></thead>
     <tbody id="rows"></tbody>

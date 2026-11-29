@@ -30,6 +30,32 @@ export function heightAt(x: number, z: number) {
   const h = a * (1 - tz) + b * tz;
   return h > 0.05 ? h + (Math.sin(x * 1.7 + z * 0.9) + Math.sin(x * 0.6 - z * 1.3)) * 0.035 : h;
 }
+// ── Past the edge of the map. The rules' island is a square of tiles, and on most sides the land runs
+// right up to its edge; drawn as it stands, that's a slab with straight sides. So the ground is drawn on
+// for a few tiles more, made up here (nothing in the rules knows of it, and nobody can walk on it): where
+// the map ends in land, bare rock rises just beyond, runs out a little way in headlands, and drops into
+// the sea; where it ends in beach or water, the bottom simply goes on shelving down. ──
+export const RIM = 8;   // how many tiles of it, on every side
+const ease = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const soft2 = (x: number, y: number) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); return (hash2(xi, yi) * (1 - u) + hash2(xi + 1, yi) * u) * (1 - v) + (hash2(xi, yi + 1) * (1 - u) + hash2(xi + 1, yi + 1) * u) * v; };
+// how far outside the map a place is (0: on it), and how much of what's there is rock rather than shelving sand
+export function beyond(x: number, z: number) {
+  const bx = Math.max(-W / 2, Math.min(W / 2, x)), bz = Math.max(-H / 2, Math.min(H / 2, z)), d = Math.hypot(x - bx, z - bz);
+  return { d, bx, bz, rock: d > 0 ? ease(0.3, 0.9, heightAt(bx, bz)) : 0 };
+}
+// (the turf runs on a little past the map before the rock begins: how far, at each place along the edge)
+export const fringe = (bx: number, bz: number) => 0.2 + 1.6 * soft2(bx * 0.55 + 2.2, bz * 0.55 + 8.8);
+export function groundAt(x: number, z: number) {
+  const { d, bx, bz, rock } = beyond(x, z);
+  if (d <= 0) return heightAt(x, z);
+  const edge = heightAt(bx, bz), shelf = Math.max(-3, edge - 0.42 * d);
+  if (rock <= 0) return shelf;
+  // rock: up a little from where the turf ends, rough, out as far as this stretch of shore goes, then down
+  const turf = fringe(bx, bz), reach = turf + 1.4 + 4 * soft2(bx * 0.13 + 7.3, bz * 0.13 + 1.9), up = ease(turf * 0.5, turf + 1.1, d) * (0.5 + 1.4 * soft2(bx * 0.21 + 3.1, bz * 0.21 + 9.7));
+  const rough = (soft2(x * 1.3 + 11, z * 1.3 + 5) - 0.5) * 0.9 * ease(turf, turf + 0.8, d), fall = ease(reach, reach + 1.2, d);
+  const stone = (edge + up + rough) * (1 - fall) - 2.9 * fall;
+  return shelf + (stone - shelf) * rock;
+}
 // ground too steep to stand things on
 export const steepAt = (x: number, z: number) => Math.abs(heightAt(x + 0.45, z) - heightAt(x - 0.45, z)) + Math.abs(heightAt(x, z + 0.45) - heightAt(x, z - 0.45)) > 0.55;
 export const wetAt = (x: number, z: number) => { const { tx, ty } = tileAt(x, z); return S.theWorld().wet[ty * W + tx]; };
@@ -50,7 +76,8 @@ export function waterNear(x: number, z: number) {
 export function makeLand(scene: THREE.Scene) {
   const w = S.theWorld();
   // ── the ground ──
-  const SEG = 2, land = new THREE.PlaneGeometry(W, H, W * SEG, H * SEG); land.rotateX(-Math.PI / 2);
+  // (drawn RIM tiles past the map all round: see groundAt)
+  const SEG = 2, land = new THREE.PlaneGeometry(W + RIM * 2, H + RIM * 2, (W + RIM * 2) * SEG, (H + RIM * 2) * SEG); land.rotateX(-Math.PI / 2);
   const pos = land.attributes.position as THREE.BufferAttribute, col = new Float32Array(pos.count * 3);
   const C = {
     sand: new THREE.Color("#e2cb93"), wetSand: new THREE.Color("#a8946a"), bed: new THREE.Color("#3f6468"), grass: new THREE.Color("#73a747"), grassL: new THREE.Color("#a3c458"),
@@ -65,9 +92,9 @@ export function makeLand(scene: THREE.Scene) {
       shadeGrid[y * NX + x] = Math.max(shadeGrid[y * NX + x], Math.max(0, 1 - Math.hypot(i, j) / (r + 0.5)));
     }
   }
-  const c = new THREE.Color();
+  const c = new THREE.Color(), tmpC = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i), h = heightAt(x, z);
+    const x = pos.getX(i), z = pos.getZ(i), out = beyond(x, z), h = out.d > 0 ? groundAt(x, z) : heightAt(x, z);
     pos.setY(i, h);
     const wet = wetAt(x, z), n = hash2(Math.round(x * 4), Math.round(z * 4)), n2 = hash2(Math.round(x * 0.7), Math.round(z * 0.7));
     if (h < -0.15) c.copy(C.bed).lerp(C.wetSand, Math.max(0, 1 + h / 1.2) * 0.7);
@@ -82,8 +109,10 @@ export function makeLand(scene: THREE.Scene) {
     }
     const camp = w.camps.reduce((m, cp) => Math.min(m, Math.hypot(x - (cp.x + 0.5 - W / 2), z - (cp.y + 0.5 - H / 2))), 99);
     if (camp < 2.6 && h > 0.4) c.lerp(C.earth, Math.min(1, (2.6 - camp) / 1.3) * 0.85);
+    // past the map's edge, where it's rock: bare stone, coming in over the first half tile
+    if (out.d > 0 && h > -0.3) c.lerp(tmpC.copy(C.rockD).lerp(Math.sin(h * 3.1) > 0.2 ? C.rockW : C.rock, 0.35 + n * 0.5), out.rock * ease(fringe(out.bx, out.bz) - 0.3, fringe(out.bx, out.bz) + 0.35, out.d) * ease(-0.3, 0.2, h));
     const sx = Math.round((x + W / 2) * SEG), sz = Math.round((z + H / 2) * SEG);
-    c.multiplyScalar(1 - shadeGrid[sz * NX + sx] * 0.3);
+    if (out.d <= 0) c.multiplyScalar(1 - shadeGrid[sz * NX + sx] * 0.3);
     c.offsetHSL(0, 0, (n - 0.5) * 0.05);
     col.set([c.r, c.g, c.b], i * 3);
   }
@@ -101,11 +130,14 @@ export function makeLand(scene: THREE.Scene) {
 
   // ── the sea ──
   // (half floats: every phone can blend between them, which not all can for full floats)
-  const hTex = new THREE.DataTexture(Uint16Array.from(heightGrid(), v => THREE.DataUtils.toHalfFloat(v)), W, H, THREE.RedFormat, THREE.HalfFloatType);
+  // (how far down the ground is, a number for every tile and for the rim past the map)
+  const TW = W + RIM * 2, TH = H + RIM * 2, deep = new Float32Array(TW * TH), inside = heightGrid();
+  for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) { const tx = i - RIM, ty = j - RIM; deep[j * TW + i] = tx >= 0 && ty >= 0 && tx < W && ty < H ? inside[ty * W + tx] : groundAt(tx + 0.5 - W / 2, ty + 0.5 - H / 2); }
+  const hTex = new THREE.DataTexture(Uint16Array.from(deep, v => THREE.DataUtils.toHalfFloat(v)), TW, TH, THREE.RedFormat, THREE.HalfFloatType);
   hTex.magFilter = THREE.LinearFilter; hTex.minFilter = THREE.LinearFilter; hTex.needsUpdate = true;
   const WU = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
     uHeights: { value: null }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uSky: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() },
-    uDeep: { value: new THREE.Color("#12435f") }, uShallow: { value: new THREE.Color("#3fb0ad") }, uSize: { value: new THREE.Vector2(W, H) }, uNight: { value: 0 },
+    uDeep: { value: new THREE.Color("#12435f") }, uShallow: { value: new THREE.Color("#3fb0ad") }, uSize: { value: new THREE.Vector2(TW, TH) }, uNight: { value: 0 },
   }]) as Record<string, THREE.IUniform>;
   WU.uHeights.value = hTex; WU.uTime = G.time; WU.uCloud = G.cloud;
   const water = new THREE.Mesh(new THREE.PlaneGeometry(900, 900, 1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
@@ -146,6 +178,8 @@ export function makeLand(scene: THREE.Scene) {
         float foam = clamp(edge + roll * 0.75, 0.0, 1.0) * (0.75 + 0.25 * rNoise(p * 7.0 + uTime));
         col = mix(col, vec3(0.96, 0.98, 0.97) * (0.35 + 0.65 * day), foam * 0.85);
         float a = mix(0.5, 0.94, smoothstep(0.0, 1.1, depth)) + foam * 0.35;
+        // (deep water hides whatever is under it altogether: else the open sea, with nothing drawn beneath, shows paler than a bay)
+        a = mix(a, 1.0, smoothstep(1.5, 2.5, depth));
         gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="s" cx="50%" cy="52%" r="70%"><stop offset="0" stop-color="#2f6470"/><stop offset=".6" stop-color="#173943"/><stop offset="1" stop-color="#0b1a20"/></radialGradient>
+    <radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffb65c" stop-opacity=".9"/><stop offset=".5" stop-color="#ff9a3c" stop-opacity=".3"/><stop offset="1" stop-color="#ff8a2a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#s)"/>
+  <circle cx="32" cy="34" r="24" fill="url(#g)"/>
+  <!-- the sea, and the fire's light on it -->
+  <path d="M0 46h64v4a14 14 0 0 1-14 14H14A14 14 0 0 1 0 50z" fill="#0d2029"/>
+  <rect x="26" y="50" width="12" height="2.4" rx="1.2" fill="#ffb15a" opacity=".8"/><rect x="22" y="55" width="20" height="2" rx="1" fill="#ffb15a" opacity=".45"/>
+  <!-- the island, a tree either side -->
+  <path d="M5 47l12-5 15-2.5L47 42l12 5z" fill="#14301f"/>
+  <path d="M14 43v-5M14 20l7 13H7zM14 27l8 12H6z" fill="#1f4a30" stroke="#10271a" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M50 43v-5M50 22l6.500 12h-13zM50 28l7.500 11h-15z" fill="#1f4a30" stroke="#10271a" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- the fire -->
+  <path d="M32 19c1.600 6-7 8.500-7 15.500a7 7 0 0 0 14 0c0-3-1.400-5-2.600-6.500-.5 2.200-1.600 3-2.600 3.400C35 27 34 22.500 32 19z" fill="#ff9a36"/>
+  <path d="M32 29c.6 2.600-3 3.600-3 6.600a3 3 0 0 0 6 0c0-2.400-1.800-3.400-3-6.600z" fill="#ffe08a"/>
+  <path d="M24.500 42.500l15-3M39.500 42.500l-15-3" stroke="#5a3a20" stroke-width="3" stroke-linecap="round"/>
+</svg>
