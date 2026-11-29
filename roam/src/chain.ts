@@ -8,6 +8,12 @@
 // The dice come from a block that already exists when a stretch begins (not from the block the save
 // before lands in), so nobody waits for a save to land before carrying on.
 //
+// The rules can be added to. A save names the rules its stretch was played under, it's played again
+// under exactly those, and each set of rules may only be named for stretches whose dice came from a
+// block in its own span of time (WHEN, below). So what was saved under earlier rules goes on counting
+// as it was, a page that's a little out of date goes on working for a while after newer rules begin,
+// and nobody can reach back for older rules once their time is up.
+//
 // Nothing here knows about browsers or the network: it's given the records and a way to ask for a
 // block, so anyone can run it anywhere.
 import * as S from "./sim";
@@ -17,10 +23,20 @@ import { isWinter, winterOf } from "../../games/season";
 export type Row = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
 export type Group = { tag: string; rows: Row[]; height: number; time: number; pending: boolean };
 // one stretch of play, from a save to the next (`block`: the one its dice came from)
-export type Journey = { tag: string; height: number; time: number; block: number; winter: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number };
+export type Journey = { tag: string; height: number; time: number; block: number; winter: number; rules: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number };
 const sha = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, "0")).join("");
 export const hashText = sha;
 export const winterAt = (time: number) => isWinter(time) ? winterOf(time) : 0;
+// When each set of rules may be played under, by the clock of the block a stretch's dice came from
+// (seconds; `until` is the first moment it no longer may). The first rules were the only ones until
+// the end of November 2026 and are allowed a few days more, for pages opened before the second came.
+export const WHEN: Record<number, { from: number; until: number }> = {
+  1: { from: 0, until: Date.UTC(2026, 11, 3) / 1000 },
+  2: { from: 0, until: Infinity },
+};
+export const allowed = (rules: number, time: number) => !!WHEN[rules] && time >= WHEN[rules].from && time < WHEN[rules].until;
+// the rules a stretch beginning now is played under: the newest that may be
+export const rulesAt = (time: number) => Math.max(...Object.keys(WHEN).map(Number).filter(v => allowed(v, time)));
 export const seedOf = (blockHash: string, addr: string, before: string) => sha(`roam|${blockHash.toLowerCase().replace(/^0x/, "")}|${addr.toLowerCase()}|${before}`);
 
 // every traveller's saves, grouped from their records, oldest first
@@ -52,9 +68,9 @@ export type Walked = { you: S.Player; before: string; block: number; journeys: J
 // save with that tag), so only what's new is played again. `rest`: called between
 // saves, to let whatever else is running have a turn. `play`: who plays a save's inputs again (here, unless
 // someone else is given the job).
-export type Play = (you: S.Player, seed: string, evs: S.Ev[], winter: number) => { you: S.Player; tick: number } | Promise<{ you: S.Player; tick: number }>;
+export type Play = (you: S.Player, seed: string, evs: S.Ev[], winter: number, rules: number) => { you: S.Player; tick: number } | Promise<{ you: S.Player; tick: number }>;
 export type From = { tag: string; you: S.Player; block: number; began: number; spent: number };
-export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = (y, sd, evs, wn) => S.replay(y, sd, evs, undefined, wn)): Promise<Walked> {
+export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = (y, sd, evs, wn, ru) => S.replay(y, sd, evs, undefined, wn, ru)): Promise<Walked> {
   let you = S.NEW_PLAYER, before = "", block = 0, ms = 0, waiting: Group | null = null, through: string | null = null, began: number | null = null, spent = 0;
   const here = (g: Group) => !g.pending && g.height <= tip;
   if (after && groups.some(g => g.tag === after.tag && here(g))) { you = after.you; before = after.tag; block = after.block; through = after.tag; began = after.began; spent = after.spent; }
@@ -68,15 +84,16 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
     used.add(g.tag); began ??= b.time;
     let good = false, ticks = 0, seed = "", winter = 0;
     if (r.block >= 1 && r.block >= block && r.block <= g.height) {
-      // the block the dice came from also says, by its own clock, whether it was winter
+      // the block the dice came from also says, by its own clock, whether it was winter, and whether
+      // the rules the save names were to be played under then
       const from = await blockAt(r.block); winter = winterAt(from.time);
       seed = await seedOf(from.hash, addr, before);
-      const t0 = performance.now(), again = await play(you, seed, r.evs, winter);
+      const t0 = performance.now(), again = allowed(r.rules, from.time) ? await play(you, seed, r.evs, winter, r.rules) : { you: null, tick: 0 };
       ms += performance.now() - t0; ticks = again.tick;
       // it counts if playing it again ends where it says, and there's been time for it
       good = JSON.stringify(again.you) === JSON.stringify(r.you) && spent + ticks <= (b.time - began + GRACE) * S.TPS;
     }
-    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks });
+    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, winter, rules: r.rules, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks });
     if (good) { you = r.you; spent += ticks; block = r.block; }
     before = g.tag; through = g.tag;
     if (rest) await rest();

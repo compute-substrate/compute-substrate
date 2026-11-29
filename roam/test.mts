@@ -3,6 +3,7 @@
 import * as S from "./src/sim";
 import { encode, decode, saveText, toRecords, fromRecords, tidyNote } from "./src/log";
 import { groupsBy, walk, seedOf, hashText, GRACE, type Row } from "./src/chain";
+import { masteryOf } from "./src/capes";
 let f = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) f++; };
 const w = S.theWorld();
 ok(w.camps.length === 5 && w.trees.length > 300 && w.herbs.length > 10, `the world: ${w.camps.length} campfires, ${w.trees.length} trees, ${w.herbs.length} herbs`);
@@ -214,6 +215,43 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(tooSoon.journeys.length === 1 && !tooSoon.journeys[0].good && tooSoon.spent === 0, "three hours and more of play as a first save is passed over: there hasn't been the time for it");
   ok(inTime.journeys.length === 2 && inTime.journeys.every(j => j.good), "the same play, after a first save and with the time gone by, counts");
 }
+// The rules can be added to without a save already made reading differently: a save names its rules,
+// is played again under those, and each set may only be named in its own time.
+{
+  const w2 = S.theWorld(), c0 = w2.camps[0], fierceNear = (rules: number) => ["11", "22", "33", "44", "55", "66"].reduce((n, sd) => n + S.start(S.NEW_PLAYER, sd.repeat(32), 0, rules).foes.filter(f => f.kind !== "slime" && Math.abs(f.home[0] - c0.x) + Math.abs(f.home[1] - c0.y) < 24).length, 0);
+  ok(fierceNear(1) > 0 && fierceNear(2) === 0, `under the second rules nothing fiercer than a slime lives near Heartfire (under the first, ${fierceNear(1)} did over six journeys)`);
+  // the longest run of strokes at a tree without a log, over a long sit
+  const driest = (rules: number, sd: string) => { const s = S.start(S.NEW_PLAYER, sd, 0, rules), i = w2.trees.map((t, i) => ({ i, d: Math.abs(t.x - c0.x) + Math.abs(t.y - c0.y) })).sort((a, b) => a.d - b.d)[0].i; let dry = 0, worst = 0;
+    for (let k = 0; k < 24000; k++) { S.step(s, s.task || s.path.length || s.treeBack[i] > s.tick ? [] : [{ t: s.tick, k: "on", id: S.idOf.tree(s, i) }]); for (const f of s.fx) { if (f.kind === "chop") worst = Math.max(worst, ++dry); if (f.kind === "log") dry = 0; } s.fx.length = 0; s.you.hp = 10; }
+    return worst; };
+  const seeds = ["a1", "b2", "c3", "d4"].map(x => x.repeat(32)), v1 = Math.max(...seeds.map(sd => driest(1, sd))), v2 = Math.max(...seeds.map(sd => driest(2, sd)));
+  ok(v2 <= 6 && v1 > 6, `under the second rules a log comes at the latest on the sixth stroke (the longest wait under the first: ${v1} strokes)`);
+  const you = { ...S.NEW_PLAYER, logs: 3 }, plain = saveText(77, "ab12", you, [], "", 1), second = saveText(77, "ab12", you, [], "", 2);
+  ok(plain.startsWith("25.ab12~") && second.startsWith("25.ab12.2~") && fromRecords(toRecords("t1", plain))!.rules === 1 && fromRecords(toRecords("t2", second))!.rules === 2 && fromRecords(toRecords("t3", saveText(77, "", you, [], "", 2)))!.rules === 2,
+    "a save names the rules it was played under; the first rules go unnamed, as every save made under them was");
+  // one short stretch, played under each rules and saved saying so (or saying otherwise), with dice from a block before or after the first rules' time ran out
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "b"), LATE = Date.UTC(2026, 11, 3) / 1000;
+  const one = async (played: number, named: number, time0: number) => {
+    const addr = "0x" + "5d".repeat(20), block = 500, sd = await seedOf(await hashAt(block), addr, ""), s = S.start(S.NEW_PLAYER, sd, 0, played), i = w2.trees.map((t, i) => ({ i, d: Math.abs(t.x - c0.x) + Math.abs(t.y - c0.y) })).sort((a, b) => a.d - b.d)[0].i, evs: S.Ev[] = [];
+    for (let k = 0; k < 1500; k++) { const now: S.Ev[] = k === 5 ? [{ t: s.tick, k: "on", id: S.idOf.tree(s, i) }] : k === 1499 ? [{ t: s.tick, k: "save" }] : []; evs.push(...now); S.step(s, now); s.fx.length = 0; }
+    const text = saveText(block, "", s.you, evs, "", named), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
+    const rows = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: 520, time: time0 + 520 * 120, author: addr }));
+    return (await walk(addr, groupsBy(rows).get(addr)!, 9000, async h => ({ hash: await hashAt(h), time: time0 + h * 120 }))).journeys[0];
+  };
+  const early = LATE - 30 * 86400, late = LATE + 86400;
+  const a = await one(1, 1, early), b = await one(1, 1, late), c = await one(2, 2, early), d = await one(2, 2, late), e = await one(2, 1, early), f3 = await one(2, 3, late);
+  ok(a.good && !b.good, "a stretch under the first rules counts while their time lasts, and not once it's up");
+  ok(c.good && d.good, "a stretch under the second rules counts, then and after");
+  ok(!e.good && !f3.good, "a stretch played under one set of rules and saved as another doesn't count; nor does one naming rules there aren't");
+}
+
+// mastery capes are read off the levels: one skill at 99, its cape; several, the mastery cape; all six, the Fathom cape
+{
+  const top = S.xpFor(99), xp = (which: number[]) => [0, 1, 2, 3, 4, 5].map(i => which.includes(i) ? top : top - 1);
+  ok(masteryOf(xp([])) === null && masteryOf(xp([4]))!.name === "Fishing cape" && masteryOf(xp([1, 4]))!.name === "Mastery cape" && masteryOf(xp([1, 4]))!.hem.length === 2 && masteryOf(xp([0, 1, 2, 3, 4, 5]))!.name === "Fathom cape",
+    "a skill at 99 gives its cape; more than one, the mastery cape; all six, the Fathom cape; one short of 99, nothing");
+}
+
 // Saves from before there were hats. These three were written by the build that first went live (a bot's:
 // woodcutting, then fishing and cooking, then a walk and a gift to the fire), and are kept here as they
 // were: whatever changes after, what people have already saved has to go on counting.

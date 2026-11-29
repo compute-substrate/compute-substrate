@@ -8,6 +8,7 @@ import * as S from "./sim";
 import { makeNet, totalLevel, type Island, type Traveller } from "./net";
 import { nameOf, chose, loadNames } from "../../games/names";
 import { friendlyName } from "../../kit/src/index";
+import { masteryOf } from "./capes";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c]);
@@ -27,7 +28,7 @@ const slug = (a: string) => slugOf(pretty(a));
 function one(list: Traveller[]) {
   const h = location.hash.slice(1).toLowerCase(), t = list.find(x => slug(x.addr) === h) ?? list.find(x => slugOf(friendlyName(x.addr)) === h), el = $("one");
   $("all").hidden = !!t; el.hidden = !t; document.title = t ? `${pretty(t.addr)} on Fathom` : "Fathom hiscores"; if (!t) return;
-  const rank = [...list].sort(SORTS.levels).indexOf(t) + 1, kit = [...S.GEAR.map((g, k) => g.steps[t.you.gear[k]]), t.you.hat ? `Winter hat of ${t.you.hat}` : ""].filter(Boolean);
+  const rank = [...list].sort(SORTS.levels).indexOf(t) + 1, kit = [...S.GEAR.map((g, k) => g.steps[t.you.gear[k]]), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? ""].filter(Boolean);
   const notes = isle!.notes.filter(n => n.by === t.addr && !n.pending), gave = t.you.gave.map((n, c) => n ? `${S.CAMP_NAMES[c]} ${n.toLocaleString("en")}` : "").filter(Boolean);
   el.innerHTML = `<a class="back" href="#">All travellers</a><h2><i style="background:${colour(t.addr)}"></i>${esc(pretty(t.addr))}</h2>
     <div class="facts"><span>Rank <b>${rank}</b></span><span>Total <b>${totalLevel(t.you)}</b></span><span>Days <b>${t.days}</b></span><span>${S.CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</span></div>

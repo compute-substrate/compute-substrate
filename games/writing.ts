@@ -60,7 +60,14 @@ export async function welcomeNew(net: any, me: BrowserKey) {
   await takeFreeStart(net, me);
 }
 
-export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites: string[] = FREE_STARTS, quiet?: (on: boolean) => void) {
+// `words`: the used-up panel in a game's own words (what's written, and what becomes of what you've
+// done meanwhile); without them, Stillwater's and Lamplight's
+export type Words = { kicker: string; lead: string; leadNone: string; kept: [string, string]; keptToo?: boolean };
+export function makeWriter(net: any, me: BrowserKey, show: (html: string) => void, look: Look, invites: string[] = FREE_STARTS, quiet?: (on: boolean) => void, words: Partial<Words> = {}) {
+  const W: Words = { kicker: "Before your next move",
+    lead: "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little, and you've used what you had.",
+    leadNone: "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little. Newcomers get a free start, but none are left just now.",
+    kept: ["Nothing is lost", "Your level, your catches and your finds are all still yours. Only the next move is waiting."], ...words };
   let starting: Promise<boolean> | null = null;
   const sum = (us: { value: bigint | number | string }[]) => us.reduce((s, u) => s + BigInt(u.value), 0n);
   // what can be spent now, and what's tied up in moves still on their way
@@ -79,15 +86,14 @@ export function makeWriter(net: any, me: BrowserKey, show: (html: string) => voi
   // the panel for having used it all up. `none`: this key never got its free start, because none
   // were open just then (so coming back later really can help)
   const usedUp = (none: boolean) => new Promise<boolean>(resolve => notice({
-    look, kicker: "Before your next move", title: none ? "No free starts right now" : "You've used up what you had",
-    lead: none
-      ? "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little. Newcomers get a free start, but none are left just now."
-      : "Everything you do here is written down for good, so everyone sees the same world and nobody can take it back. Writing something down costs a little, and you've used what you had.",
+    look, kicker: W.kicker, title: none ? "No free starts right now" : "You've used up what you had",
+    lead: none ? W.leadNone : W.lead,
     points: none ? [
+      ...(W.keptToo ? [W.kept] : []),
       ["Come back a little later", "People leave free starts for newcomers now and then."],
       ["Or start in Doorway", `Open Fathom in <a href="https://doorway.place" target="_blank" rel="noopener">Doorway</a>, where you can add what you need yourself.`],
     ] : [
-      ["Nothing is lost", "Your level, your catches and your finds are all still yours. Only the next move is waiting."],
+      W.kept,
       me.doorway
         ? ["Add more in Doorway", "It takes a minute. Your move goes through by itself once it's there."]
         : ["Carry on in Doorway", `The free start is once per person. Save a copy of yourself, open Fathom in <a href="https://doorway.place" target="_blank" rel="noopener">Doorway</a> and bring the copy in. There you can add more.`],

@@ -4,8 +4,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { paint } from "./gfx";
+import type { Mastery } from "./capes";
 
 const std = (color: THREE.ColorRepresentation, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, flatShading: true, ...o });
+// people are rounder than the things they carry: cloth, skin and hair are shaded smooth, metal and wood keep their facets
+const soft = (color: THREE.ColorRepresentation, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.82, ...o });
+const lathe = (pts: [number, number][], seg = 18) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+const ball = (r: number, sx = 1, sy = 1, sz = 1, w = 14, h = 10) => new THREE.SphereGeometry(r, w, h).scale(sx, sy, sz);
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => { const b = new THREE.Mesh(g, m); b.position.set(x, y, z); b.castShadow = true; return b; };
 const grp = (x: number, y: number, z: number, ...kids: THREE.Object3D[]) => { const g = new THREE.Group(); g.position.set(x, y, z); if (kids.length) g.add(...kids); return g; };
 const part = (g: THREE.BufferGeometry, low: string, high: string, y0: number, y1: number, rough = 0.06) => paint(g.index ? g.toNonIndexed() : g, low, high, y0, y1, rough);
@@ -29,10 +34,10 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const capeC = capeOf(key), cloth = [hsl(0.11, 0.3, 0.72), hsl(0.09, 0.22, 0.6), hsl(0.58, 0.14, 0.66), hsl(0.3, 0.14, 0.6)][hue(key, 11) % 4];
   const skin = [hsl(0.07, 0.5, 0.74), hsl(0.065, 0.45, 0.62), hsl(0.06, 0.4, 0.46), hsl(0.05, 0.38, 0.33)][hue(key, 3) % 4];
   const hair = [hsl(0.07, 0.45, 0.18), hsl(0.08, 0.5, 0.32), hsl(0.11, 0.6, 0.6), hsl(0, 0, 0.1), hsl(0.03, 0.6, 0.38), hsl(0, 0, 0.78)][hue(key, 5) % 6];
-  const M = { tunic: std(cloth), dark: std(cloth.clone().multiplyScalar(0.7)), cape: std(capeC, { side: THREE.DoubleSide }), capeIn: std(capeC.clone().multiplyScalar(0.6)), skin: std(skin, { roughness: 0.65 }), hair: std(hair), legs: std("#3b4050"),
-    leather: std("#4a3324"), hat: std(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5]), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), blade: std("#8f9298", { metalness: 0.7, roughness: 0.3 }), tool: std("#8f9298", { metalness: 0.7, roughness: 0.34 }), hide: std("#7a5536", { roughness: 0.95 }), fur: std("#3d2a1d", { roughness: 1 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: std("#1d1a22", { roughness: 0.3 }) };
+  const M = { tunic: soft(cloth), dark: soft(cloth.clone().multiplyScalar(0.7), { side: THREE.DoubleSide }), cape: soft(capeC, { side: THREE.DoubleSide }), capeOut: soft("#ffffff", { side: THREE.FrontSide, roughness: 0.9 }), capeIn: soft(capeC.clone().multiplyScalar(0.55), { side: THREE.BackSide, roughness: 0.95 }), skin: soft(skin, { roughness: 0.7, emissive: skin.clone().multiplyScalar(0.2) }), hair: soft(hair, { roughness: 0.9 }), legs: soft("#3b4050"),
+    leather: soft("#4a3324"), hat: soft(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5], { roughness: 0.9 }), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), blade: std("#8f9298", { metalness: 0.7, roughness: 0.3 }), tool: std("#8f9298", { metalness: 0.7, roughness: 0.34 }), hide: soft("#7a5536", { roughness: 0.95, side: THREE.DoubleSide }), fur: soft("#3d2a1d", { roughness: 1 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: soft("#1d1a22", { roughness: 0.3 }) };
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-  const leg = (x: number) => grp(x, 0.46, 0, mesh(new THREE.CapsuleGeometry(0.066, 0.24, 3, 7), M.legs, 0, -0.19, 0), mesh(new THREE.BoxGeometry(0.135, 0.13, 0.21), M.leather, 0, -0.395, 0.03));
+  const leg = (x: number) => grp(x, 0.46, 0, mesh(new THREE.CapsuleGeometry(0.066, 0.24, 6, 12), M.legs, 0, -0.19, 0), mesh(ball(0.1, 0.72, 0.66, 1.16), M.leather, 0, -0.395, 0.035), mesh(new THREE.CylinderGeometry(0.076, 0.07, 0.05, 12), M.leather, 0, -0.325, 0));
   const legL = leg(-0.088), legR = leg(0.088);
   // tools: in the hand when they're in use, on the back and the belt when they're not
   const axeShape = () => grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.56, 6), M.wood, 0, 0.19, 0), mesh(new THREE.BoxGeometry(0.035, 0.15, 0.17), M.tool, 0, 0.4, 0.085), mesh(new THREE.BoxGeometry(0.045, 0.09, 0.05), M.leather, 0, 0.4, -0.02));
@@ -41,41 +46,94 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   // a rod: long, thin, a little whippy at the tip
   const rod = grp(0, 0, 0, mesh(new THREE.CylinderGeometry(0.008, 0.02, 1.55, 5), M.wood, 0, 0.72, 0), mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.16, 6), M.leather, 0, 0.0, 0));
   const axe = axeShape(), sword = swordShape(), pickaxe = pickShape(), hand = grp(0, -0.31, 0.02, axe, sword, pickaxe, rod); hand.rotation.x = Math.PI / 2;
-  const arm = (x: number, ...held: THREE.Object3D[]) => grp(x, 0.36, 0, mesh(new THREE.CapsuleGeometry(0.052, 0.2, 3, 7), M.tunic, 0, -0.14, 0), mesh(new THREE.IcosahedronGeometry(0.052, 1), M.skin, 0, -0.31, 0), ...held);
+  const arm = (x: number, ...held: THREE.Object3D[]) => grp(x, 0.36, 0, mesh(new THREE.CapsuleGeometry(0.054, 0.2, 6, 12), M.tunic, 0, -0.14, 0), mesh(ball(0.053, 1, 1, 1, 10, 8), M.skin, 0, -0.31, 0), ...held);
   const armL = arm(-0.205), armR = arm(0.205, hand);
-  const swordBack = swordShape(); swordBack.position.set(0.02, 0.1, -0.275); swordBack.rotation.set(0, 0, 2.5);
+  // (the sword rides under the cape: its hilt shows over a shoulder, its point below the hem)
+  const swordBack = swordShape(); swordBack.position.set(0.02, 0.1, -0.178); swordBack.rotation.set(0, 0, 2.5);
   const axeBelt = axeShape(); axeBelt.position.set(-0.2, 0.12, -0.04); axeBelt.rotation.set(0.25, 0, 3.0); axeBelt.scale.setScalar(0.85);
   // the head: a face, hair, and a wide hat with a feather in your colour
-  const skull = mesh(new THREE.IcosahedronGeometry(0.19, 1).scale(1, 1.03, 0.97), M.skin, 0, 0.2, 0);
-  const hairCap = mesh(new THREE.SphereGeometry(0.205, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.56), M.hair, 0, 0.21, -0.015); hairCap.rotation.x = -0.32;
-  const hat = grp(0, 0.335, 0, mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.025, 12), M.hat), mesh(new THREE.CylinderGeometry(0.125, 0.175, 0.17, 9), M.hat, 0, 0.09, 0), mesh(new THREE.CylinderGeometry(0.178, 0.18, 0.045, 9), M.cape, 0, 0.035, 0));
-  const feather = mesh(new THREE.ConeGeometry(0.03, 0.3, 4), M.cape, 0.14, 0.2, -0.05); feather.rotation.set(-0.5, 0, -0.5); hat.add(feather); hat.rotation.set(-0.1, 0, 0.06);
+  const skull = mesh(ball(0.19, 1, 1.03, 0.97, 20, 14), M.skin, 0, 0.2, 0);
+  const hairCap = mesh(new THREE.SphereGeometry(0.205, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), M.hair, 0, 0.21, -0.015); hairCap.rotation.x = -0.32;
+  // (a brim that dips and turns up at its edge, a crown rounded over the top, a band in your colour)
+  const hat = grp(0, 0.335, 0, mesh(lathe([[0.001, 0.012], [0.19, 0.012], [0.275, -0.006], [0.325, 0.004], [0.335, 0.022], [0.325, 0.03], [0.27, 0.018], [0.19, 0.03], [0.001, 0.03]], 22), M.hat),
+    mesh(lathe([[0.18, 0.02], [0.176, 0.08], [0.162, 0.135], [0.13, 0.172], [0.07, 0.19], [0.001, 0.194]], 18), M.hat), mesh(new THREE.CylinderGeometry(0.18, 0.184, 0.048, 18, 1, true), M.cape, 0, 0.052, 0));
+  const feather = mesh(new THREE.ConeGeometry(0.034, 0.32, 7).scale(1, 1, 0.42), M.cape, 0.14, 0.2, -0.05); feather.rotation.set(-0.5, 0, -0.5); hat.add(feather); hat.rotation.set(-0.1, 0, 0.06);
   // a winter hat, for whoever's fished one up: knitted, red, with a white band and a bobble
-  const wool = std("#c8372d", { roughness: 1 }), fleece = std("#f4f1ea", { roughness: 1 });
-  const winterHat = grp(0, 0.3, 0, mesh(new THREE.SphereGeometry(0.205, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.25, 1), wool, 0, 0.03, 0), mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.075, 12), fleece, 0, 0.04, 0), mesh(new THREE.IcosahedronGeometry(0.065, 1), fleece, 0.03, 0.31, -0.04)); winterHat.rotation.set(-0.12, 0, 0.05); winterHat.visible = false;
-  const head = grp(0, 0.43, 0, mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 6), M.skin, 0, 0.02, 0), skull, hairCap, mesh(new THREE.BoxGeometry(0.2, 0.14, 0.07), M.hair, 0, 0.1, -0.16), hat, winterHat,
-    mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, -0.066, 0.2, 0.168), mesh(new THREE.SphereGeometry(0.024, 6, 5), M.eye, 0.066, 0.2, 0.168));
-  // the cape: three lengths, each hinged to the one above
-  const capeSeg = (wd: number, depth = 0): THREE.Group => { const g = grp(0, depth ? -0.19 : 0, 0, mesh(new THREE.BoxGeometry(wd, 0.2, 0.018), M.cape, 0, -0.095, 0)); if (depth < 2) g.add(capeSeg(wd + 0.05, depth + 1)); return g; };
-  const cape = capeSeg(0.36); cape.position.set(0, 0.4, -0.185);
-  const capes: THREE.Group[] = []; { let c: THREE.Object3D | undefined = cape; while (c && (c as THREE.Group).isGroup) { capes.push(c as THREE.Group); c = c.children[1]; } }
-  const torso = grp(0, 0.46, 0,
-    mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.42, 8), M.tunic, 0, 0.2, 0), mesh(new THREE.CylinderGeometry(0.203, 0.207, 0.055, 8), M.leather, 0, 0.07, 0), mesh(new THREE.BoxGeometry(0.06, 0.06, 0.02), M.gold, 0, 0.07, 0.2),
-    mesh(new THREE.CylinderGeometry(0.105, 0.16, 0.07, 8), M.cape, 0, 0.415, 0), mesh(new THREE.CylinderGeometry(0.205, 0.235, 0.12, 8, 1, true), M.dark, 0, -0.04, 0),
-    mesh(new THREE.BoxGeometry(0.13, 0.13, 0.07), M.leather, 0.2, 0.02, 0.02), armL, armR, head, cape, swordBack, axeBelt);
+  const wool = soft("#c8372d", { roughness: 1 }), fleece = soft("#f4f1ea", { roughness: 1 });
+  const winterHat = grp(0, 0.3, 0, mesh(new THREE.SphereGeometry(0.205, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.25, 1), wool, 0, 0.03, 0), mesh(new THREE.TorusGeometry(0.2, 0.04, 8, 20).rotateX(Math.PI / 2), fleece, 0, 0.045, 0), mesh(ball(0.066), fleece, 0.03, 0.31, -0.04)); winterHat.rotation.set(-0.12, 0, 0.05); winterHat.visible = false;
+  const head = grp(0, 0.43, 0, mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 10), M.skin, 0, 0.02, 0), skull, hairCap, mesh(ball(0.125, 0.86, 0.66, 0.5), M.hair, 0, 0.1, -0.145), hat, winterHat,
+    mesh(ball(0.024, 1, 1.15, 1, 8, 6), M.eye, -0.066, 0.2, 0.168), mesh(ball(0.024, 1, 1.15, 1, 8, 6), M.eye, 0.066, 0.2, 0.168));
+  // The cape: one piece of cloth, pinned across the shoulders, that hangs and swings. It wraps a little
+  // round the shoulders at the top, widens toward a rounded hem, and is darker inside than out. What's
+  // painted on it (plain, or a mastery cape's gold and colours) is a small picture laid over it.
+  const COLS = 8, ROWS = 10, capeG = new THREE.BufferGeometry(), capeP = new Float32Array((COLS + 1) * (ROWS + 1) * 3), capeUV = new Float32Array((COLS + 1) * (ROWS + 1) * 2), capeI: number[] = [];
+  for (let j = 0; j <= ROWS; j++) for (let i = 0; i <= COLS; i++) { capeUV[(j * (COLS + 1) + i) * 2] = i / COLS; capeUV[(j * (COLS + 1) + i) * 2 + 1] = 1 - j / ROWS; }
+  for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) { const a = j * (COLS + 1) + i, b = a + 1, c = a + COLS + 1, d = c + 1; capeI.push(a, b, c, b, d, c); }
+  capeG.setAttribute("position", new THREE.BufferAttribute(capeP, 3)); capeG.setAttribute("uv", new THREE.BufferAttribute(capeUV, 2)); capeG.setIndex(capeI);
+  const cape = grp(0, 0.4, -0.198, mesh(capeG, M.capeOut), mesh(capeG, M.capeIn)); cape.children.forEach(c => { c.frustumCulled = false; });
+  let capeLen = 0.56, capeWide = 1;
+  function hang(bend: number, now: number) {
+    for (let i = 0; i <= COLS; i++) {
+      const u = i / COLS * 2 - 1, seg = capeLen / ROWS * (1 - 0.13 * u * u);
+      let y = 0, z = 0;
+      for (let j = 0; j <= ROWS; j++) {
+        const v = j / ROWS, a = bend * (0.5 + 0.85 * v) + Math.sin(now * 5.2 - j * 0.75 + u * 1.2) * 0.05 * v * (1 + bend * 2.2);
+        if (j) { y -= seg * Math.cos(a); z -= seg * Math.sin(a); }
+        const k = (j * (COLS + 1) + i) * 3, hw = (0.168 + 0.085 * v ** 0.8) * (1 + (capeWide - 1) * v);
+        capeP[k] = u * hw; capeP[k + 1] = y; capeP[k + 2] = z + 0.13 * u * u * (1 - 0.62 * v) - 0.025 * Math.sin(Math.PI * v) * (1 - u * u);
+      }
+    }
+    capeG.attributes.position.needsUpdate = true; capeG.computeVertexNormals();
+  }
+  // the trunk: a tunic that's a little narrower front to back than side to side, belted
+  const TUNIC: [number, number][] = [[0.209, -0.02], [0.203, 0.05], [0.176, 0.17], [0.178, 0.28], [0.166, 0.36], [0.125, 0.42], [0.06, 0.448], [0.001, 0.452]];
+  const trunk = grp(0, 0, 0, mesh(lathe(TUNIC), M.tunic), mesh(new THREE.TorusGeometry(0.2, 0.024, 7, 22).rotateX(Math.PI / 2), M.leather, 0, 0.07, 0),
+    mesh(new THREE.CylinderGeometry(0.108, 0.158, 0.075, 18), M.cape, 0, 0.418, 0), mesh(lathe([[0.24, -0.1], [0.222, -0.04], [0.207, 0.02]]), M.dark));
+  trunk.scale.z = 0.88;
+  // a mastery cape's collar stands higher, in gold
+  const goldCloth = soft("#e2b548", { metalness: 0.35, roughness: 0.5, side: THREE.DoubleSide });
+  const highCollar = mesh(new THREE.LatheGeometry([[0.162, 0.385], [0.15, 0.43], [0.156, 0.468], [0.17, 0.48]].map(([r, y]) => new THREE.Vector2(r, y)), 14, Math.PI * 0.42, Math.PI * 1.16), goldCloth); highCollar.visible = false; trunk.add(highCollar);
+  const torso = grp(0, 0.46, 0, trunk, mesh(new THREE.BoxGeometry(0.06, 0.06, 0.022), M.gold, 0, 0.07, 0.19),
+    mesh(ball(0.075, 0.95, 1, 0.55), M.leather, 0.19, 0.01, 0.03), armL, armR, head, cape, swordBack, axeBelt);
   // armour: a vest, then a coat's skirt, then studs and shoulders, then a fur mantle, as it gets better
-  const vest = mesh(new THREE.CylinderGeometry(0.162, 0.212, 0.34, 8), M.hide, 0, 0.21, 0), skirt = mesh(new THREE.CylinderGeometry(0.214, 0.262, 0.2, 8, 1, true), M.hide, 0, -0.06, 0);
-  const studs = grp(0, 0, 0, ...[-0.09, 0, 0.09].map(x => mesh(new THREE.IcosahedronGeometry(0.022, 0), M.tool, x, 0.3, 0.17 - Math.abs(x) * 0.25)), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, -0.215, 0.39, 0), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, 0.215, 0.39, 0));
-  const mantle = mesh(new THREE.TorusGeometry(0.17, 0.075, 5, 9).rotateX(Math.PI / 2), M.fur, 0, 0.4, -0.01);
-  torso.add(vest, skirt, studs, mantle);
+  const vest = mesh(lathe(TUNIC.slice(1, 5).map(([r, y]) => [r + 0.012, y] as [number, number])), M.hide), skirt = mesh(lathe([[0.268, -0.16], [0.24, -0.06], [0.217, 0.04]]), M.hide);
+  const studs = grp(0, 0, 0, ...[-0.09, 0, 0.09].map(x => mesh(new THREE.IcosahedronGeometry(0.022, 0), M.tool, x, 0.3, 0.155 - Math.abs(x) * 0.25)), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, -0.215, 0.39, 0), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, 0.215, 0.39, 0));
+  const mantle = mesh(new THREE.TorusGeometry(0.17, 0.075, 8, 18).rotateX(Math.PI / 2), M.fur, 0, 0.4, -0.01);
+  trunk.add(vest, skirt); torso.add(studs, mantle);
   body.add(legL, legR, torso);
   root.scale.setScalar(1.18);
   // what they carry and wear, as good as it's been made: [blade, tools, armour], each 0..4
   const METAL = ["#8f9298", "#c98146", "#b3bac4", "#e9eff6", "#bfe6ff"];
+  // what's on the cape: a small picture. A plain cape is its colour and nothing more; a mastery cape has
+  // a gold border and hem, a band of colours above the hem for each skill mastered, and a mark in the middle
+  const cloakCv = document.createElement("canvas"); cloakCv.width = 96; cloakCv.height = 160;
+  const cloakTex = new THREE.CanvasTexture(cloakCv); cloakTex.colorSpace = THREE.SRGBColorSpace; M.capeOut.map = cloakTex;
+  function paintCape(m: Mastery | null) {
+    const x = cloakCv.getContext("2d")!, W = 96, H = 160, base = m ? m.colour : `#${capeC.getHexString()}`;
+    x.fillStyle = base; x.fillRect(0, 0, W, H);
+    if (m) {
+      const gold = "#e9bd4f", deep = "#a8791f";
+      // a soft fall of light down the cloth
+      const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "rgba(255,255,255,.10)"); g.addColorStop(1, "rgba(0,0,0,.16)"); x.fillStyle = g; x.fillRect(0, 0, W, H);
+      // the hem: gold, and above it a band for each skill mastered
+      const band = m.hem.length ? 13 : 0;
+      if (band) { m.hem.forEach((c, k) => { x.fillStyle = c; x.fillRect(Math.round(k * W / m.hem.length), H - 15 - band, Math.ceil(W / m.hem.length), band); }); x.fillStyle = deep; x.fillRect(0, H - 17 - band, W, 2); }
+      x.fillStyle = gold; x.fillRect(0, H - 15, W, 15); x.fillStyle = deep; x.fillRect(0, H - 16, W, 2); x.fillRect(0, H - 5, W, 1.5);
+      // gold down both edges
+      x.fillStyle = gold; x.fillRect(0, 0, 7, H); x.fillRect(W - 7, 0, 7, H); x.fillStyle = deep; x.fillRect(7, 0, 1.5, H - 15); x.fillRect(W - 8.5, 0, 1.5, H - 15);
+      // the mark: a gold diamond with a star cut in it
+      x.save(); x.translate(W / 2, H * 0.4); x.fillStyle = gold; x.beginPath(); x.moveTo(0, -24); x.lineTo(17, 0); x.lineTo(0, 24); x.lineTo(-17, 0); x.closePath(); x.fill();
+      x.fillStyle = base; x.beginPath(); for (let k = 0; k < 8; k++) { const r = k % 2 ? 4 : 11, a = k * Math.PI / 4 - Math.PI / 2; x.lineTo(Math.cos(a) * r, Math.sin(a) * r * 1.25); } x.closePath(); x.fill(); x.restore();
+    }
+    cloakTex.needsUpdate = true;
+  }
   let worn = "";
-  function wear(g: number[], winter = 0) {
-    const k = g.join("") + winter; if (k === worn) return; worn = k;
+  function wear(g: number[], winter = 0, mastery: Mastery | null = null) {
+    const k = g.join("") + winter + (mastery?.id ?? ""); if (k === worn) return; worn = k;
     hat.visible = !winter; winterHat.visible = !!winter;
+    // a mastery cape: longer, fuller, a high gold collar, lined in gold, and catching the light a little
+    capeLen = mastery ? 0.76 : 0.56; capeWide = mastery ? 1.16 : 1; highCollar.visible = !!mastery; paintCape(mastery);
+    M.capeIn.color.set(mastery ? "#b98a2c" : capeC.clone().multiplyScalar(0.55)); M.capeOut.emissive.set(mastery ? mastery.colour : "#000000"); M.capeOut.emissiveIntensity = mastery ? 0.22 : 0;
     M.blade.color.set(METAL[g[0]] ?? METAL[0]); M.blade.emissive.set(g[0] >= 4 ? "#3a9cff" : "#000000"); M.blade.emissiveIntensity = 0.7;
     M.tool.color.set(METAL[g[1]] ?? METAL[0]); M.tool.emissive.set(g[1] >= 4 ? "#3a9cff" : "#000000"); M.tool.emissiveIntensity = 0.5;
     vest.visible = g[2] >= 1; skirt.visible = g[2] >= 2; studs.visible = g[2] >= 3; mantle.visible = g[2] >= 4;
@@ -84,7 +142,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   if (o.ghost) { for (const m of Object.values(M)) m.transparent = true; root.traverse(x => { x.castShadow = false; }); }
   // how much of them shows (anyone solid is simply there or not)
   const fade = (v: number) => { root.visible = v > (o.ghost ? 0.02 : 0.5); if (o.ghost) for (const m of Object.values(M)) m.opacity = v; };
-  const dispose = () => { root.traverse(x => { (x as THREE.Mesh).geometry?.dispose(); }); for (const m of Object.values(M)) m.dispose(); };
+  const dispose = () => { root.traverse(x => { (x as THREE.Mesh).geometry?.dispose(); }); for (const m of Object.values(M)) m.dispose(); goldCloth.dispose(); wool.dispose(); fleece.dispose(); cloakTex.dispose(); };
 
   // every joint's angle now, and where it's heading
   const J = { legL: 0, legR: 0, aLx: 0, aLz: 0.08, aRx: 0, aRy: 0, aRz: -0.08, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.12 };
@@ -141,7 +199,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     armL.rotation.set(J.aLx, 0, J.aLz); armR.rotation.set(J.aRx, J.aRy, J.aRz);
     torso.rotation.set(J.tx, J.ty, 0); head.rotation.set(J.hx, J.hy - J.ty * 0.6, 0);
     body.position.set(0, J.by * (1 - flat) + 0.1 * flat + Math.sin(Math.min(1, flat * 1.4) * Math.PI) * 0.12, J.bz); body.rotation.x = J.bx; body.rotation.z = flat * 1.46;
-    capes.forEach((c, i) => { c.rotation.x = J.cape * (i === 0 ? 1 : 0.55) + Math.sin(now * 5 + i * 1.3) * 0.04 * (1 + J.cape * 2); });
+    hang(J.cape, now);
   }
   return { root, animate, fade, dispose, wear };
 }

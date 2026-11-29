@@ -10,7 +10,7 @@
 //   G w n n       give n of what you carry to the camp (w: 0 logs, 1 ore, 2 herbs, 3 hides, 4 fish)
 // in the 64 characters a record can hold safely.
 import type { Ev, Player } from "./sim";
-import { packPlayer, unpackPlayer } from "./sim";
+import { packPlayer, unpackPlayer, RULES } from "./sim";
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const val = (c: string) => B64.indexOf(c);
@@ -66,14 +66,16 @@ export const PER_RECORD = 440, NOTE_MAX = 120;
 export const tidyNote = (t: string) => [...t.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()].slice(0, NOTE_MAX).join("");
 const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64 = (t: string) => { try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0))); } catch { return null; } };
-export const saveText = (block: number, before: string, you: Player, evs: Ev[], note = "") => `${block.toString(36)}.${before}~${packPlayer(you)}~${encode(evs)}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
+// (`rules`: which rules the stretch was played under. The first rules go unnamed, as every save made
+// under them was; any later ones follow the save it comes after: <block>.<before>.<rules>)
+export const saveText = (block: number, before: string, you: Player, evs: Ev[], note = "", rules = RULES) => `${block.toString(36)}.${before}${rules > 1 ? `.${rules.toString(36)}` : ""}~${packPlayer(you)}~${encode(evs)}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
 export function toRecords(tag: string, text: string): string[] {
   const parts: string[] = [];
   for (let i = 0; i < text.length; i += PER_RECORD) parts.push(text.slice(i, i + PER_RECORD));
   if (!parts.length) parts.push("");
   return parts.map((p, i) => `roam ${tag} ${i + 1}/${parts.length} ${p}`);
 }
-export function fromRecords(texts: string[]): { tag: string; block: number; before: string; you: Player; evs: Ev[]; note: string } | null {
+export function fromRecords(texts: string[]): { tag: string; block: number; before: string; rules: number; you: Player; evs: Ev[]; note: string } | null {
   const parts = texts.map(t => /^roam (\w{1,16}) (\d+)\/(\d+) ([A-Za-z0-9_~.-]*)$/.exec(t)).filter(Boolean) as RegExpExecArray[];
   if (!parts.length) return null;
   const n = +parts[0][3], tag = parts[0][1];
@@ -81,6 +83,6 @@ export function fromRecords(texts: string[]): { tag: string; block: number; befo
   for (const m of parts) if (m[1] === tag && +m[3] === n) got.set(+m[2], m[4]);
   if (got.size !== n) return null;
   const text = [...Array(n)].map((_, i) => got.get(i + 1) ?? "").join("");
-  const [h, p, e, nt] = text.split("~"), head = /^([0-9a-z]{1,10})\.([0-9a-f]{0,16})$/.exec(h ?? ""), you = p ? unpackPlayer(p) : null, evs = e !== undefined ? decode(e) : null;
-  return head && you && evs ? { tag, block: parseInt(head[1], 36), before: head[2], you, evs, note: nt ? tidyNote(unb64(nt) ?? "") : "" } : null;
+  const [h, p, e, nt] = text.split("~"), head = /^([0-9a-z]{1,10})\.([0-9a-f]{0,16})(?:\.([1-9a-z][0-9a-z]?))?$/.exec(h ?? ""), you = p ? unpackPlayer(p) : null, evs = e !== undefined ? decode(e) : null;
+  return head && you && evs ? { tag, block: parseInt(head[1], 36), before: head[2], rules: head[3] ? parseInt(head[3], 36) : 1, you, evs, note: nt ? tidyNote(unb64(nt) ?? "") : "" } : null;
 }

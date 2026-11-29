@@ -65,6 +65,12 @@
   #menu { display: grid; min-width: 150px; max-width: 260px; padding: 5px; border-radius: 13px; }
   #menu button { display: block; padding: 9px 12px; border: 0; border-radius: 9px; background: none; color: #e6dfd2; font: 500 14px Inter, sans-serif; text-align: left; cursor: pointer; white-space: nowrap; } #menu button:hover { background: rgba(255,255,255,.08); } #menu b { color: var(--gold); font-weight: 700; }
   #menu p { margin: 0; padding: 8px 11px; font: 500 italic 17px/1.3 var(--serif); color: #f0e8da; }
+  /* the panel for having nothing left to write with (the games' own, in this page's shapes and lettering) */
+  body .welcome .card { border-radius: 22px; box-shadow: 0 0 0 1px var(--edge), 0 24px 70px rgba(0,0,0,.6); padding: 28px 26px 24px; }
+  body .welcome h2 { font: 700 31px/1.1 var(--serif); letter-spacing: .01em; } body .welcome .k { font: 700 11px Inter, sans-serif; }
+  body .welcome li { border-radius: 14px; box-shadow: none; background: rgba(255,244,225,.05); } body .welcome li span { border-radius: 50%; box-shadow: none; }
+  body .welcome button { border-radius: 999px; box-shadow: none; font: 700 15px Inter, sans-serif; } body .welcome button.second { box-shadow: inset 0 0 0 1px var(--edge); } body .welcome a { color: var(--gold); }
+  #menu .row { display: grid; grid-template-columns: 1fr auto; align-items: center; } #menu .eye { padding: 9px 10px; color: var(--muted); } #menu .eye svg { width: 17px; height: 17px; display: block; }
   .it.bump { animation: bump .45s cubic-bezier(.2,1.6,.4,1); }
   @keyframes bump { 30% { transform: scale(1.4); } }
   .corner { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 9px; pointer-events: auto; }

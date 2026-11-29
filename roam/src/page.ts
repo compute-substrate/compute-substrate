@@ -21,6 +21,7 @@ import { makeLife } from "./life";
 import { makeFx } from "./fx";
 import { person, creature, capeOf, type Doing, type Being } from "./actors";
 import { makeOthers } from "./others";
+import { masteryOf, capeShown } from "./capes";
 import { nameOf, chose, loadNames } from "../../games/names";
 import { tidyNote, NOTE_MAX } from "./log";
 import { audio } from "./audio";
@@ -44,7 +45,12 @@ const LOOK = { bg: "#121a20", edge: "#2a3a44", ink: "#eef1ec", muted: "#9aa8ac",
 let writerSaid = "";
 // (what the writer has to say on its way isn't put on the screen: saves are written behind the game, and
 // the one thing worth stopping anyone for, having nothing left to write with, has a panel of its own)
-const write = makeWriter(net, me, () => {}, LOOK, FREE_STARTS, () => {});
+const write = makeWriter(net, me, () => {}, LOOK, FREE_STARTS, () => {}, {
+  kicker: "Your rest is waiting to be written", keptToo: true,
+  lead: "Each rest is written down for good, so everyone sees the same island and nobody can take it back. Writing one down costs a little, and you've used what you had.",
+  leadNone: "Each rest is written down for good, so everyone sees the same island and nobody can take it back. Writing one down costs a little. Newcomers get a free start, but none are left just now.",
+  kept: ["Nothing is lost", "What you've done is kept on this device, and is written by itself as soon as it can be. You can go on playing."],
+});
 const roam = makeNet(net, mine);
 welcomeNew(net, me).catch(() => {});
 
@@ -85,6 +91,7 @@ function snowfall(t: number, focus: THREE.Vector3) {
 
 // ── words and pictures that rise over someone and fade ──
 const IC = {
+  eye: `<svg viewBox="0 0 20 20"><path d="M1.5 10C3.600 6 6.600 4 10 4s6.400 2 8.500 6c-2.100 4-5.100 6-8.500 6s-6.400-2-8.500-6z" fill="none" stroke="currentColor" stroke-width="1.600"/><circle cx="10" cy="10" r="2.600" fill="currentColor"/></svg>`,
   log: `<svg viewBox="0 0 20 20"><rect x="2" y="6" width="14" height="8" rx="4" fill="#9a6b3c"/><ellipse cx="16" cy="10" rx="2.6" ry="4" fill="#e2bf86"/><ellipse cx="16" cy="10" rx="1.1" ry="1.8" fill="#b98a52"/></svg>`,
   herb: `<svg viewBox="0 0 20 20"><path d="M10 18V9" stroke="#5aa552" stroke-width="2" stroke-linecap="round"/><path d="M10 12C5 12 3 9 3 6c4 0 7 2 7 6zM10 10c0-4 3-6 7-6 0 3-2 6-7 6z" fill="#6fbf5f"/><circle cx="10" cy="5" r="2.4" fill="#c79bff"/></svg>`,
   hide: `<svg viewBox="0 0 20 20"><path d="M5 3l2 2h6l2-2 2 3-2 3 1 6-3 2-3-1-3 1-3-2 1-6-2-3z" fill="#b98f62"/></svg>`,
@@ -112,7 +119,7 @@ const later: { at: number; run: () => void }[] = [];
 
 // ── play ──
 // (a stretch of play: where it began, the save it follows, and the block its dice came from)
-let s: S.Session | null = null, seed = "", seedBlock = 0, winter = 0, before = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
+let s: S.Session | null = null, seed = "", seedBlock = 0, winter = 0, rules = S.RULES, before = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
 let playing = false, saving = false, clock = 0, alpha = 0;
 // struck down: for a few seconds the world holds still, and you're drawn where it happened (the rules have already put you by your fire)
 let dead: { at: number; where: THREE.Vector3; cut: boolean } | null = null, had = [0, 0, 0, 0];
@@ -245,21 +252,39 @@ const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-function pick(cx: number, cy: number): { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number } | null {
-  if (!s) return null;
+type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number; sign?: number };
+// Everything under the pointer, nearest first: whatever a line from the eye through that spot passes
+// through, down to the ground. A creature within a finger's width of the spot comes before anything
+// else, so one standing among the trees can always be got at (`reach`: how near, on the screen).
+function pickAll(cx: number, cy: number, reach = 22): Thing[] {
+  if (!s) return [];
   const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...camps.boards, ...flora.pick, land.terrain], true);
+  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
+  const v = new THREE.Vector3(), near: [number, number][] = [];
+  for (const [i, f] of foes) { if (!f.root.visible || s.foes[i].dead) continue; v.copy(f.root.position).setY(f.root.position.y + 0.45).project(camera); if (v.z > 1) continue; const d = Math.hypot((v.x + 1) / 2 * r.width + r.left - cx, (1 - v.y) / 2 * r.height + r.top - cy); if (d < reach) near.push([d, i]); }
+  for (const [, i] of near.sort((a, b) => a[0] - b[0])) add({ id: S.idOf.foe(i), tx: 0, ty: 0 });
+  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...camps.boards, ...camps.signs, ...flora.pick, land.terrain], true);
   for (const h of hits) {
+    const one = thingAt(h); if (!one) continue;
+    add(one); if (h.object.name === "land") break;
+  }
+  return out;
+}
+const pick = (cx: number, cy: number): Thing | null => pickAll(cx, cy)[0] ?? null;
+function thingAt(h: THREE.Intersection): Thing | null {
+  if (!s) return null;
+  {
+    if (h.object.userData.sign !== undefined) return { id: null, tx: -1, ty: -1, sign: h.object.userData.sign };
     if (h.object.userData.camp !== undefined) return { id: null, tx: -1, ty: -1, board: h.object.userData.camp };
     let o: THREE.Object3D | null = h.object;
     while (o && o.userData.foe === undefined && o.userData.other === undefined && o.parent) o = o.parent;
     if (o?.userData.other !== undefined) return { id: null, tx: -1, ty: -1, who: o.userData.other, echo: o.userData.echo };
-    if (o?.userData.foe !== undefined) { if (!s.foes[o.userData.foe].dead) return { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 }; continue; }
-    if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); if (s.treeBack[i] <= s.tick) return { id: S.idOf.tree(s, i), tx: 0, ty: 0 }; continue; }
+    if (o?.userData.foe !== undefined) return s.foes[o.userData.foe].dead ? null : { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 };
+    if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); return s.treeBack[i] <= s.tick ? { id: S.idOf.tree(s, i), tx: 0, ty: 0 } : null; }
     if (h.object.name === "herbs" && h.instanceId !== undefined) return { id: S.idOf.herb(s, h.instanceId), tx: 0, ty: 0 };
-    if (h.object.name === "spots" && h.instanceId !== undefined) { if (s.spotBack[h.instanceId] <= s.tick) return { id: S.idOf.spot(s, h.instanceId), tx: 0, ty: 0 }; continue; }
-    if (h.object.name === "veins" && h.instanceId !== undefined) { if (s.veinBack[h.instanceId] <= s.tick) return { id: S.idOf.vein(s, h.instanceId), tx: 0, ty: 0 }; continue; }
+    if (h.object.name === "spots" && h.instanceId !== undefined) return s.spotBack[h.instanceId] <= s.tick ? { id: S.idOf.spot(s, h.instanceId), tx: 0, ty: 0 } : null;
+    if (h.object.name === "veins" && h.instanceId !== undefined) return s.veinBack[h.instanceId] <= s.tick ? { id: S.idOf.vein(s, h.instanceId), tx: 0, ty: 0 } : null;
     if (h.object.name === "land") {
       const tx = Math.floor(h.point.x + S.W / 2), ty = Math.floor(h.point.z + S.H / 2);
       // a tap on a camp means: go and stand by the fire
@@ -278,7 +303,7 @@ canvas.addEventListener("pointerdown", e => {
   canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); dist0 = cam.dist; } });
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
-  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined) ? what(a) : null; canvas.style.cursor = w ? "pointer" : "default"; hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
+  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined) ? what(a) : null; canvas.style.cursor = w ? "pointer" : "default"; hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
   hover("", 0, 0);
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
   if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.4, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
@@ -288,12 +313,13 @@ canvas.addEventListener("pointerup", e => {
   const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
   if (!p || pointers.size || !playing || !s || dead) return;
   if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 9 || performance.now() - p.t0 > 600) return;
-  const a = pick(e.clientX, e.clientY); if (a) act(a);
+  const a = pick(e.clientX, e.clientY); if (a) act(a, e.clientX, e.clientY);
 });
-type Picked = NonNullable<ReturnType<typeof pick>>;
-function act(a: Picked) {
+type Picked = Thing;
+function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
   audio.tap();
   if (a.who) showWho(a.who, !!a.echo);
+  else if (a.sign !== undefined) say1(what(a).look, x, y);
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
@@ -304,6 +330,7 @@ const TREES = { oak: "oak", pine: "pine", birch: "birch", gold: "golden tree", r
 function what(a: Picked): { verb: string; name: string; look: string } {
   const ss = s!, w = S.theWorld();
   if (a.who) return { verb: "See", name: pretty(a.who), look: a.echo ? `${pretty(a.who)}'s last journey, playing over.` : `${pretty(a.who)}, resting by the fire.` };
+  if (a.sign !== undefined) return { verb: "Read", name: "the sign", look: `${CAMP_NAMES[a.sign]} camp.${built[a.sign] > 0 ? ` It has ${HAS[built[a.sign]]}.` : ""}` };
   if (a.board !== undefined) { const n = (isle?.notes ?? []).filter(x => x.camp === a.board).length; return { verb: "Read", name: `the board at ${CAMP_NAMES[a.board]}`, look: n ? `${n === 1 ? "One note is" : `${n} notes are`} pinned to it.` : "Nothing's pinned to it yet." }; }
   if (a.id !== null) {
     if (a.id < ss.foes.length) { const k = ss.foes[a.id].kind; return { verb: "Fight", name: `the ${k}`, look: FOES[k] }; }
@@ -322,17 +349,24 @@ function what(a: Picked): { verb: string; name: string; look: string } {
 let hoverAt = 0;
 function hover(html: string, x: number, y: number) { const el = $("hover"); if (!html) { el.hidden = true; return; } if (el.innerHTML !== html) el.innerHTML = html; el.hidden = false; el.style.transform = `translate(${Math.min(x + 14, innerWidth - el.offsetWidth - 8)}px, ${y + 18}px)`; }
 function shut() { $("menu").hidden = true; }
+const putMenu = (x: number, y: number) => { const el = $("menu"); el.hidden = false; el.style.transform = `translate(${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px, ${Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))}px)`; };
+// a line about something, by the pointer, for a few seconds
+let said1 = 0;
+function say1(line: string, x: number, y: number) { const el = $("menu"), n = ++said1; hover("", 0, 0); el.onclick = shut; el.innerHTML = `<p>${esc(line)}</p>`; putMenu(x, y); setTimeout(() => { if (said1 === n && el.querySelector("p")) shut(); }, 4200); }
+// The list: everything under the pointer (a creature near it first, so one among the trees can't hide
+// behind them), each with what you'd do to it and a way to just look
 function menu(x: number, y: number) {
   if (!playing || !s || dead) return;
-  const a = pick(x, y); if (!a) return;
-  const w = what(a), el = $("menu");
-  hover("", 0, 0);
-  el.innerHTML = `<button type="button" data-do="act"><b>${w.verb}</b> ${esc(w.name)}</button><button type="button" data-do="look">Look</button>`;
-  el.hidden = false; el.style.transform = `translate(${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px, ${Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))}px)`;
+  const all = pickAll(x, y, 46).slice(0, 5); if (!all.length) return;
+  const ws = all.map(what), el = $("menu");
+  hover("", 0, 0); said1++;
+  el.innerHTML = ws.map((w, i) => `<div class="row"><button type="button" data-do="act" data-i="${i}"><b>${w.verb}</b> ${esc(w.name)}</button><button type="button" class="eye" data-do="look" data-i="${i}" aria-label="Look at ${esc(w.name)}">${IC.eye}</button></div>`).join("");
+  putMenu(x, y);
   el.onclick = e => {
     const b = (e.target as HTMLElement).closest("[data-do]") as HTMLElement | null; if (!b) return;
-    if (b.dataset.do === "act") { shut(); act(a); }
-    else { el.innerHTML = `<p>${esc(w.look)}</p>`; setTimeout(() => { if (el.querySelector("p")) shut(); }, 4200); }
+    const i = +b.dataset.i!;
+    if (b.dataset.do === "act") { shut(); act(all[i], x, y); }
+    else say1(ws[i].look, x, y);
   };
 }
 canvas.addEventListener("contextmenu", e => { e.preventDefault(); if ($("menu").hidden) menu(e.clientX, e.clientY); });
@@ -378,6 +412,7 @@ function news(): string[] {
     const l = t.last, i = l ? SKILL_IX.find(k => S.levelOf(l.you.xp[k]) > S.levelOf(l.from.xp[k])) : undefined;
     if (l && i !== undefined) rests.push(`${esc(pretty(t.addr))} reached ${S.SKILLS[i]} ${S.levelOf(l.you.xp[i])}.`);
     if (l && l.you.hat && !l.from.hat) rests.push(`${esc(pretty(t.addr))} fished up the winter hat of ${l.you.hat}.`);
+    if (l) S.SKILLS.forEach((name, i) => { if (S.levelOf(l.you.xp[i]) >= 99 && S.levelOf(l.from.xp[i]) < 99) rests.push(`${esc(pretty(t.addr))} has mastered ${name.toLowerCase()}, and wears its cape.`); });
     const k = l ? [0, 1, 2].find(k => l.you.gear[k] > l.from.gear[k]) : undefined;
     if (l && k !== undefined) rests.push(`${esc(pretty(t.addr))} made ${k === 1 ? "" : /^[AEIOU]/.test(S.GEAR[k].steps[l.you.gear[k]]) ? "an " : "a "}${S.GEAR[k].steps[l.you.gear[k]].replace(/^./, c => c.toLowerCase())}.`);
   }
@@ -418,9 +453,10 @@ async function open() {
       const chain = await roam.chain();
       from = chain.you; before = chain.before; firstJourney = chain.began === null && !chain.ahead.length;
       // the stretch you were in the middle of, if it follows on from the same save; else a new one, with fresh dice
-      const live = get<{ block: number; before: string; evs: S.Ev[]; tick: number; at: number } | null>(liveKey(), null);
-      if (live && live.block && live.before === before) { seedBlock = live.block; ({ seed, winter } = await roam.seedFor(seedBlock, before)); s = S.replay(from, seed, live.evs, live.tick, winter); log = live.evs; started = live.at; }
-      else { const f = await roam.fresh(before, chain.block); seedBlock = f.block; seed = f.seed; winter = f.winter; s = S.start(from, seed, winter); log = []; started = Date.now(); keepLive(); }
+      // (it carries on under the rules it was begun under: one from before rules were numbered, under the first)
+      const live = get<{ block: number; before: string; evs: S.Ev[]; tick: number; at: number; rules?: number } | null>(liveKey(), null);
+      if (live && live.block && live.before === before) { seedBlock = live.block; rules = live.rules ?? 1; ({ seed, winter } = await roam.seedFor(seedBlock, before)); s = S.replay(from, seed, live.evs, live.tick, winter, rules); log = live.evs; started = live.at; }
+      else { const f = await roam.fresh(before, chain.block); seedBlock = f.block; seed = f.seed; winter = f.winter; rules = f.rules; s = S.start(from, seed, winter, rules); log = []; started = Date.now(); keepLive(); }
       for (const tag of chain.ahead) flying(tag);
       pump(true);
       break;
@@ -433,7 +469,7 @@ async function open() {
   await done();
   playing = true; hud();
 }
-const keepLive = () => { if (s) put(liveKey(), { block: seedBlock, before, evs: log, tick: s.tick, at: started }); };
+const keepLive = () => { if (s) put(liveKey(), { block: seedBlock, before, evs: log, tick: s.tick, at: started, rules }); };
 
 // ── saving: at a fire. You rest a moment, the save is kept here, and you carry on. It's written and
 // lands by itself, behind the game (a small wheel turns until it has), and nothing waits on that: on
@@ -477,16 +513,16 @@ async function saveNow() {
   loading("Resting", "Kept where no one can delete it", 3200);
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
-    if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed, winter); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
-    const o = await roam.saveOf({ block: seedBlock, before, seed }, ss.you, log, noteNext);
+    if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed, winter, rules); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
+    const o = await roam.saveOf({ block: seedBlock, before, seed, rules }, ss.you, log, noteNext);
     // dice for the stretch after it, from a block that's already there. (If the island can't be reached
     // nothing has changed: carry on, and try again at the fire)
     let f: Awaited<ReturnType<typeof roam.fresh>> | null = null;
     for (let i = 0; !f; i++) { try { f = await within(7000, roam.fresh(o.tag, seedBlock)); } catch (e) { if (i >= 2) throw e; await wait(1500); } }
     // kept: from here it's written behind the game, and the next stretch starts now
     roam.hold(o);
-    from = structuredClone(ss.you); before = o.tag; seedBlock = f.block; seed = f.seed; winter = f.winter; log = []; started = Date.now();
-    s = S.start(from, seed, winter); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
+    from = structuredClone(ss.you); before = o.tag; seedBlock = f.block; seed = f.seed; winter = f.winter; rules = f.rules; log = []; started = Date.now();
+    s = S.start(from, seed, winter, rules); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
     flying(o.tag); pump(true);
     await wait(Math.max(0, 2000 - (performance.now() - t0)));
   } catch (e: any) {
@@ -536,7 +572,7 @@ function hud() {
   if (camp < 0 && !$("camp").hidden && campOpen === wasAt) $("camp").hidden = true;
   if (!$("camp").hidden && tabC !== "notes") drawCamp();
   // walking into a fire's light: its name, for a moment
-  if (playing && camp !== wasAt) { if (camp >= 0) place(CAMP_NAMES[camp]); wasAt = camp; }
+  wasAt = camp;
 }
 let tipFor = "", tipUntil = 0;
 function tipOf(k: string) {
@@ -669,7 +705,7 @@ function showWho(addr: string, echo = false) {
   ($("whodot") as HTMLElement).style.background = capeOf(addr).getStyle(); setText($("whoname"), pretty(addr));
   $("wholv").innerHTML = `<b>${totalLevel(t.you)}</b>${lv(t.you)}`;
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
-  const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : ""].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
+  const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? ""].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
   setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has given ${gave} to the fires.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
   setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
@@ -714,7 +750,7 @@ function frame(now: number) {
     syncFoes();
     // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
     const ss = s, p = dead ? dead.where.clone() : youAt(alpha), moving = playing && !dead && (ss.x !== ss.px || ss.y !== ss.py), camp = dead ? -1 : S.atCamp(ss);
-    you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear, ss.you.hat);
+    you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear, ss.you.hat, capeShown(ss.you.xp, 7));
     doing.moving = moving; doing.resting = camp >= 0; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
     if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
     // stopped by a fire with nothing to do: turn to face it

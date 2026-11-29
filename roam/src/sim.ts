@@ -181,7 +181,7 @@ export type Task = { kind: "fight" | "chop" | "pick" | "mine" | "fish"; id: numb
 export type Session = {
   tick: number; rng: Rng; you: Player; x: number; y: number; px: number; py: number; face: number; dir: number;
   path: [number, number][]; task: Task; cool: number; work: number; regen: number; stuck: number;
-  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; fx: Fx[]; saved: boolean; deaths: number;
+  foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; rules: number; dry: number; fx: Fx[]; saved: boolean; deaths: number;
 };
 // the ids `on` names: creatures first, then trees, then herbs, then veins, then places to fish
 export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.foes.length + i, herb: (s: Session, i: number) => s.foes.length + theWorld().trees.length + i, vein: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + i, spot: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + theWorld().veins.length + i };
@@ -190,11 +190,19 @@ const SPEED = 40, SPEED_D = 28, BODY = 70, REACH = 300;
 // `winter`: the winter this stretch is played in (the year it began), or 0. It's winter if the block the
 // stretch's dice came from says so by its own clock; then, once in a long while, a catch is a hat.
 export const HAT_IN = 600;
-export function start(you: Player, seed: string, winter = 0): Session {
+// The rules, by number. A stretch is played, and played again by anyone checking it, under the rules its
+// save names (chain.ts says which may be named when), so the rules can be added to without a save
+// already made ever reading differently.
+//   1  as first played
+//   2  nothing fiercer than a slime lives within a good walk of Heartfire, where everyone begins; and
+//      work is never luckless for long: a log, a piece of ore or a fish at the latest on the sixth try
+export const RULES = 2;
+const TAME = 24, DRY = 6;
+export function start(you: Player, seed: string, winter = 0, rules = RULES): Session {
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
   const s: Session = {
     tick: 0, rng, you: structuredClone(you), x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
-    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, fx: [], saved: false, deaths: 0,
+    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, rules, dry: 0, fx: [], saved: false, deaths: 0,
   };
   s.px = s.x; s.py = s.y;
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
@@ -207,8 +215,8 @@ export function start(you: Player, seed: string, winter = 0): Session {
       x = 2 + roll(rng, W - 4); y = 2 + roll(rng, H - 4);
       if (open(x, y) && w.tiles[y * W + x] !== T.Sand && !w.camps.some(c => Math.abs(c.x - x) + Math.abs(c.y - y) < 9)) break;
     }
-    const far = Math.abs(x - W / 2) + Math.abs(y - H / 2), p = roll(rng, 100);
-    const kind: Kind = far > 34 && p < 30 ? "bear" : far > 18 && p < 60 ? "wolf" : p < 25 ? "wolf" : "slime";
+    const far = Math.abs(x - W / 2) + Math.abs(y - H / 2), p = roll(rng, 100), tame = rules >= 2 && Math.abs(x - w.camps[0].x) + Math.abs(y - w.camps[0].y) < TAME;
+    const kind: Kind = tame ? "slime" : far > 34 && p < 30 ? "bear" : far > 18 && p < 60 ? "wolf" : p < 25 ? "wolf" : "slime";
     s.foes.push({ id: n, kind, x: x * U + U / 2, y: y * U + U / 2, hp: KINDS[kind].hp, home: [x, y], dir: 0, wait: roll(rng, 60), cool: 0, dead: 0 });
   }
   s.you.hp = Math.min(s.you.hp, maxHp(s.you)) || maxHp(s.you);
@@ -311,6 +319,14 @@ const wayTo = (s: Session, t: Task): [number, number][] => { if (!t) return []; 
 export const atCamp = (s: Session) => theWorld().camps.findIndex(c => near(s, c.x * U + U / 2, c.y * U + U / 2, 2 * U));
 
 // one tick: what you said this tick, then everything moves
+// A try at a log, a piece of ore or a fish: the dice as ever (one throw, come what may), and from the
+// second rules on, never more than five misses in a row
+function lucky(s: Session, chance: number) {
+  const hit = roll(s.rng, 100) < chance;
+  if (s.rules < 2) return hit;
+  if (hit || ++s.dry >= DRY) { s.dry = 0; return true; }
+  return false;
+}
 export function step(s: Session, evs: Ev[]) {
   const w = theWorld(), you = s.you;
   s.px = s.x; s.py = s.y;
@@ -394,7 +410,7 @@ export function step(s: Session, evs: Ev[]) {
       else if (++s.work % strokeOf(you) === 0) {
         s.fx.push({ t: s.tick, kind: "chop", x: w.trees[t.id].x * U + U / 2, y: w.trees[t.id].y * U + U / 2 });
         const lvl = levelOf(you.xp[1]);
-        if (roll(s.rng, 100) < 18 + (lvl >> 1)) {
+        if (lucky(s, 18 + (lvl >> 1))) {
           you.logs++; gain(s, 1, w.trees[t.id].big ? 30 : 18);
           s.fx.push({ t: s.tick, kind: "log", x: s.x, y: s.y, text: "+1 log" });
           if (--s.logsLeft[t.id] <= 0) {
@@ -408,7 +424,7 @@ export function step(s: Session, evs: Ev[]) {
       else if (++s.work % strokeOf(you) === 0) {
         const v = w.veins[t.id];
         s.fx.push({ t: s.tick, kind: "mine", x: v.x * U + U / 2 + v.fx * 110, y: v.y * U + U / 2 + v.fy * 110 });
-        if (roll(s.rng, 100) < 20 + (levelOf(you.xp[2]) >> 1)) {
+        if (lucky(s, 20 + (levelOf(you.xp[2]) >> 1))) {
           you.ore++; gain(s, 2, v.rich ? 34 : 20);
           s.fx.push({ t: s.tick, kind: "ore", x: s.x, y: s.y });
           if (--s.oreLeft[t.id] <= 0) { s.veinBack[t.id] = s.tick + TPS * 150; s.oreLeft[t.id] = (v.rich ? 9 : 4) + roll(s.rng, 3); s.task = null; s.fx.push({ t: s.tick, kind: "spent", x: v.x * U + U / 2, y: v.y * U + U / 2 }); }
@@ -419,7 +435,7 @@ export function step(s: Session, evs: Ev[]) {
       else if (++s.work % 46 === 0) {
         const v = w.spots[t.id];
         s.fx.push({ t: s.tick, kind: "cast", x: v.x * U + U / 2, y: v.y * U + U / 2 });
-        if (roll(s.rng, 100) < 22 + (levelOf(you.xp[4]) >> 1)) {
+        if (lucky(s, 22 + (levelOf(you.xp[4]) >> 1))) {
           you.fish++; gain(s, 4, 26);
           s.fx.push({ t: s.tick, kind: "fish", x: v.x * U + U / 2, y: v.y * U + U / 2 });
           // in winter, once in a long while, what comes up is a hat
@@ -490,8 +506,8 @@ export function step(s: Session, evs: Ev[]) {
 }
 
 // play a whole segment again: from a save, with its seed and its inputs
-export function replay(you: Player, seed: string, evs: Ev[], until?: number, winter = 0): Session {
-  const s = start(you, seed, winter);
+export function replay(you: Player, seed: string, evs: Ev[], until?: number, winter = 0, rules = RULES): Session {
+  const s = start(you, seed, winter, rules);
   const end = until ?? (evs.length ? evs[evs.length - 1].t + 1 : 0);
   let i = 0;
   while (s.tick < end) {

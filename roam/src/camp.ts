@@ -24,6 +24,20 @@ export function makeCamps(scene: THREE.Scene) {
   flagM.onBeforeCompile = sh => { sh.uniforms.uT = time; sh.vertexShader = "uniform float uT;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n transformed.z += sin(position.x * 7.0 - uT * 6.0) * 0.07 * position.x * 2.2; transformed.y += sin(position.x * 5.0 - uT * 4.0) * 0.03 * position.x;"); }; return flagM; };
   const flame = (c: string, k: number) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   const rock = new THREE.DodecahedronGeometry(0.13, 0);
+  // a camp's name, lettered on a plank: drawn at once in whatever lettering there is, and again once the page's own has arrived
+  const signM = new THREE.MeshStandardMaterial({ color: "#7a5636", roughness: 1, flatShading: true });
+  const nameFace = (name: string) => {
+    const cv = document.createElement("canvas"); cv.width = 512; cv.height = 156;
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const draw = () => {
+      const x = cv.getContext("2d")!; x.fillStyle = "#8a6440"; x.fillRect(0, 0, 512, 156);
+      for (let k = 0; k < 9; k++) { x.fillStyle = `rgba(52,32,14,${0.05 + hash2(k, name.length) * 0.09})`; x.fillRect(0, 8 + k * 17 + hash2(name.length, k) * 6, 512, 2); }
+      x.fillStyle = "#2a190b"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `700 84px "Cormorant Garamond", Georgia, serif`; x.fillText(name, 256, 82, 470);
+      tex.needsUpdate = true;
+    };
+    draw(); (document as any).fonts?.load?.(`700 84px "Cormorant Garamond"`).then(draw).catch(() => {});
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 1 });
+  };
   const camps = w.camps.map((cp, ci) => {
     const g = new THREE.Group(), c = tileCentre(cp.x, cp.y), y = heightAt(c.x, c.y);
     g.position.set(c.x, y, c.y);
@@ -56,6 +70,12 @@ export function makeCamps(scene: THREE.Scene) {
     // off to one side of the log, turned to face the fire
     board.position.set(-1.95, heightAt(c.x - 1.95, c.y - 1.75) - y, -1.75); board.rotation.y = 0.84; board.userData.camp = ci; board.traverse(x => { x.userData.camp = ci; });
     g.add(board);
+    // a sign with the camp's name on it, a little way from the fire (tap it to read it)
+    const sign = new THREE.Group(), sp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.02, 5).translate(0, 0.51, 0), woodM), faceM = nameFace(CAMP_NAMES[ci]);
+    const sb = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.3, 0.05), [signM, signM, signM, signM, faceM, faceM]); sb.position.set(0, 0.92, 0.045); sb.rotation.z = (hash2(ci, 31) - 0.5) * 0.09;
+    sp.castShadow = sb.castShadow = true; sign.add(sp, sb);
+    sign.position.set(2.4, heightAt(c.x + 2.4, c.y - 2.1) - y, -2.1); sign.rotation.y = Math.atan2(-2.4, 2.1); sign.traverse(x => { x.userData.sign = ci; });
+    g.add(sign);
     const glow = new THREE.Mesh(pool, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
     glow.position.y = 0.05; g.add(glow);
     // ── what's been built here, a stage at a time ──
@@ -100,7 +120,7 @@ export function makeCamps(scene: THREE.Scene) {
     scene.add(g);
     const stage = (n: number) => { s1.visible = n >= 1; s2.visible = n >= 2; for (const l of s3) l.visible = n >= 3; stakes.visible = !!cp.cabin && n < 4; cabin.visible = !!cp.cabin && n >= 4; };
     stage(0);
-    return { g, flames, glow, board, papers, flagM, stage, at: new THREE.Vector3(c.x, y, c.y) };
+    return { g, flames, glow, board, sign, papers, flagM, stage, at: new THREE.Vector3(c.x, y, c.y) };
   });
   // one light, at whichever fire is nearest: a light at every fire costs more than it shows
   const light = new THREE.PointLight("#ff9a4a", 8, 11, 1.5); scene.add(light);
@@ -142,5 +162,5 @@ export function makeCamps(scene: THREE.Scene) {
   // how far each camp's been built (0..4), and whose colour its pennant flies (null: its own)
   const FLAG = new THREE.Color("#e0683c");
   const setBuilt = (i: number, n: number, colour: THREE.Color | null) => { camps[i]?.stage(n); camps[i]?.flagM.color.copy(colour ?? FLAG); camps[i]?.flagM.emissive.copy(colour ?? FLAG).multiplyScalar(0.22); };
-  return { update, setNotes, setBuilt, boards: camps.map(cp => cp.board), at: camps.map(cp => cp.at) };
+  return { update, setNotes, setBuilt, boards: camps.map(cp => cp.board), signs: camps.map(cp => cp.sign), at: camps.map(cp => cp.at) };
 }
