@@ -56,22 +56,24 @@ export function decode(s: string): Ev[] | null {
 
 // A save, as records. A record holds 512 bytes; a save that needs more takes more records, each
 // "roam <save> <i>/<n> <part>", the parts together being:
-//   <player>~<inputs>            where you ended up, and your inputs since the save before
-//   <player>~<inputs>~<note>     the same, with a note to pin up at the fire you saved at
+//   <block>.<before>~<player>~<inputs>            the block whose hash this stretch's dice came from, the save
+//                                                 it follows on from (none: your first), where you ended up, and
+//                                                 your inputs since that save
+//   <block>.<before>~<player>~<inputs>~<note>     the same, with a note to pin up at the fire you saved at
 // A note rides in the save it's written with, so leaving one costs nothing more.
 export const PER_RECORD = 440, NOTE_MAX = 120;
 // a note as anyone typed it, made fit to keep: one line, no control characters, not too long
 export const tidyNote = (t: string) => [...t.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()].slice(0, NOTE_MAX).join("");
 const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64 = (t: string) => { try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0))); } catch { return null; } };
-export const saveText = (you: Player, evs: Ev[], note = "") => `${packPlayer(you)}~${encode(evs)}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
+export const saveText = (block: number, before: string, you: Player, evs: Ev[], note = "") => `${block.toString(36)}.${before}~${packPlayer(you)}~${encode(evs)}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
 export function toRecords(tag: string, text: string): string[] {
   const parts: string[] = [];
   for (let i = 0; i < text.length; i += PER_RECORD) parts.push(text.slice(i, i + PER_RECORD));
   if (!parts.length) parts.push("");
   return parts.map((p, i) => `roam ${tag} ${i + 1}/${parts.length} ${p}`);
 }
-export function fromRecords(texts: string[]): { tag: string; you: Player; evs: Ev[]; note: string } | null {
+export function fromRecords(texts: string[]): { tag: string; block: number; before: string; you: Player; evs: Ev[]; note: string } | null {
   const parts = texts.map(t => /^roam (\w{1,16}) (\d+)\/(\d+) ([A-Za-z0-9_~.-]*)$/.exec(t)).filter(Boolean) as RegExpExecArray[];
   if (!parts.length) return null;
   const n = +parts[0][3], tag = parts[0][1];
@@ -79,6 +81,6 @@ export function fromRecords(texts: string[]): { tag: string; you: Player; evs: E
   for (const m of parts) if (m[1] === tag && +m[3] === n) got.set(+m[2], m[4]);
   if (got.size !== n) return null;
   const text = [...Array(n)].map((_, i) => got.get(i + 1) ?? "").join("");
-  const [p, e, nt] = text.split("~"), you = p ? unpackPlayer(p) : null, evs = e !== undefined ? decode(e) : null;
-  return you && evs ? { tag, you, evs, note: nt ? tidyNote(unb64(nt) ?? "") : "" } : null;
+  const [h, p, e, nt] = text.split("~"), head = /^([0-9a-z]{1,10})\.([0-9a-f]{0,16})$/.exec(h ?? ""), you = p ? unpackPlayer(p) : null, evs = e !== undefined ? decode(e) : null;
+  return head && you && evs ? { tag, block: parseInt(head[1], 36), before: head[2], you, evs, note: nt ? tidyNote(unb64(nt) ?? "") : "" } : null;
 }

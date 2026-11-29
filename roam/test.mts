@@ -2,7 +2,7 @@
 // checks out (or doesn't) by playing it again
 import * as S from "./src/sim";
 import { encode, decode, saveText, toRecords, fromRecords, tidyNote } from "./src/log";
-import { groupsBy, walk, firstSeed, seedAfter, hashText, GRACE, type Row } from "./src/chain";
+import { groupsBy, walk, seedOf, hashText, GRACE, type Row } from "./src/chain";
 let f = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) f++; };
 const w = S.theWorld();
 ok(w.camps.length === 5 && w.trees.length > 300 && w.herbs.length > 10, `the world: ${w.camps.length} campfires, ${w.trees.length} trees, ${w.herbs.length} herbs`);
@@ -24,8 +24,8 @@ ok(JSON.stringify(a.s.you) === JSON.stringify(b.you) && a.s.x === b.x && a.s.y =
 ok(JSON.stringify(decode(encode(a.evs))) === JSON.stringify(a.evs), `inputs survive being written down (${a.evs.length} inputs in ${encode(a.evs).length} characters)`);
 const c = S.replay(S.NEW_PLAYER, "cd".repeat(32), a.evs, 6000);
 ok(JSON.stringify(c.you) !== JSON.stringify(a.s.you), "the same inputs in another session's world come out differently");
-const recs = toRecords("x1", saveText(a.s.you, a.evs)), back = fromRecords(recs.reverse());
-ok(!!back && JSON.stringify(back.evs) === JSON.stringify(a.evs) && JSON.stringify(back.you) === JSON.stringify(a.s.you), `a save as ${recs.length} records reads back, in any order`);
+const recs = toRecords("x1", saveText(77, "abc123", a.s.you, a.evs)), back = fromRecords(recs.reverse());
+ok(!!back && back.block === 77 && back.before === "abc123" && JSON.stringify(back.evs) === JSON.stringify(a.evs) && JSON.stringify(back.you) === JSON.stringify(a.s.you), `a save as ${recs.length} records reads back, in any order`);
 ok(fromRecords(recs.slice(1)) === null, "a save with a record missing doesn't read");
 const lie = { ...a.s.you, logs: a.s.you.logs + 50 };
 ok(JSON.stringify(S.replay(S.NEW_PLAYER, seed, a.evs, 6000).you) !== JSON.stringify(lie), "claiming more than you got doesn't check out");
@@ -132,37 +132,49 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     S.step(s, say({ t: s.tick, k: "save" }));
     return { evs, you: structuredClone(s.you) };
   };
+  // a save: an outing with dice from `block`, following the save before, landing in the block `land`
+  type At = { you: S.Player; before: string; block: number };
+  const put = async (rows: Row[], who: string, at: At, ticks: number, land: number, note = "", block = Math.max(at.block, land - 40), o: Partial<Row> = {}): Promise<At> => {
+    const sd = await seedOf(await hashAt(block), who, at.before), out = outing(at.you, sd, ticks), text = saveText(block, at.before, out.you, out.evs, note), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
+    toRecords(tag, text).forEach((t, i) => rows.push({ id: `${tag}${i}`, text: t, height: land, time: land * 120, author: who, ...o }));
+    return { you: out.you, before: tag, block };
+  };
+  const NEW: At = { you: S.NEW_PLAYER, before: "", block: 0 };
   const who = "0x" + "7a".repeat(20), rows: Row[] = [];
-  let you = S.NEW_PLAYER, sd = await firstSeed(who), h = 1000;
-  for (const [k, note] of [[0, ""], [1, "  The pond east of here\nis worth the walk.  "], [2, ""]] as const) {
-    const o = outing(you, sd, 500 + k * 300), text = saveText(o.you, o.evs, note), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
-    toRecords(tag, text).forEach((t, i) => rows.push({ id: `${tag}${i}`, text: t, height: h, time: h * 120, author: who }));
-    you = o.you; sd = await seedAfter(await hashAt(h), tag); h += 50;
-  }
+  let at = NEW, h = 1000;
+  for (const [k, note] of [[0, ""], [1, "  The pond east of here\nis worth the walk.  "], [2, ""]] as const) { at = await put(rows, who, at, 500 + k * 300, h, note); h += 50; }
   const groups = groupsBy(rows).get(who)!;
   const all = await walk(who, groups, 5000, blockAt);
-  ok(all.journeys.length === 3 && all.journeys.every(j => j.good) && JSON.stringify(all.you) === JSON.stringify(you) && all.you.logs > 0, `a traveller's three saves check out in order (${all.you.logs} logs by the end, checked in ${all.ms.toFixed(0)} ms)`);
+  ok(all.journeys.length === 3 && all.journeys.every(j => j.good) && JSON.stringify(all.you) === JSON.stringify(at.you) && all.you.logs > 0 && all.before === at.before, `a traveller's three saves check out in order (${all.you.logs} logs by the end, checked in ${all.ms.toFixed(0)} ms)`);
   ok(all.journeys[1].note === "The pond east of here is worth the walk." && all.journeys[0].note === "", "a note pinned up with a save comes through, tidied to one line");
   ok(tidyNote("x".repeat(500)).length === 120 && tidyNote(" \u0007 ") === "", "notes are kept short, and nothing but text");
   // carry on from the second save: only the third is played again, and the answer is the same
-  const part = await walk(who, groups, 5000, blockAt, { tag: all.journeys[1].tag, you: all.journeys[1].you, seed: all.journeys[2].seed, began: all.began!, spent: all.journeys[0].ticks + all.journeys[1].ticks });
-  ok(part.journeys.length === 1 && JSON.stringify(part.you) === JSON.stringify(all.you) && part.seed === all.seed, "walked again from a point already checked, only what's new is played, to the same end");
+  const part = await walk(who, groups, 5000, blockAt, { tag: all.journeys[1].tag, you: all.journeys[1].you, block: all.journeys[1].block, began: all.began!, spent: all.journeys[0].ticks + all.journeys[1].ticks });
+  ok(part.journeys.length === 1 && JSON.stringify(part.you) === JSON.stringify(all.you) && part.before === all.before, "walked again from a point already checked, only what's new is played, to the same end");
   // a save that claims more than was done is passed over, and the traveller stays where the last good one left them
   const lied = rows.map(r => ({ ...r })); const bad = fromRecords(groups[2].rows.map(r => r.text))!;
-  const text = saveText({ ...bad.you, logs: bad.you.logs + 99 }, bad.evs);
+  const text = saveText(bad.block, bad.before, { ...bad.you, logs: bad.you.logs + 99 }, bad.evs);
   lied.filter(r => r.text.startsWith(`roam ${groups[2].tag} `)).forEach(r => { r.text = toRecords(groups[2].tag, text)[0]; });
   const caught = await walk(who, groupsBy(lied).get(who)!, 5000, blockAt);
   ok(!caught.journeys[2].good && JSON.stringify(caught.you) === JSON.stringify(all.journeys[1].you), "a save claiming more than was done is passed over");
   // one that hasn't landed yet waits, and nothing is built on it
   const early = await walk(who, groupsBy(rows.map((r, i) => i === rows.length - 1 ? { ...r, pending: true } : r)).get(who)!, 5000, blockAt);
   ok(early.journeys.length === 2 && early.waiting?.tag === groups[2].tag, "a save still on its way waits its turn");
+  // nobody waits for a save to land: the next can be written straight after, and even land in the same block.
+  // Each says which it follows, so they're read in the right order whatever the block says
+  const quick = "0x" + "3b".repeat(20), qr: Row[] = [];
+  let q = await put(qr, quick, NEW, 300, 3000); q = await put(qr, quick, q, 300, 3000, "", 2990); q = await put(qr, quick, q, 300, 3000, "", 2990);
+  const fast = await walk(quick, groupsBy(qr).get(quick)!, 5000, blockAt);
+  ok(fast.journeys.length === 3 && fast.journeys.every(j => j.good) && JSON.stringify(fast.you) === JSON.stringify(q.you), "three saves written one straight after another, landing in the same block, all count, in the order they were made");
+  // the block a stretch's dice came from: there before the save landed, and no older than the last one's
+  const odd = async (block: number) => { const a = "0x" + "4c".repeat(20), r: Row[] = []; let x = await put(r, a, NEW, 300, 4000, "", 3990); x = await put(r, a, x, 300, 4050, "", block); return (await walk(a, groupsBy(r).get(a)!, 5000, blockAt)).journeys.map(j => j.good).join(); };
+  ok(await odd(4040) === "true,true" && await odd(4051) === "true,false" && await odd(3980) === "true,false", "dice from a block that came after the save landed, or from one older than the last stretch's, don't count");
   // a save can't hold more play than there's been time for: three hours and a bit as someone's first
   // save is passed over; the same length of play after a short first save, landing that long after it, counts
   const long = GRACE * S.TPS + 400, one = async (addr: string, first: boolean) => {
-    const rs: Row[] = []; let y = S.NEW_PLAYER, seed = await firstSeed(addr), at = 2000;
-    const put = async (ticks: number, land: number) => { const o = outing(y, seed, ticks), text = saveText(o.you, o.evs), tag = (await hashText(`${seed}|${text}`)).slice(0, 12); toRecords(tag, text).forEach((t, i) => rs.push({ id: `${tag}${i}`, text: t, height: land, time: land * 120, author: addr })); y = o.you; seed = await seedAfter(await hashAt(land), tag); };
-    if (!first) { await put(400, at); at += Math.ceil(long / S.TPS / 120); }
-    await put(long, at);
+    const rs: Row[] = []; let x = NEW, land = 2000;
+    if (!first) { x = await put(rs, addr, x, 400, land); land += Math.ceil(long / S.TPS / 120); }
+    await put(rs, addr, x, long, land);
     return walk(addr, groupsBy(rs).get(addr)!, 9000, blockAt);
   };
   const tooSoon = await one("0x" + "5c".repeat(20), true), inTime = await one("0x" + "6d".repeat(20), false);

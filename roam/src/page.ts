@@ -89,15 +89,16 @@ function float(at: THREE.Vector3, html: string, cls: string, life = 1.25) {
 const later: { at: number; run: () => void }[] = [];
 
 // ── play ──
-let s: S.Session | null = null, seed = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
+// (a stretch of play: where it began, the save it follows, and the block its dice came from)
+let s: S.Session | null = null, seed = "", seedBlock = 0, before = "", from: S.Player = S.NEW_PLAYER, log: S.Ev[] = [], pending: S.Ev[] = [], started = Date.now();
 let playing = false, saving = false, clock = 0, alpha = 0;
 // struck down: for a few seconds the world holds still, and you're drawn where it happened (the rules have already put you by your fire)
 let dead: { at: number; where: THREE.Vector3; cut: boolean } | null = null, had = [0, 0, 0, 0];
 // a first journey (nothing saved yet) can only be so long: see GRACE in chain.ts. Said twice as it nears; past it, it can't be kept
 let firstJourney = false, warned = 0;
-const FIRST = GRACE * S.TPS;
+const FIRST = (GRACE - 1800) * S.TPS;
 const prev = new Map<number, [number, number]>();
-const liveKey = () => `roam.live2.${mine}`;
+const liveKey = () => `roam.live3.${mine}`;
 const at3 = (sx: number, sy: number, up = 0) => { const p = toWorld(sx, sy); return new THREE.Vector3(p.x, heightAt(p.x, p.y) + up, p.y); };
 const youAt = (a = 1) => at3(s!.px + (s!.x - s!.px) * a, s!.py + (s!.y - s!.py) * a);
 const doing: Doing = { moving: false, action: "idle", beat: 1, swings: 0, pickAt: -10, hurtAt: -10, cheerAt: -10, resting: false, heading: 0 };
@@ -332,41 +333,59 @@ const begin = () => new Promise<void>(res => { $("loading").classList.add("ready
 // ── opening: find where you left off ──
 async function open() {
   loading("Roam", "An island nobody can shut down", 5000);
-  let chain: Awaited<ReturnType<typeof roam.chain>>;
   for (;;) {
     try {
-      chain = await roam.chain();
-      if (chain.waiting) { await roam.landed(chain.waiting.tag); continue; }
+      const chain = await roam.chain();
+      from = chain.you; before = chain.before; firstJourney = chain.began === null && !chain.ahead.length;
+      // the stretch you were in the middle of, if it follows on from the same save; else a new one, with fresh dice
+      const live = get<{ block: number; before: string; evs: S.Ev[]; tick: number; at: number } | null>(liveKey(), null);
+      if (live && live.block && live.before === before) { seedBlock = live.block; seed = await roam.seedFor(seedBlock, before); s = S.replay(from, seed, live.evs, live.tick); log = live.evs; started = live.at; }
+      else { const f = await roam.fresh(before, chain.block); seedBlock = f.block; seed = f.seed; s = S.start(from, seed); log = []; started = Date.now(); keepLive(); }
+      for (const tag of chain.ahead) flying(tag);
       break;
     } catch (e) { console.error(e); status("Can't reach the island just now. Trying again."); await wait(8000); status(""); }
   }
-  from = chain.you; seed = chain.seed; firstJourney = chain.began === null;
   loadIsland();
-  const live = get<{ seed: string; evs: S.Ev[]; tick: number; at: number } | null>(liveKey(), null);
-  if (live && live.seed === seed) { s = S.replay(from, seed, live.evs, live.tick); log = live.evs; started = live.at; }
-  else { s = S.start(from, seed); log = []; started = Date.now(); }
   syncFoes(true); cam.at.copy(youAt()).setY(youAt().y + 0.8);
   await wait(1200);
   await begin();
   await done();
   playing = true; hud();
 }
+const keepLive = () => { if (s) put(liveKey(), { block: seedBlock, before, evs: log, tick: s.tick, at: started }); };
 
-// ── saving: at a fire, behind a loading screen ──
+// ── saving: at a fire. You rest a moment while it's written, then carry on; it lands by itself a little
+// later (a small wheel turns until it has), and nothing waits on that ──
+const inFlight = new Set<string>();
+let savedAt = 0;
+function wheel() {
+  const el = $("saving"), busy = inFlight.size > 0, done = !busy && performance.now() - savedAt < 3500 && savedAt > 0;
+  el.hidden = !busy && !done; el.classList.toggle("done", done); setText(el.querySelector("span"), busy ? "Saving" : "Saved");
+}
+async function flying(tag: string) {
+  if (inFlight.has(tag)) return;
+  inFlight.add(tag); wheel();
+  await roam.landed(tag, write);
+  inFlight.delete(tag); savedAt = performance.now(); wheel(); setTimeout(wheel, 3600);
+  if (playing) audio.saved();
+  loadIsland();
+}
 async function saveNow() {
   playing = false; saving = true; pending = []; writerSaid = "";
-  const ss = s!;
-  loading("Saving", "Kept where no one can delete it", 150_000);
+  const ss = s!, t0 = performance.now();
+  loading("Resting", "Kept where no one can delete it", 3200);
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
-    if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran past three hours without a rest, which is too long to keep. You're back at the start."; s = S.start(from, seed); log = []; started = Date.now(); warned = 0; put(liveKey(), null); syncFoes(true); throw HANDLED; }
-    const r = await roam.save(write, ss.you, log, seed, noteNext);
-    status(""); put(liveKey(), { seed, evs: log, tick: ss.tick, at: started, saving: r.tag });
-    const l = await roam.landed(r.tag);
-    from = structuredClone(ss.you); seed = l.seed; log = []; started = Date.now(); put(liveKey(), null);
-    s = S.start(from, seed); syncFoes(true); noteNext = ""; firstJourney = false; loadIsland();
-    $("ltitle").textContent = "Saved"; audio.saved();
-    await wait(1500);
+    if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
+    const r = await roam.save(write, { block: seedBlock, before, seed }, ss.you, log, noteNext);
+    status("");
+    // written. The next stretch starts here and now, with dice from a block that's already there
+    let f: Awaited<ReturnType<typeof roam.fresh>> | null = null;
+    while (!f) { try { f = await roam.fresh(r.tag, seedBlock); } catch { await wait(4000); } }
+    from = structuredClone(ss.you); before = r.tag; seedBlock = f.block; seed = f.seed; log = []; started = Date.now();
+    s = S.start(from, seed); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
+    flying(r.tag);
+    await wait(Math.max(0, 2000 - (performance.now() - t0)));
   } catch (e: any) {
     // it didn't go through: carry on playing, and try again at the fire
     if (e !== HANDLED) console.error(e);
@@ -460,7 +479,7 @@ function say(now: number) {
   if (!playing || loadingOn || !heard.length || now - saidAt < 1400) return;
   const [text, to] = heard.shift()!, el = document.createElement("button");
   saidAt = now; el.type = "button"; el.textContent = text; if (to) el.onclick = () => openIsland(to);
-  $("news").appendChild(el); setTimeout(() => el.remove(), 9000);
+  $("news").insertBefore(el, $("saving")); setTimeout(() => el.remove(), 9000);
 }
 // ── a camp: what you can make at its fire, what's been built there and by whom, and its notes ──
 const HAS = ["a fire and a log to sit on", "a woodpile", "a shelter", "lanterns", "a cabin"], DOES = ["Hits harder, and truer", "Quicker work with the axe and the pick", "Softer blows, and more heart"], MAKE_ICON = [IC.sword, IC.axe, IC.shield, IC.tonic];
@@ -519,7 +538,7 @@ function drawIsland() {
   const el = $("isle"), here = !!s && playing && S.atCamp(s) >= 0;
   if (!isle) { el.innerHTML = `<p class="quiet">Looking over the island</p>`; return; }
   if (tab === "people") {
-    el.innerHTML = isle.travellers.map((t, i) => `<button type="button" class="trav${t.addr === mine ? " me" : ""}" data-who="${t.addr}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(t.addr).getStyle()}"></i><span class="nm"><b>${esc(pretty(t.addr))}${t.addr === mine ? " <em>you</em>" : ""}</b><small>${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></span><span class="lv">${lv(t.you)}</span><b class="tot">${totalLevel(t.you)}</b></button>`).join("")
+    el.innerHTML = isle.travellers.map((t, i) => `<button type="button" class="trav${t.addr === mine ? " me" : ""}" data-who="${t.addr}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(t.addr).getStyle()}"></i><span class="nm"><b>${esc(pretty(t.addr))}${t.addr === mine ? " <em>you</em>" : ""}</b><small>${t.days === 1 ? "1 day" : `${t.days} days`}. ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></span><span class="lv">${lv(t.you)}</span><b class="tot">${totalLevel(t.you)}</b></button>`).join("")
       + (isle.travellers.some(t => t.addr === mine) ? "" : `<p class="quiet">${isle.travellers.length ? "Rest at a fire and you'll be here too." : "Nobody has rested here yet. Rest at a fire and you'll be the first."}</p>`);
   } else {
     el.innerHTML = `<button type="button" class="leave" id="leave"${here ? "" : " disabled"}>${IC.pen}${here ? "Leave a note here" : "Leave a note at any fire"}</button>`
@@ -536,6 +555,7 @@ function showWho(addr: string, echo = false) {
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
   const kit = S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : "").filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
   setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has given ${gave} to the fires.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
+  setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
   $("island").hidden = true; $("camp").hidden = true; $("who").hidden = false;
 }
@@ -567,7 +587,7 @@ function frame(now: number) {
     acc += dt * 1000;
     while (acc >= 1000 / S.TPS) { tick(); acc -= 1000 / S.TPS; if (!playing || dead) break; }
     alpha = acc / (1000 / S.TPS);
-    if (now - kept > 2000) { kept = now; put(liveKey(), { seed, evs: log, tick: s.tick, at: started }); }
+    if (now - kept > 2000) { kept = now; keepLive(); }
   }
   for (let i = later.length - 1; i >= 0; i--) if (clock >= later[i].at) { later[i].run(); later.splice(i, 1); }
   const st = sky.update(cam.at, Date.now(), forceTod);

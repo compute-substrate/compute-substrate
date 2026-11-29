@@ -103,7 +103,7 @@ function play(style: "keys" | "taps") {
 
 for (const style of ["keys", "taps"] as const) {
   const t0 = performance.now(), { saves, you, minutes } = play(style), t1 = performance.now();
-  const sizes = saves.map(s => saveText(s.to, s.evs).length), recs = saves.map(s => toRecords("abcdef12", saveText(s.to, s.evs)).length);
+  const sizes = saves.map(s => saveText(1, "", s.to, s.evs).length), recs = saves.map(s => toRecords("abcdef12", saveText(1, "", s.to, s.evs)).length);
   const inputs = saves.reduce((n, s) => n + s.evs.length, 0), chars = sizes.reduce((a, b) => a + b, 0);
   // checking: every save played again from where the one before it left off
   const c0 = performance.now();

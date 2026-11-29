@@ -1,20 +1,25 @@
-// Everyone's saves, read the same way. A traveller's saves, in the order they landed, make a chain:
-// each stretch of play is drawn from a seed (the first from their address alone; each one after from
-// the block the save before it landed in), and a save counts only if playing its inputs again, from
-// where the save before left them and with its seed, ends exactly where it says. One that doesn't
-// is passed over (so is one holding more play than there's been time for: see GRACE). Nothing here knows about browsers or the network: it's given the records and a way
-// to ask for a block's hash, so anyone can run it anywhere.
+// Everyone's saves, read the same way. A traveller's saves make a chain: each says which save it
+// follows on from, and names a block; the stretch of play it holds was drawn from that block's hash
+// (with who they are, and the save before). A save counts only if playing its inputs again, from where
+// the save before left them and with those dice, ends exactly where it says; and the block it names is
+// no older than the last one's, and no newer than the block the save itself landed in; and there's
+// been time for that much play (see GRACE). One that doesn't count is passed over.
+//
+// The dice come from a block that already exists when a stretch begins (not from the block the save
+// before lands in), so nobody waits for a save to land before carrying on.
+//
+// Nothing here knows about browsers or the network: it's given the records and a way to ask for a
+// block, so anyone can run it anywhere.
 import * as S from "./sim";
 import { fromRecords } from "./log";
 
 export type Row = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
 export type Group = { tag: string; rows: Row[]; height: number; time: number; pending: boolean };
-// one stretch of play, from a save to the next
-export type Journey = { tag: string; height: number; time: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number };
+// one stretch of play, from a save to the next (`block`: the one its dice came from)
+export type Journey = { tag: string; height: number; time: number; block: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number };
 const sha = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, "0")).join("");
 export const hashText = sha;
-export const firstSeed = (addr: string) => sha(`roam|first|${addr.toLowerCase()}`);
-export const seedAfter = (blockHash: string, tag: string) => sha(`roam|${blockHash.toLowerCase().replace(/^0x/, "")}|${tag}`);
+export const seedOf = (blockHash: string, addr: string, before: string) => sha(`roam|${blockHash.toLowerCase().replace(/^0x/, "")}|${addr.toLowerCase()}|${before}`);
 
 // every traveller's saves, grouped from their records, oldest first
 export function groupsBy(rows: Row[]): Map<string, Group[]> {
@@ -37,34 +42,40 @@ export function groupsBy(rows: Row[]): Map<string, Group[]> {
 // first journey is at most the grace long, and after that nobody's saves add up faster than the clock.
 export const GRACE = 3 * 3600;   // seconds
 export type Block = { hash: string; time: number };
-// `began`: the time of the block their first save landed in (null: none has yet). `spent`: the ticks in their saves that count
-export type Walked = { you: S.Player; seed: string; journeys: Journey[]; waiting: Group | null; ms: number; through: string | null; began: number | null; spent: number };
-// Walk a traveller's chain. `after`: carry on from a point already checked (their state and the next
-// seed, after the save with that tag), so only what's new is played again. `rest`: called between
+// `began`: the time of the block their first save landed in (null: none has yet). `spent`: the ticks in
+// their saves that count. `before`: the last save in their chain (the one the next must follow).
+// `block`: the block the last one that counted drew its dice from.
+export type Walked = { you: S.Player; before: string; block: number; journeys: Journey[]; waiting: Group | null; ms: number; through: string | null; began: number | null; spent: number };
+// Walk a traveller's chain. `after`: carry on from a point already checked (their state after the
+// save with that tag), so only what's new is played again. `rest`: called between
 // saves, to let whatever else is running have a turn. `play`: who plays a save's inputs again (here, unless
 // someone else is given the job).
 export type Play = (you: S.Player, seed: string, evs: S.Ev[]) => { you: S.Player; tick: number } | Promise<{ you: S.Player; tick: number }>;
-export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: { tag: string; you: S.Player; seed: string; began: number; spent: number }, rest?: () => Promise<void>, play: Play = S.replay): Promise<Walked> {
-  let you = S.NEW_PLAYER, seed = await firstSeed(addr), ms = 0, waiting: Group | null = null, through: string | null = null;
-  let start = 0, began: number | null = null, spent = 0;
-  if (after) { const k = groups.findIndex(g => g.tag === after.tag); if (k >= 0) { start = k + 1; you = after.you; seed = after.seed; through = after.tag; began = after.began; spent = after.spent; } }
-  const journeys: Journey[] = [];
-  for (let i = start; i < groups.length; i++) {
-    const g = groups[i], r = fromRecords(g.rows.map(x => x.text));
-    // still on its way, or not all of it here yet: nothing after it can be played until it lands
-    if (g.pending || g.height > tip) { if (r) waiting = g; break; }
-    const b = await blockAt(g.height);
-    began ??= b.time;
-    if (r) {
+export type From = { tag: string; you: S.Player; block: number; began: number; spent: number };
+export async function walk(addr: string, groups: Group[], tip: number, blockAt: (h: number) => Promise<Block>, after?: From, rest?: () => Promise<void>, play: Play = S.replay): Promise<Walked> {
+  let you = S.NEW_PLAYER, before = "", block = 0, ms = 0, waiting: Group | null = null, through: string | null = null, began: number | null = null, spent = 0;
+  const here = (g: Group) => !g.pending && g.height <= tip;
+  if (after && groups.some(g => g.tag === after.tag && here(g))) { you = after.you; before = after.tag; block = after.block; through = after.tag; began = after.began; spent = after.spent; }
+  const read = groups.map(g => ({ g, r: fromRecords(g.rows.map(x => x.text)) })), used = new Set<string>(), journeys: Journey[] = [];
+  for (;;) {
+    // what follows on from the last save: if more than one says it does, the first to have landed
+    const next = read.filter(x => x.r && x.r.before === before && !used.has(x.g.tag));
+    const one = next.filter(x => here(x.g)).sort((a, b) => a.g.height - b.g.height || (a.g.tag < b.g.tag ? -1 : 1))[0];
+    if (!one) { waiting = next.find(x => !here(x.g))?.g ?? null; break; }
+    const g = one.g, r = one.r!, b = await blockAt(g.height);
+    used.add(g.tag); began ??= b.time;
+    let good = false, ticks = 0, seed = "";
+    if (r.block >= 1 && r.block >= block && r.block <= g.height) {
+      seed = await seedOf((await blockAt(r.block)).hash, addr, before);
       const t0 = performance.now(), again = await play(you, seed, r.evs);
-      ms += performance.now() - t0;
+      ms += performance.now() - t0; ticks = again.tick;
       // it counts if playing it again ends where it says, and there's been time for it
-      const good = JSON.stringify(again.you) === JSON.stringify(r.you) && spent + again.tick <= (b.time - began + GRACE) * S.TPS;
-      journeys.push({ tag: g.tag, height: g.height, time: g.time, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks: again.tick });
-      if (good) { you = r.you; spent += again.tick; }
+      good = JSON.stringify(again.you) === JSON.stringify(r.you) && spent + ticks <= (b.time - began + GRACE) * S.TPS;
     }
-    seed = await seedAfter(b.hash, g.tag); through = g.tag;
+    journeys.push({ tag: g.tag, height: g.height, time: g.time, block: r.block, from: you, seed, evs: r.evs, you: r.you, note: r.note, good, ticks });
+    if (good) { you = r.you; spent += ticks; block = r.block; }
+    before = g.tag; through = g.tag;
     if (rest) await rest();
   }
-  return { you, seed, journeys, waiting, ms, through, began, spent };
+  return { you, before, block, journeys, waiting, ms, through, began, spent };
 }
