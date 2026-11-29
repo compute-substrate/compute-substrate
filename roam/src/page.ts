@@ -18,10 +18,12 @@ import { G } from "./gfx";
 import { makeSky } from "./sky";
 import { makeLand, heightAt, toWorld, tileCentre, waterNear, kindAt } from "./land";
 import { makeFlora } from "./flora";
-import { makeCamps, CAMP_NAMES } from "./camp";
+import { makeCamps, CAMP_NAMES, layoutOf } from "./camp";
 import { makeLife } from "./life";
 import { makeFx } from "./fx";
 import { makeShips, shipIn, passage } from "./ships";
+import { makeSights, sightIn, sightsOf, whaleOf, stagOf, type Kind as SightKind } from "./sights";
+import { lookOf, lookToKeep, BUILDS, HAIRS, BEARDS, TONES, SKINS, type Look } from "./look";
 import { person, creature, capeOf, type Doing, type Being } from "./actors";
 import { makeOthers } from "./others";
 import { masteryOf, capeShown } from "./capes";
@@ -75,6 +77,12 @@ const sky = makeSky(scene, Q.level >= 2 ? 2048 : 1024), land = makeLand(scene), 
 const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene), ships = makeShips(scene);
 // (?ship: the clock the ships sail by is set on to when the next one is part of the way across, for a look)
 const shipClock = param.has("ship") ? shipIn(Date.now() / 1000, +(param.get("ship") || 0.5)) : 0;
+// (?sight=whale, stag or stars: the clock the island's sights go by is set on to when the next of that kind is part of the way through, for a look)
+const sightClock = param.has("sight") ? sightIn(Date.now() / 1000, param.get("sight") as SightKind, +(param.get("at") || 0.3)) : 0;
+const sights = makeSights(scene, { mist: fx.bits, glow: fx.sparks, told: {
+  begin: (kind, where) => { heard.push([kind === "whale" ? `A whale is blowing ${where}` : kind === "stag" ? `A white stag has come out of the trees, ${where}` : `Stars are falling, ${where}`, null]); audio.sight(); },
+  blow: near => audio.blow(near), song: near => audio.whale(near), splash: (near, big) => audio.splash(near, big),
+} });
 const you = person(mine); scene.add(you.root);
 const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshStandardMaterial({ color: "#e2452f", roughness: 0.5 })); bobber.add(new THREE.Mesh(new THREE.SphereGeometry(0.071, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#f6f1e7", roughness: 0.5 }))); bobber.visible = false; scene.add(bobber);
 const others = makeOthers(scene, { layer: $("names"), name: pretty, tap: (a, echo) => showWho(a, echo) });
@@ -254,7 +262,8 @@ function dying() {
 // ── the camera: above and behind you, turned by dragging, closer by pinching or scrolling. While a
 // loading screen is up it drifts wide round where you are, and swoops back in when it's done ──
 const camp0 = S.theWorld().camps[0], c0 = tileCentre(camp0.x, camp0.y);
-const cam = { yaw: -0.75, pitch: 0.95, dist: 11.5, at: new THREE.Vector3(c0.x, heightAt(c0.x, c0.y) + 0.8, c0.y), wide: 1, wideTo: 1, orbit: -0.75, lift: 0 };
+const cam = { yaw: -0.75, pitch: 0.95, dist: 11.5, at: new THREE.Vector3(c0.x, heightAt(c0.x, c0.y) + 0.8, c0.y), wide: 1, wideTo: 1, orbit: -0.75, lift: 0, dress: 0 };
+const camTo = new THREE.Vector3(), camAt = new THREE.Vector3();
 const smooth = (x: number) => x * x * (3 - 2 * x);
 let spy: number | null = null, gaze: THREE.Vector3 | null = null;   // (?debug) a creature, or a place, for the camera to watch instead of you
 function placeCamera(dt: number) {
@@ -273,14 +282,26 @@ function placeCamera(dt: number) {
   cam.lift += (pitch - (cam.pitch + (0.3 - cam.pitch) * k) - cam.lift) * Math.min(1, dt * 5);
   pitch = cam.pitch + (0.3 - cam.pitch) * k + cam.lift;
   camera.position.set(cam.at.x + Math.sin(yaw) * Math.cos(pitch) * dist, cam.at.y + Math.sin(pitch) * dist + k * 1.5, cam.at.z + Math.cos(yaw) * Math.cos(pitch) * dist).add(fx.offset);
-  camera.lookAt(cam.at.x, cam.at.y + k * 2.2, cam.at.z);
+  camAt.set(cam.at.x, cam.at.y + k * 2.2, cam.at.z);
+  // Choosing how you look: the camera comes round to your face and in close, and the picture is slid over
+  // so that you stand in the part of the screen the choices leave free (above them, or beside them on a
+  // screen that's wide and short). Dragging still turns it, to see yourself from the back.
+  cam.dress += ((dressing ? 1 : 0) - cam.dress) * Math.min(1, dt * 4.5);
+  if (cam.dress > 0.003 && s) {
+    const d = smooth(Math.min(1, cam.dress)), p = youAt(alpha), W = innerWidth, H = innerHeight, r = $("looks").firstElementChild!.getBoundingClientRect(), below = r.left < W * 0.35;
+    const freeH = below ? Math.max(120, r.top) : H, cx = below ? W / 2 : r.left / 2, cy = below ? freeH / 2 : H / 2, far = Math.max(4.4, Math.min(11, 2.05 / (0.728 * 0.84 * freeH / H)));
+    camTo.set(p.x + Math.sin(cam.yaw) * Math.cos(0.13) * far, p.y + 0.95 + Math.sin(0.13) * far, p.z + Math.cos(cam.yaw) * Math.cos(0.13) * far);
+    camera.position.lerp(camTo, d); camAt.lerp(camTo.set(p.x, p.y + 0.95, p.z), d);
+    camera.setViewOffset(W, H, (W / 2 - cx) * d, (H / 2 - cy) * d, W, H);
+  } else if (camera.view) camera.clearViewOffset();
+  camera.lookAt(camAt);
 }
 const goWide = () => { cam.orbit = cam.yaw; cam.wideTo = 1; };
 const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number; sign?: number; stone?: number };
+type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; board?: number; sign?: number; stone?: number; sight?: string };
 // Everything under the pointer, nearest first: whatever a line from the eye through that spot passes
 // through, down to the ground. A creature within a finger's width of the spot comes before anything
 // else, so one standing among the trees can always be got at (`reach`: how near, on the screen).
@@ -288,11 +309,11 @@ function pickAll(cx: number, cy: number, reach = 22): Thing[] {
   if (!s) return [];
   const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.stone ?? ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
+  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.stone ?? ""}|${t.sight ?? ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
   const v = new THREE.Vector3(), near: [number, number][] = [];
   for (const [i, f] of foes) { if (!f.root.visible || s.foes[i].dead) continue; v.copy(f.root.position).setY(f.root.position.y + 0.45).project(camera); if (v.z > 1) continue; const d = Math.hypot((v.x + 1) / 2 * r.width + r.left - cx, (1 - v.y) / 2 * r.height + r.top - cy); if (d < reach) near.push([d, i]); }
   for (const [, i] of near.sort((a, b) => a[0] - b[0])) add({ id: S.idOf.foe(i), tx: 0, ty: 0 });
-  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, land.terrain], true);
+  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...sights.roots.filter(x => x.visible), ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, land.terrain], true);
   for (const h of hits) {
     const one = thingAt(h); if (!one) continue;
     add(one); if (h.object.name === "land") break;
@@ -303,6 +324,7 @@ const pick = (cx: number, cy: number): Thing | null => pickAll(cx, cy)[0] ?? nul
 function thingAt(h: THREE.Intersection): Thing | null {
   if (!s) return null;
   {
+    if (h.object.userData.sight !== undefined) return { id: null, tx: -1, ty: -1, sight: h.object.userData.sight };
     if (h.object.userData.sign !== undefined) return { id: null, tx: -1, ty: -1, sign: h.object.userData.sign };
     if (h.object.userData.stone !== undefined) return { id: null, tx: -1, ty: -1, stone: h.object.userData.stone };
     if (h.object.userData.camp !== undefined) return { id: null, tx: -1, ty: -1, board: h.object.userData.camp };
@@ -333,15 +355,16 @@ canvas.addEventListener("pointerdown", e => {
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
   if (!p && e.pointerType === "mouse" && (!playing || dead)) { point(""); return; }
-  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined) ? what(a) : null; point(w ? w.verb : ""); hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
+  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined || a.sight !== undefined) ? what(a) : null; point(w ? w.verb : ""); hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
   hover("", 0, 0);
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
-  if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.4, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
+  // (tilted as far down as it goes, the camera looks out level across the island: the sea to the horizon, and the sky over it)
+  if (playing) { cam.yaw -= (e.clientX - p.x) * 0.006; cam.pitch = Math.max(0.1, Math.min(1.25, cam.pitch + (e.clientY - p.y) * 0.004)); }
   p.x = e.clientX; p.y = e.clientY;
 });
 canvas.addEventListener("pointerup", e => {
   const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
-  if (!p || pointers.size || !playing || !s || dead) return;
+  if (!p || pointers.size || !playing || !s || dead || dressing) return;
   if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 9 || performance.now() - p.t0 > 600) return;
   const a = pick(e.clientX, e.clientY); if (a) act(a, e.clientX, e.clientY);
 });
@@ -369,7 +392,7 @@ type Picked = Thing;
 function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
   audio.tap();
   if (a.who) showWho(a.who, !!a.echo);
-  else if (a.sign !== undefined || a.stone !== undefined) say1(what(a).look, x, y);
+  else if (a.sign !== undefined || a.stone !== undefined || a.sight !== undefined) say1(what(a).look, x, y);
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
@@ -381,6 +404,8 @@ const TREES = { oak: "oak", pine: "pine", birch: "birch", gold: "golden tree", r
 function what(a: Picked): { verb: string; name: string; look: string } {
   const ss = s!, w = S.theWorld();
   if (a.who) return { verb: "See", name: pretty(a.who), look: a.echo ? `${pretty(a.who)}'s last journey, playing over.` : `${pretty(a.who)}, resting by the fire.` };
+  if (a.sight === "stag") return { verb: "Look at", name: "the white stag", look: "A white stag. It knows you're there, and doesn't mind. Whoever else is on the island is seeing it too." };
+  if (a.sight === "whale") return { verb: "Look at", name: "the whale", look: "A whale, out past the shallows. It blows, rolls, and goes under again." };
   if (a.stone !== undefined) return { verb: "Read", name: "the standing stone", look: stoneSays(flora.keeps[a.stone]) };
   if (a.sign !== undefined) return { verb: "Read", name: "the sign", look: `${CAMP_NAMES[a.sign]} camp.${built[a.sign] > 0 ? ` It has ${HAS[built[a.sign]]}.` : ""} The board under it points to the nearest water${a.sign === 0 ? ", and the way there from here is a quiet one" : ""}.` };
   if (a.board !== undefined) { const n = (isle?.notes ?? []).filter(x => x.camp === a.board).length; return { verb: "Read", name: `the board at ${CAMP_NAMES[a.board]}`, look: n ? `${n === 1 ? "One note is" : `${n} notes are`} pinned to it.` : "Nothing's pinned to it yet." }; }
@@ -410,7 +435,7 @@ function say1(line: string, x: number, y: number) { const el = $("menu"), n = ++
 // The list: everything under the pointer (a creature near it first, so one among the trees can't hide
 // behind them), each with what you'd do to it and a way to just look
 function menu(x: number, y: number) {
-  if (!playing || !s || dead) return;
+  if (!playing || !s || dead || dressing) return;
   const all = pickAll(x, y, 46).slice(0, 5); if (!all.length) return;
   const ws = all.map(what), el = $("menu");
   hover("", 0, 0); said1++;
@@ -446,6 +471,8 @@ const LORE = [
   "Brew tonics from herbs at a fire. You drink one by yourself when a fight goes badly.",
   "What travellers bring to a camp builds it up: a woodpile, a shelter, lanterns, a cabin.",
   "A camp's pennant flies the colour of whoever has built the most of it.",
+  "Now and then a whale blows off one of the shores, or a white stag walks out of the trees. Whoever is on the island then is seeing the same one.",
+  "Some nights the stars fall. Tilt your view right down to look out over the sea, and up at the sky.",
   "Bears roam the far edges of the island. Come back stronger.",
   "The pointed board on a camp's sign shows the way to the nearest water. From Heartfire it's a quiet walk.",
   "A note pinned at a fire stays there for whoever comes by.",
@@ -518,6 +545,9 @@ async function open() {
       // (a key brought here from somewhere else has its saves looked for through the island's whole history, which can take a while: say so)
       const chain = await roam.chain({ fresh: newKey, told: () => status("Looking for where you left off") });
       from = chain.you; before = chain.before; firstJourney = chain.began === null && !chain.ahead.length;
+      // how you look: as your saves say, unless you've chosen since and not rested yet
+      lookSaid = chain.look; if (lookNext && (lookNext.look ?? undefined) === lookSaid) { lookNext = null; try { localStorage.removeItem(lookSlot); } catch {} }
+      wearLook();
       // the stretch you were in the middle of, if it follows on from the same save; else a new one, with fresh dice
       // (it carries on under the rules it was begun under: one from before rules were numbered, under the first)
       const live = get<{ block: number; before: string; evs: S.Ev[]; tick: number; at: number; rules?: number } | null>(liveKey(), null);
@@ -534,6 +564,8 @@ async function open() {
   await begin();
   await done();
   playing = true; hud();
+  // someone who's only just arrived: here you are, and you can be whoever you like
+  if (firstJourney && !get(lookedSlot, 0) && s && S.atCamp(s) >= 0) openLooks(true);
 }
 const keepLive = () => { if (s) put(liveKey(), { block: seedBlock, before, evs: log, tick: s.tick, at: started, rules }); };
 
@@ -580,7 +612,7 @@ async function saveNow() {
   try {
     // a first journey that's run too long wouldn't count for anyone: say so, and don't write it
     if (firstJourney && ss.tick > FIRST) { writerSaid = "That first journey ran too long without a rest to be kept. You're back at the start."; s = S.start(from, seed, winter, rules); log = []; started = Date.now(); warned = 0; keepLive(); syncFoes(true); throw HANDLED; }
-    const o = await roam.saveOf({ block: seedBlock, before, seed, rules, winter, you: from }, ss.you, log, noteNext);
+    const looks = lookCode(), o = await roam.saveOf({ block: seedBlock, before, seed, rules, winter, you: from }, ss.you, log, noteNext, looks);
     wroteIn = performance.now() - t0;
     // dice for the stretch after it, from a block that's already there. (If the island can't be reached
     // nothing has changed: carry on, and try again at the fire)
@@ -588,6 +620,7 @@ async function saveNow() {
     for (let i = 0; !f; i++) { try { f = await within(7000, roam.fresh(o.tag, seedBlock)); } catch (e) { if (i >= 2) throw e; await wait(1500); } }
     // kept: from here it's written behind the game, and the next stretch starts now
     roam.hold(o);
+    lookSaid = looks; if (lookNext) { lookNext = null; try { localStorage.removeItem(lookSlot); } catch {} }
     from = structuredClone(ss.you); before = o.tag; seedBlock = f.block; seed = f.seed; winter = f.winter; rules = f.rules; log = []; started = Date.now();
     s = S.start(from, seed, winter, rules); syncFoes(true); noteNext = ""; firstJourney = false; keepLive();
     flying(o.tag); pump(true);
@@ -751,6 +784,7 @@ const cost = (c: S.Cost, p: S.Player) => S.STUFF.filter(k => c[k]).map(k => `<i 
 function drawCamp() {
   if ($("camp").hidden || !s) return;
   const c = campOpen, p = s.you, here = playing && S.atCamp(s) === c, el = $("campbody");
+  $("lookb").hidden = !here;
   setText($("ct-build"), CAMP_NAMES[c]);
   for (const t of ["make", "build", "notes"] as const) $(`ct-${t}`).classList.toggle("on", tabC === t);
   let html = "";
@@ -822,6 +856,58 @@ $("notepin").onclick = () => { noteNext = tidyNote(($("notetext") as HTMLTextAre
 $("save").onclick = () => { if (playing && s) pending.push({ t: 0, k: "save" }); };
 const drawToggles = () => { $("sound").classList.toggle("off", !audio.on); ($("tsound") as HTMLInputElement).checked = audio.on; ($("tmusic") as HTMLInputElement).checked = audio.music; };
 $("sound").onclick = () => { audio.setOn(!audio.on); drawToggles(); };
+// ── how you look (look.ts): yours to choose when you first arrive, and again at any fire. The choosing is
+// done on you, where you stand: the camera comes round to your face, and whatever's picked is on you at
+// once. It's written with your next rest, and from then on it's how everyone sees you ──
+const lookSlot = `roam.look.${mine}`, lookedSlot = `roam.looked.${mine}`;
+let lookSaid: number | undefined;                                     // as your newest save says (none: as you always were)
+let lookNext = get<{ look: number | null } | null>(lookSlot, null);   // chosen since, and not yet in a save
+const lookCode = () => lookNext ? lookNext.look ?? undefined : lookSaid;
+const wearLook = () => you.look(lookOf(mine, lookCode()));
+let dressing = false, dressFace = 0, draft: Look = lookOf(mine);
+function drawLooks() {
+  const row = (name: string, k: keyof Look, opts: string[], sw = false) => `<div class="lk"><span>${name}</span><div class="opts${sw ? " sw" : ""}">${opts.map((o, i) => `<button type="button" data-k="${k}" data-v="${i}"${draft[k] === i ? ` class="on"` : ""}${sw ? ` style="background:${o}" aria-label="${name} ${i + 1}"` : ""}>${sw ? "" : o}</button>`).join("")}</div></div>`;
+  $("lookrows").innerHTML = row("Build", "build", BUILDS) + row("Hair", "hair", HAIRS) + row("Colour", "tone", TONES, true) + row("Beard", "beard", BEARDS) + row("Skin", "skin", SKINS, true);
+}
+// A way to look at you from, close and low, with nothing standing in between: of the ways round you, the
+// one with the most room along it (trees, a shelter, a cabin, a fire, rising ground), leaning toward where
+// the camera already is
+function clearWay(yaw0: number) {
+  // (on a narrow screen the choices take the lower half, so the camera stands further back to fit you in above them)
+  const p = youAt(alpha), w = S.theWorld(), far = innerWidth < 760 ? 9.5 : 6.5, things: [number, number, number][] = [];
+  // a camp's fire, its pennant, its sign and its board, and whoever's sat round it
+  camps.at.forEach((f, c) => { const l = layoutOf(c); things.push([f.x, f.z, 0.9], [f.x + 1.05, f.z - 0.9, 0.7], [f.x + l.sign[0], f.z + l.sign[1], 1], [f.x + l.board[0], f.z + l.board[1], 1.1], ...l.seats.map(q => [f.x + q[0], f.z + q[1], 0.7] as [number, number, number])); });
+  for (const t of w.trees) { const x = t.x + 0.5 - S.W / 2, z = t.y + 0.5 - S.H / 2; if ((x - p.x) ** 2 + (z - p.z) ** 2 < 196) things.push([x, z, t.big ? 2.5 : 1.7]); }
+  for (let ty = Math.max(0, Math.floor(p.z + S.H / 2) - 10); ty < Math.min(S.H, Math.floor(p.z + S.H / 2) + 11); ty++) for (let tx = Math.max(0, Math.floor(p.x + S.W / 2) - 10); tx < Math.min(S.W, Math.floor(p.x + S.W / 2) + 11); tx++) if (w.plot[ty * S.W + tx]) things.push([tx + 0.5 - S.W / 2, ty + 0.5 - S.H / 2, 1.5]);
+  const room = (yaw: number) => {
+    const dx = Math.sin(yaw), dz = Math.cos(yaw); let least = 9;
+    for (const [x, z, r] of things) { const t = Math.max(0, Math.min(far, (x - p.x) * dx + (z - p.z) * dz)); least = Math.min(least, Math.hypot(p.x + dx * t - x, p.z + dz * t - z) - r); }
+    for (let i = 1; i <= 8; i++) { const d = far * i / 8; if (heightAt(p.x + dx * d, p.z + dz * d) + 0.35 > p.y + 0.95 + Math.sin(0.13) * d) least = Math.min(least, -2); }
+    return least;
+  };
+  let best = yaw0, most = -99;
+  for (let k = 0; k < 24; k++) { const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12), score = Math.min(1, room(yaw0 + turn)) - Math.abs(turn) * 0.1; if (score > most) { most = score; best = yaw0 + turn; } }
+  return best;
+}
+function openLooks(first = false) {
+  if (!s || dressing || dead || !playing) return;
+  draft = { ...lookOf(mine, lookCode()) }; dressing = true; cam.yaw = dressFace = clearWay(cam.yaw); pending = [];
+  for (const id of ["camp", "island", "who", "note", "card"]) $(id).hidden = true;
+  shut();
+  setText($("lookh"), first ? "This is you" : "How you look");
+  setText($("looksay"), first ? "Change anything you like. You can again at any fire." : "It's kept the next time you rest.");
+  setText($("lookdone"), first ? "Set out" : "Done");
+  drawLooks(); $("looks").hidden = false; $("hud").classList.add("away");
+}
+$("lookrows").onclick = e => { const b = (e.target as HTMLElement).closest("[data-k]") as HTMLElement | null; if (!b) return; draft = { ...draft, [b.dataset.k!]: +b.dataset.v! }; you.look(draft); drawLooks(); audio.tap(); };
+$("lookdone").onclick = () => {
+  const keep = lookToKeep(mine, draft);
+  if (keep !== lookCode()) { lookNext = { look: keep ?? null }; put(lookSlot, lookNext); }
+  put(lookedSlot, 1); wearLook();
+  dressing = false; $("looks").hidden = true; $("hud").classList.remove("away");
+};
+$("lookb").onclick = () => openLooks();
+
 // ── keeping your traveller: a copy of them saved as a file, and a saved copy brought back. They live in
 // this browser and nowhere else, so this is the only way to carry on from another, or after this one's
 // been cleared. (Under Doorway there's nothing to keep here: it holds them itself) ──
@@ -873,13 +959,14 @@ function frame(now: number) {
   const st = sky.update(cam.at, Date.now(), forceTod);
   renderer.toneMappingExposure = st.exposure;
   land.update(st); flora.update(clock, s); life.update(clock, st, cam.at); snowfall(clock, cam.at); ships.update(Date.now() / 1000 + shipClock, st);
+  sights.update(Date.now() / 1000 + sightClock, dt, st, camera.position, cam.at, s && !dead ? youAt(alpha) : null, !playing || loadingOn);
   const fireDist = camps.update(clock, st.night, cam.at);
   if (s) {
     syncFoes();
     // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
     const ss = s, p = dead ? dead.where.clone() : youAt(alpha), moving = playing && !dead && (ss.x !== ss.px || ss.y !== ss.py), camp = dead ? -1 : S.atCamp(ss);
     you.root.position.copy(p); G.player.value.copy(p); you.wear(ss.you.gear, ss.you.hat, capeShown(ss.you.xp, 7), rareShown(ss.you.rare, 5));
-    doing.moving = moving; doing.resting = camp >= 0; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
+    doing.moving = moving; doing.resting = camp >= 0 && !dressing; doing.settle = saving; doing.action = "idle"; doing.beat = 1;
     if (moving) doing.heading = Math.atan2(ss.x - ss.px, ss.y - ss.py);
     // stopped by a fire with nothing to do: turn to face it
     else if (camp >= 0 && (saving || (!ss.task && !ss.path.length))) { const f = camps.at[camp], dx = f.x - p.x, dz = f.z - p.z; if (dx * dx + dz * dz > 0.2) doing.heading = Math.atan2(dx, dz); }
@@ -894,6 +981,8 @@ function frame(now: number) {
       aim = { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : ss.task.kind === "fish" ? flora.spotAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "fish" ? 1.45 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
     }
     fx.target(aim);
+    // (choosing how you look: stood facing where the camera was when the choosing began)
+    if (dressing && !moving) doing.heading = dressFace;
     // fishing: a float out on the rings, nodding
     const out = ss.task?.kind === "fish" && doing.action === "fish"; bobber.visible = out; if (out) { const q = flora.spotAt(ss.task!.id); bobber.position.set(q.x, 0.06 + Math.sin(clock * 2.3) * 0.025 - (doing.beat > 0.9 ? 0.06 : 0), q.z); }
     you.animate(doing, clock, dt, () => { if (!playing) return; const sand = kindAt(p.x, p.z) === S.T.Sand; audio.step(sand); fx.bits(p.clone().setY(p.y + 0.05), { n: 2, colors: sand ? ["#e2cb93", "#cdb680"] : ["#9db86a", "#8a7a55"], speed: 0.5, up: 0.5, size: 0.1, life: 0.45, gravity: 1.5 }); });
@@ -966,6 +1055,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e) };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); } };
 requestAnimationFrame(frame);
 open();

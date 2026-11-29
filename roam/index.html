@@ -205,6 +205,21 @@
   .toggles input:checked { background: var(--ember); } .toggles input:checked::after { transform: translateX(16px); }
   #keep { padding: 14px 0 16px; border-top: 1px solid var(--edge); } #keep p { margin: 0 0 11px; color: var(--muted); font-size: 13.5px; line-height: 1.45; } #keep p b { color: #e6dfd2; font-weight: 600; }
   .keepb { display: flex; flex-wrap: wrap; gap: 8px; } .keepb button { padding: 8px 14px; border: 1px solid var(--edge); border-radius: 999px; background: rgba(255,255,255,.05); color: #e6dfd2; font: 600 13px Inter, sans-serif; cursor: pointer; } .keepb button:hover { background: rgba(255,255,255,.1); } .keepb button.go { background: var(--ember); border-color: transparent; color: #fff; }
+  #looks { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; justify-items: center; padding: 0 max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); pointer-events: none; }
+  #looks[hidden] { display: none; }
+  #looks .sheet { pointer-events: auto; width: min(440px, 100%); padding: 16px 18px 16px; max-height: 100vh; overflow-y: auto; }
+  #looks h2 { margin: 0 0 8px; font-size: 26px; }
+  .lk { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 10px; padding: 5px 0; }
+  .lk > span { color: var(--muted); font: 600 11.5px Inter, sans-serif; letter-spacing: .07em; text-transform: uppercase; }
+  .lk .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lk button { padding: 7px 12px; border: 1px solid var(--edge); border-radius: 999px; background: rgba(255,255,255,.05); color: #e6dfd2; font: 600 13px Inter, sans-serif; cursor: pointer; }
+  .lk button.on { background: var(--ink); border-color: transparent; color: #14181c; }
+  .lk .sw { gap: 6px; padding: 2px 0; } .lk .sw button { width: 27px; height: 27px; padding: 0; border: 0; box-shadow: inset 0 0 0 1px rgba(0,0,0,.28); }
+  .lk .sw button.on { box-shadow: 0 0 0 2px rgba(18,23,28,1), 0 0 0 4px var(--gold); }
+  #looks .quiet { padding: 8px 0 12px; font-size: 16px; }
+  button.out { width: 100%; border: 0; background: none; cursor: pointer; font-family: inherit; }
+  /* (a wide screen: the choices stand to one side, and you beside them) */
+  @media (min-width: 760px) { #looks { top: 0; left: auto; justify-items: end; align-items: center; padding: 12px max(18px, env(safe-area-inset-right)) 12px 0; } #looks .sheet { width: 372px; max-height: calc(100vh - 24px); } }
   .out { display: block; margin-top: 12px; text-align: center; color: var(--muted); font-size: 13px; text-decoration: underline; text-decoration-color: rgba(207,198,182,.4); text-underline-offset: 3px; }
   .sheet.wide { grid-template-rows: auto 1fr auto; }
   #cardclose { width: 100%; padding: 13px; border: 0; border-radius: 999px; background: var(--ink); color: #14181c; font: 700 15px Inter, sans-serif; cursor: pointer; }
@@ -279,6 +294,15 @@
   <div class="sheet wide">
     <div class="tabs"><button id="ct-make" type="button" class="on">Make</button><button id="ct-build" type="button">Camp</button><button id="ct-notes" type="button">Notes</button><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
     <div id="campbody" class="list"></div>
+    <button id="lookb" class="out" type="button" hidden>Change how you look</button>
+  </div>
+</div>
+<div id="looks" hidden>
+  <div class="sheet">
+    <h2 id="lookh"></h2>
+    <div id="lookrows"></div>
+    <p class="quiet" id="looksay"></p>
+    <button class="done" id="lookdone" type="button"></button>
   </div>
 </div>
 <div id="who" class="veil" hidden>

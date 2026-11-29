@@ -38,7 +38,8 @@ export type Note = { by: string; camp: number; text: string; time: number; pendi
 // coming in, someone whose first save is further back than has been read is taken at their latest
 // save's word (sure: false): there to be seen by the fire, but not counted in the hiscores or on the
 // stones until their saves have all come and been checked
-export type Traveller = { addr: string; you: S.Player; time: number; saves: number; days: number; last: Journey | null; found: number[]; nth: number[]; deeds: Deeds; sure: boolean };
+// `look`: how they've chosen to look (look.ts), as their latest save that counts says; none: as they always did
+export type Traveller = { addr: string; you: S.Player; time: number; saves: number; days: number; last: Journey | null; found: number[]; nth: number[]; deeds: Deeds; sure: boolean; look?: number };
 // (`whole`: every save there has ever been is in hand. Until then, travellers whose earliest saves are
 // further back than has been read are yet to come, and what's counted over everyone isn't final)
 export type Island = { travellers: Traveller[]; notes: Note[]; memory: Memory; whole: boolean };
@@ -113,7 +114,7 @@ export function makeNet(net: any, addr: string) {
     if (o.fresh) {
       // remember when this key first appeared here: its saves can't be older, so they're never looked for further back
       try { localStorage.setItem(bornSlot, String(Math.max(0, (await net.api.tip()).height - 3))); } catch {}
-      return { you: S.NEW_PLAYER, before: "", block: 0, began: null as number | null, ahead: [] as string[] };
+      return { you: S.NEW_PLAYER, before: "", block: 0, began: null as number | null, ahead: [] as string[], look: undefined as number | undefined };
     }
     let { tip, by } = await read(), groups = by.get(me) ?? [];
     // (from wherever your chain was last checked to, so a long history isn't all played again each visit)
@@ -125,16 +126,19 @@ export function makeNet(net: any, addr: string) {
       while (!pages.reaches(to)) { await pages.back(to, 4); o.told?.(pages.floor()); }
       groups = groupsBy(pages.rows()).get(me) ?? [];
     }
-    const known = walked[me] ?? seen[me], w = await walk(me, groups, tip, block, known && groups.some(g => g.tag === known.tag) ? known : undefined, undefined, aside);
+    const known = walked[me] ?? seen[me], had = known && groups.some(g => g.tag === known.tag) ? known : undefined, w = await walk(me, groups, tip, block, had, undefined, aside);
     let you = w.you, before = w.before, last = w.block;
+    // how you've chosen to look: as your newest save says (one that counts, or one still on its way)
+    const good = [...(had?.good ?? []), ...w.journeys.filter(j => j.good).map(j => j.tag)], newest = groups.find(g => g.tag === good[good.length - 1]);
+    let look = newest ? fromRecords(newest.rows.map(x => x.text))?.look : undefined;
     const flying = out().filter(o => !groups.some(g => g.tag === o.tag && whole(g, tip))), ahead: Out[] = [];
     for (;;) {
       const o = flying.find(x => x.before === before && !ahead.includes(x)), r = o && fromRecords(toRecords(o.tag, o.text));
       if (!o || !r) break;
-      you = r.you; before = o.tag; last = Math.max(last, r.block); ahead.push(o);
+      you = r.you; before = o.tag; last = Math.max(last, r.block); look = r.look; ahead.push(o);
     }
     keep(ahead);
-    return { you, before, block: last, began: w.began, ahead: ahead.map(o => o.tag) };
+    return { you, before, block: last, began: w.began, ahead: ahead.map(o => o.tag), look };
   }
   // dice for a stretch that follows `before`: from a block a little under the tip (no older than the last one used)
   async function fresh(before: string, notBefore = 0) {
@@ -146,14 +150,14 @@ export function makeNet(net: any, addr: string) {
   // A save, as it will be written: what it says and the tag it goes by. Nothing's kept or sent yet.
   // It's written the second, denser way (`from.you`, `from.winter`: where the stretch began and in what
   // season, which writing it that way needs) unless that can't be done, or what's written doesn't read
-  // back as exactly this save; then the first way
-  async function saveOf(from: { block: number; before: string; seed: string; rules: number; winter?: number; you?: S.Player }, you: S.Player, evs: S.Ev[], note = "") {
-    let text = saveText(from.block, from.before, you, evs, note, from.rules);
+  // back as exactly this save; then the first way. (`look`: how you've chosen to look, if you have; look.ts)
+  async function saveOf(from: { block: number; before: string; seed: string; rules: number; winter?: number; you?: S.Player }, you: S.Player, evs: S.Ev[], note = "", look?: number) {
+    let text = saveText(from.block, from.before, you, evs, note, from.rules, look);
     try {
       const ends = S.packPlayer(you), inputs = from.you ? await written(from.you, from.seed, from.winter ?? 0, from.rules, evs, ends) : null, who = packDense(you);
       if (inputs !== null && who !== null) {
-        const second = saveDense(from.block, from.before, who, inputs, note, from.rules), r = fromRecords(toRecords("check", second));
-        if (r && r.dense === inputs && S.packPlayer(r.you) === ends && r.block === from.block && r.before === from.before && r.rules === from.rules && r.note === tidyNote(note)) text = second;
+        const second = saveDense(from.block, from.before, who, inputs, note, from.rules, look), r = fromRecords(toRecords("check", second));
+        if (r && r.dense === inputs && S.packPlayer(r.you) === ends && r.block === from.block && r.before === from.before && r.rules === from.rules && r.note === tidyNote(note) && r.look === look) text = second;
       }
     } catch (e) { console.error(e); }
     return { tag: (await hashText(`${from.seed}|${text}`)).slice(0, 12), before: from.before, text };
@@ -234,7 +238,7 @@ export function makeNet(net: any, addr: string) {
       if (!good.length) {
         // (nothing of theirs counts yet. If that's only because their first save is further back than has been read, they're taken at their latest save's word for now)
         const latest = whole || groups.some(g => parsed.get(g.tag)?.before === "") ? undefined : [...groups].reverse().find(g => !g.pending && g.height <= tip && parsed.get(g.tag)), r = latest && parsed.get(latest.tag);
-        const t: Traveller | null = latest && r ? { addr: a, you: r.you, time: latest.time, saves: groups.length, days: new Set(groups.map(g => Math.floor(g.time / 86400))).size, last: null, found: S.RARES.map(() => 0), nth: S.RARES.map(() => 0), deeds: deedsOf(undefined, []), sure: false } : null;
+        const t: Traveller | null = latest && r ? { addr: a, you: r.you, time: latest.time, saves: groups.length, days: new Set(groups.map(g => Math.floor(g.time / 86400))).size, last: null, found: S.RARES.map(() => 0), nth: S.RARES.map(() => 0), deeds: deedsOf(undefined, []), sure: false, look: r.look } : null;
         if (t) travellers.push(t);
         done(t, null, 0, true); continue;
       }
@@ -243,7 +247,7 @@ export function makeNet(net: any, addr: string) {
       if (!last && had?.last) { const g = groups.find(x => x.tag === had.last!.tag), r = g && parsed.get(g.tag); if (g && r) last = { tag: g.tag, height: g.height, time: g.time, block: had.last.block, winter: had.last.winter, rules: had.last.rules ?? 1, from: had.last.from, seed: had.last.seed, evs: r.evs ?? (had.last.evs !== undefined ? decode(had.last.evs) : null) ?? [], you: r.you, note: r.note, good: true, ticks: had.last.ticks, slain: [0, 0, 0] }; }
       const found = S.RARES.map((_, i) => had?.found?.[i] ?? 0); for (const j of fresh) for (let i = 0; i < found.length; i++) if (!found[i] && (j.you.rare >> i & 1)) found[i] = j.height;
       const deeds = deedsOf(had?.deeds, fresh);
-      const t: Traveller = { addr: a, you: w.you, time: last?.time ?? 0, saves: good.length, days: new Set(counted.map(g => Math.floor(g.time / 86400))).size, last, found, nth: found.map(() => 0), deeds, sure: true };
+      const t: Traveller = { addr: a, you: w.you, time: last?.time ?? 0, saves: good.length, days: new Set(counted.map(g => Math.floor(g.time / 86400))).size, last, found, nth: found.map(() => 0), deeds, sure: true, look: parsed.get(good[good.length - 1])?.look };
       travellers.push(t);
       // remember it once everything walked has settled
       const through = groups.find(g => g.tag === w.through);

@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { G, NOISE } from "./gfx";
 
-const DAY = 20 * 60;            // seconds, one island day
+export const DAY = 20 * 60;     // seconds, one island day
 const LIT = 0.76;               // how much of it the sun is up
 // where the day stands: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset
 export function timeOfDay(nowMs = Date.now()) {

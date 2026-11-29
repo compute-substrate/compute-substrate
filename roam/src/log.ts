@@ -17,6 +17,7 @@
 import type { Ev, Player } from "./sim";
 import { packPlayer, unpackPlayer, RULES } from "./sim";
 import { unpackDense } from "./dense";
+import { unpackLook } from "./look";
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const val = (c: string) => B64.indexOf(c);
@@ -68,7 +69,9 @@ export function decode(s: string): Ev[] | null {
 //   <block>.<before>~<player>~<inputs>~<note>     the same, with a note to pin up at the fire you saved at
 // A note rides in the save it's written with, so leaving one costs nothing more.
 // After <before> may come the rules the stretch was played under (.<rules>; none: the first), and after
-// those the way the traveller and the inputs are written (.2: the second way, dense.ts; none: the first).
+// those the way the traveller and the inputs are written (.2: the second way, dense.ts; none or .1: the first),
+// and after that how the traveller has chosen to look (.<look>, look.ts; none: as they always did). The look
+// is for whoever draws them; it's no part of what makes a save count.
 // (PER_RECORD: how much of a save goes in each record. With "roam", a save's twelve-character name and
 // up to "99/99", that fills the 512 bytes. It was 440 at first; a save is read whatever size its parts are.)
 export const PER_RECORD = 488, PER_RECORD_WAS = 440, NOTE_MAX = 120;
@@ -78,9 +81,9 @@ const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(
 const unb64 = (t: string) => { try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0))); } catch { return null; } };
 // (`rules`: which rules the stretch was played under. The first rules go unnamed, as every save made
 // under them was; any later ones follow the save it comes after: <block>.<before>.<rules>)
-export const saveText = (block: number, before: string, you: Player, evs: Ev[], note = "", rules = RULES) => `${block.toString(36)}.${before}${rules > 1 ? `.${rules.toString(36)}` : ""}~${packPlayer(you)}~${encode(evs)}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
+export const saveText = (block: number, before: string, you: Player, evs: Ev[], note = "", rules = RULES, look?: number) => `${block.toString(36)}.${before}${rules > 1 || look !== undefined ? `.${rules.toString(36)}` : ""}${look !== undefined ? `.1.${look.toString(36)}` : ""}~${packPlayer(you)}~${encode(evs)}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
 // the second way, given the inputs already written that way (dense.ts: write) and the traveller (packDense)
-export const saveDense = (block: number, before: string, you: string, inputs: string, note = "", rules = RULES) => `${block.toString(36)}.${before}.${rules.toString(36)}.2~${you}~${inputs}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
+export const saveDense = (block: number, before: string, you: string, inputs: string, note = "", rules = RULES, look?: number) => `${block.toString(36)}.${before}.${rules.toString(36)}.2${look !== undefined ? `.${look.toString(36)}` : ""}~${you}~${inputs}${tidyNote(note) ? `~${b64(tidyNote(note))}` : ""}`;
 // (`per`: how much goes in each record. A longer name, or a hundred records and more, and each takes a little less, to stay inside 512 bytes)
 export function toRecords(tag: string, text: string, per = PER_RECORD): string[] {
   const count = () => Math.max(1, Math.ceil(text.length / per));
@@ -92,7 +95,8 @@ export function toRecords(tag: string, text: string, per = PER_RECORD): string[]
 }
 // A save, read from its records. `evs`: its inputs, when it's written the first way. Written the second
 // way they can only be read by playing them (dense.ts: read), so they're handed back as written, in `dense`
-export type Save = { tag: string; block: number; before: string; rules: number; you: Player; evs: Ev[] | null; dense: string | null; note: string };
+// (`look`: how they've chosen to look, if the save says and it reads)
+export type Save = { tag: string; block: number; before: string; rules: number; you: Player; evs: Ev[] | null; dense: string | null; note: string; look?: number };
 export function fromRecords(texts: string[]): Save | null {
   const parts = texts.map(t => /^roam (\w{1,16}) (\d+)\/(\d+) ([A-Za-z0-9_~.-]*)$/.exec(t)).filter(Boolean) as RegExpExecArray[];
   if (!parts.length) return null;
@@ -101,7 +105,8 @@ export function fromRecords(texts: string[]): Save | null {
   for (const m of parts) if (m[1] === tag && +m[3] === n) got.set(+m[2], m[4]);
   if (got.size !== n) return null;
   const text = [...Array(n)].map((_, i) => got.get(i + 1) ?? "").join("");
-  const [h, p, e, nt] = text.split("~"), head = /^([0-9a-z]{1,10})\.([0-9a-f]{0,16})(?:\.([1-9a-z][0-9a-z]?)(?:\.(2))?)?$/.exec(h ?? ""), second = !!head?.[4];
+  const [h, p, e, nt] = text.split("~"), head = /^([0-9a-z]{1,10})\.([0-9a-f]{0,16})(?:\.([1-9a-z][0-9a-z]?)(?:\.([12])(?:\.([0-9a-z]{1,4}))?)?)?$/.exec(h ?? ""), second = head?.[4] === "2";
+  const look = head?.[5] !== undefined && unpackLook(parseInt(head[5], 36)) ? parseInt(head[5], 36) : undefined;
   const you = !p ? null : second ? unpackDense(p) : unpackPlayer(p), evs = e === undefined || second ? null : decode(e), dense = second && e !== undefined && /^[A-Za-z0-9_-]+$/.test(e) ? e : null;
-  return head && you && (evs || dense !== null) ? { tag, block: parseInt(head[1], 36), before: head[2], rules: head[3] ? parseInt(head[3], 36) : 1, you, evs, dense, note: nt ? tidyNote(unb64(nt) ?? "") : "" } : null;
+  return head && you && (evs || dense !== null) ? { tag, block: parseInt(head[1], 36), before: head[2], rules: head[3] ? parseInt(head[3], 36) : 1, you, evs, dense, note: nt ? tidyNote(unb64(nt) ?? "") : "", ...(look !== undefined ? { look } : {}) } : null;
 }

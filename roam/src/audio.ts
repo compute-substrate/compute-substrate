@@ -237,5 +237,11 @@ export const audio = {
   saved() { [392, 523, 659, 784].forEach((f, i) => tone("sine", f, f, 2.2, 0.07, { at: i * 0.07, wet: 0.9, attack: 0.25, bus: musicBus })); tone("triangle", 1568, 1568, 1.4, 0.045, { at: 0.5, wet: 1, bus: musicBus }); },
   fell() { tone("sine", 420, 96, 0.8, 0.2, { wet: 0.6 }); tone("sine", 70, 36, 0.5, 0.4, { at: 0.2 }); hiss("lowpass", 500, 120, 0.5, 0.6, 0.16, { at: 0.15 }); },
   woke() { [330, 440, 554].forEach((f, i) => tone("sine", f, f, 1.4, 0.05, { at: i * 0.18, wet: 0.9, attack: 0.3 })); },
+  // things seen (sights.ts), heard from wherever you are (`near`: 1 right there, 0 too far off to hear): a whale's blow, its song under the water, the crash of it coming down
+  blow(near: number) { if (near > 0.02) hiss("bandpass", 900, 2800, 0.7, 1.0, 0.2 * near, { attack: 0.06, wet: 0.5 }); },
+  whale(near: number) { if (near > 0.02) { tone("sine", 196, 131, 2.6, 0.085 * near, { attack: 0.6, wet: 0.9 }); tone("sine", 262, 175, 2.0, 0.05 * near, { at: 1.1, attack: 0.5, wet: 0.9 }); } },
+  splash(near: number, big: boolean) { if (near > 0.02) { hiss("lowpass", 2200, 260, 0.5, big ? 1.8 : 0.9, (big ? 0.42 : 0.2) * near, { attack: 0.02, wet: 0.45 }); if (big) tone("sine", 82, 38, 0.7, 0.32 * near); } },
+  // a sign that something's about: three soft notes
+  sight() { [659, 880, 1175].forEach((f, i) => tone("sine", f, f, 1.6, 0.04, { at: i * 0.22, wet: 0.95, attack: 0.2 })); },
   begin() { [294, 440, 587, 740].forEach((f, i) => tone("sine", f, f, 2.6, 0.06, { at: i * 0.12, wet: 1, attack: 0.4, bus: musicBus })); hiss("bandpass", 300, 1400, 0.6, 1.6, 0.05, { wet: 0.5, attack: 0.6 }); },
 };

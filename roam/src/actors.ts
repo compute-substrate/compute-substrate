@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { paint } from "./gfx";
 import type { Mastery } from "./capes";
+import { type Look, lookOfKey, packLook, TONES, SKINS } from "./look";
 
 const std = (color: THREE.ColorRepresentation, o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, flatShading: true, ...o });
 // people are rounder than the things they carry: cloth, skin and hair are shaded smooth, metal and wood keep their facets
@@ -32,9 +33,9 @@ export const capeOf = (key: string) => hsl((hue(key, 7) % 360) / 360, 0.58, 0.44
 // `ghost`: see-through, so it can be faded in and out, and casting no shadow (someone's echo)
 export function person(key: string, o: { ghost?: boolean } = {}) {
   const capeC = capeOf(key), cloth = [hsl(0.11, 0.3, 0.72), hsl(0.09, 0.22, 0.6), hsl(0.58, 0.14, 0.66), hsl(0.3, 0.14, 0.6)][hue(key, 11) % 4];
-  const skin = [hsl(0.07, 0.5, 0.74), hsl(0.065, 0.45, 0.62), hsl(0.06, 0.4, 0.46), hsl(0.05, 0.38, 0.33)][hue(key, 3) % 4];
-  const hair = [hsl(0.07, 0.45, 0.18), hsl(0.08, 0.5, 0.32), hsl(0.11, 0.6, 0.6), hsl(0, 0, 0.1), hsl(0.03, 0.6, 0.38), hsl(0, 0, 0.78)][hue(key, 5) % 6];
-  const M = { tunic: soft(cloth), dark: soft(cloth.clone().multiplyScalar(0.7), { side: THREE.DoubleSide }), cape: soft(capeC, { side: THREE.DoubleSide }), capeOut: soft("#ffffff", { side: THREE.FrontSide, roughness: 0.9 }), capeIn: soft(capeC.clone().multiplyScalar(0.55), { side: THREE.BackSide, roughness: 0.95 }), skin: soft(skin, { roughness: 0.7, emissive: skin.clone().multiplyScalar(0.2) }), hair: soft(hair, { roughness: 0.9 }), legs: soft("#3b4050"),
+  // (skin and hair as they come with nothing chosen; `look`, below, paints them as chosen)
+  const born = lookOfKey(key), skin = new THREE.Color(SKINS[born.skin]), hair = new THREE.Color(TONES[born.tone]);
+  const M = { tunic: soft(cloth), dark: soft(cloth.clone().multiplyScalar(0.7), { side: THREE.DoubleSide }), cape: soft(capeC, { side: THREE.DoubleSide }), capeOut: soft("#ffffff", { side: THREE.FrontSide, roughness: 0.9 }), capeIn: soft(capeC.clone().multiplyScalar(0.55), { side: THREE.BackSide, roughness: 0.95 }), skin: soft(skin, { roughness: 0.7, emissive: skin.clone().multiplyScalar(0.2) }), hair: soft(hair, { roughness: 0.9, side: THREE.DoubleSide }), legs: soft("#3b4050"),
     leather: soft("#4a3324"), hat: soft(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5], { roughness: 0.9 }), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), blade: std("#8f9298", { metalness: 0.7, roughness: 0.3 }), tool: std("#8f9298", { metalness: 0.7, roughness: 0.34 }), hide: soft("#7a5536", { roughness: 0.95, side: THREE.DoubleSide }), fur: soft("#3d2a1d", { roughness: 1 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: soft("#1d1a22", { roughness: 0.3 }),
     // the rare things: a golden feather, a lamp, a clover, an old crown, a wolf's pelt
     rGold: soft("#f2c14a", { metalness: 0.5, roughness: 0.35, emissive: "#8a5a10", emissiveIntensity: 0.7, side: THREE.DoubleSide }), rOld: soft("#b8923a", { metalness: 0.55, roughness: 0.5, side: THREE.DoubleSide }), rGem: soft("#c23a4a", { roughness: 0.25, emissive: "#5a0f1a", emissiveIntensity: 0.6 }),
@@ -64,7 +65,15 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   // a winter hat, for whoever's fished one up: knitted, red, with a white band and a bobble
   const wool = soft("#c8372d", { roughness: 1 }), fleece = soft("#f4f1ea", { roughness: 1 });
   const winterHat = grp(0, 0.3, 0, mesh(new THREE.SphereGeometry(0.205, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.25, 1), wool, 0, 0.03, 0), mesh(new THREE.TorusGeometry(0.2, 0.04, 8, 20).rotateX(Math.PI / 2), fleece, 0, 0.045, 0), mesh(ball(0.066), fleece, 0.03, 0.31, -0.04)); winterHat.rotation.set(-0.12, 0, 0.05); winterHat.visible = false;
-  const head = grp(0, 0.43, 0, mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 10), M.skin, 0, 0.02, 0), skull, hairCap, mesh(ball(0.125, 0.86, 0.66, 0.5), M.hair, 0, 0.1, -0.145), hat, winterHat,
+  // hair, the ways it can be worn: gathered at the nape, cropped (the cap alone), let down to the shoulders, or in a braid brought forward over one shoulder
+  const bun = mesh(ball(0.125, 0.86, 0.66, 0.5), M.hair, 0, 0.1, -0.145);
+  const fall = mesh(new THREE.CylinderGeometry(0.203, 0.19, 0.3, 14, 3, true, Math.PI * 0.42, Math.PI * 1.16).scale(1, 1, 0.94), M.hair, 0, 0.075, -0.012);
+  const braid = grp(0, 0, 0, ...([[-0.15, 0.5, -0.06, 0.05], [-0.155, 0.435, 0.0, 0.047], [-0.137, 0.37, 0.093, 0.043], [-0.126, 0.305, 0.13, 0.04], [-0.116, 0.245, 0.14, 0.036]] as number[][]).map(([x, y, z, r]) => mesh(ball(r, 1, 1.1, 1, 8, 6), M.hair, x, y, z)), mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.022, 8), M.cape, -0.113, 0.213, 0.144), mesh(ball(0.03, 1, 1.5, 1, 8, 6), M.hair, -0.111, 0.172, 0.146));
+  // a beard: close over the jaw, or full and down onto the chest
+  const jaw = () => new THREE.SphereGeometry(0.195, 16, 8, Math.PI * 0.11, Math.PI * 0.78, Math.PI * 0.655, Math.PI * 0.315).scale(1, 1.03, 0.985);
+  const beardShort = mesh(jaw(), M.hair, 0, 0.2, 0.004);
+  const beardFull = grp(0, 0, 0, mesh(jaw().scale(1.03, 1.02, 1.05), M.hair, 0, 0.2, 0.004), mesh(ball(0.105, 1.08, 1.3, 0.62, 12, 8), M.hair, 0, 0.035, 0.118));
+  const head = grp(0, 0.43, 0, mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.08, 10), M.skin, 0, 0.02, 0), skull, hairCap, bun, fall, beardShort, beardFull, hat, winterHat,
     mesh(ball(0.024, 1, 1.15, 1, 8, 6), M.eye, -0.066, 0.2, 0.168), mesh(ball(0.024, 1, 1.15, 1, 8, 6), M.eye, 0.066, 0.2, 0.168));
   // The cape: one piece of cloth, pinned across the shoulders, that hangs and swings. It wraps a little
   // round the shoulders at the top, widens toward a rounded hem, and is darker inside than out. What's
@@ -89,15 +98,22 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     capeG.attributes.position.needsUpdate = true; capeG.computeVertexNormals();
   }
   // the trunk: a tunic that's a little narrower front to back than side to side, belted
-  const TUNIC: [number, number][] = [[0.209, -0.02], [0.203, 0.05], [0.176, 0.17], [0.178, 0.28], [0.166, 0.36], [0.125, 0.42], [0.06, 0.448], [0.001, 0.452]];
-  const trunk = grp(0, 0, 0, mesh(lathe(TUNIC), M.tunic), mesh(new THREE.TorusGeometry(0.2, 0.024, 7, 22).rotateX(Math.PI / 2), M.leather, 0, 0.07, 0),
-    mesh(new THREE.CylinderGeometry(0.108, 0.158, 0.075, 18), M.cape, 0, 0.418, 0), mesh(lathe([[0.24, -0.1], [0.222, -0.04], [0.207, 0.02]]), M.dark));
+  // (two builds: one that's taken in at the waist and flares at the hem, as everyone's was at first; and one that's broad in the shoulder and falls straight)
+  type Rim = [number, number][];
+  const BUILD: { tunic: Rim; hem: Rim; skirt: Rim; arm: number; leg: number; thick: number; deep: number }[] = [
+    { tunic: [[0.209, -0.02], [0.203, 0.05], [0.176, 0.17], [0.178, 0.28], [0.166, 0.36], [0.125, 0.42], [0.06, 0.448], [0.001, 0.452]], hem: [[0.24, -0.1], [0.222, -0.04], [0.207, 0.02]], skirt: [[0.268, -0.16], [0.24, -0.06], [0.217, 0.04]], arm: 0.205, leg: 0.088, thick: 1, deep: 0.88 },
+    { tunic: [[0.204, -0.02], [0.204, 0.05], [0.199, 0.17], [0.208, 0.28], [0.2, 0.355], [0.142, 0.425], [0.062, 0.448], [0.001, 0.452]], hem: [[0.211, -0.115], [0.208, -0.04], [0.205, 0.02]], skirt: [[0.24, -0.16], [0.231, -0.06], [0.218, 0.04]], arm: 0.236, leg: 0.098, thick: 1.12, deep: 0.9 },
+  ];
+  const TUNIC = BUILD[0].tunic;
+  const tunic = mesh(lathe(TUNIC), M.tunic), hem = mesh(lathe(BUILD[0].hem), M.dark);
+  const trunk = grp(0, 0, 0, tunic, mesh(new THREE.TorusGeometry(0.2, 0.024, 7, 22).rotateX(Math.PI / 2), M.leather, 0, 0.07, 0),
+    mesh(new THREE.CylinderGeometry(0.108, 0.158, 0.075, 18), M.cape, 0, 0.418, 0), hem);
   trunk.scale.z = 0.88;
   // a mastery cape's collar stands higher, in gold
   const goldCloth = soft("#e2b548", { metalness: 0.35, roughness: 0.5, side: THREE.DoubleSide });
   const highCollar = mesh(new THREE.LatheGeometry([[0.162, 0.385], [0.15, 0.43], [0.156, 0.468], [0.17, 0.48]].map(([r, y]) => new THREE.Vector2(r, y)), 14, Math.PI * 0.42, Math.PI * 1.16), goldCloth); highCollar.visible = false; trunk.add(highCollar);
   const torso = grp(0, 0.46, 0, trunk, mesh(new THREE.BoxGeometry(0.06, 0.06, 0.022), M.gold, 0, 0.07, 0.19),
-    mesh(ball(0.075, 0.95, 1, 0.55), M.leather, 0.19, 0.01, 0.03), armL, armR, head, cape, swordBack, axeBelt);
+    mesh(ball(0.075, 0.95, 1, 0.55), M.leather, 0.19, 0.01, 0.03), armL, armR, head, cape, swordBack, axeBelt, braid);
   // armour: a vest, then a coat's skirt, then studs and shoulders, then a fur mantle, as it gets better
   const vest = mesh(lathe(TUNIC.slice(1, 5).map(([r, y]) => [r + 0.012, y] as [number, number])), M.hide), skirt = mesh(lathe([[0.268, -0.16], [0.24, -0.06], [0.217, 0.04]]), M.hide);
   const studs = grp(0, 0, 0, ...[-0.09, 0, 0.09].map(x => mesh(new THREE.IcosahedronGeometry(0.022, 0), M.tool, x, 0.3, 0.155 - Math.abs(x) * 0.25)), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, -0.215, 0.39, 0), mesh(new THREE.IcosahedronGeometry(0.085, 0), M.tool, 0.215, 0.39, 0));
@@ -164,6 +180,22 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     vest.visible = g[2] >= 1; skirt.visible = g[2] >= 2; studs.visible = g[2] >= 3; mantle.visible = g[2] >= 4 && !(rare & 16);   // (a wolf's pelt lies where the mantle would)
   }
   wear([0, 0, 0]);
+  // how they look: as chosen, or as they always were (look.ts)
+  let looks = -1;
+  function look(l: Look) {
+    const k = packLook(l); if (k === looks) return; looks = k;
+    const b = BUILD[l.build] ?? BUILD[0], swap = (m: THREE.Mesh, rim: Rim) => { m.geometry.dispose(); m.geometry = lathe(rim); };
+    swap(tunic, b.tunic); swap(hem, b.hem); swap(skirt, b.skirt); swap(vest, b.tunic.slice(1, 5).map(([r, y]) => [r + 0.012, y] as [number, number]));
+    trunk.scale.z = b.deep;
+    armL.position.x = -b.arm; armR.position.x = b.arm; legL.position.x = -b.leg; legR.position.x = b.leg;
+    for (const limb of [armL, armR, legL, legR]) limb.scale.set(b.thick, 1, b.thick);
+    studs.children[3].position.x = -b.arm - 0.01; studs.children[4].position.x = b.arm + 0.01;
+    hairCap.visible = l.hair !== 4; bun.visible = l.hair === 0; fall.visible = l.hair === 2; braid.visible = l.hair === 3; braid.position.set(l.build ? -0.012 : 0, 0, l.build ? 0.032 : 0);
+    beardShort.visible = l.beard === 1; beardFull.visible = l.beard === 2;
+    M.hair.color.set(TONES[l.tone] ?? TONES[0]);
+    M.skin.color.set(SKINS[l.skin] ?? SKINS[0]); M.skin.emissive.copy(M.skin.color).multiplyScalar(0.2);
+  }
+  look(born);
   if (o.ghost) { for (const m of Object.values(M)) m.transparent = true; root.traverse(x => { x.castShadow = false; }); }
   // how much of them shows (anyone solid is simply there or not)
   const fade = (v: number) => { root.visible = v > (o.ghost ? 0.02 : 0.5); if (o.ghost) for (const m of Object.values(M)) m.opacity = v; };
@@ -248,7 +280,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
     body.position.set(0, J.by * (1 - flat) + 0.1 * flat + Math.sin(Math.min(1, flat * 1.4) * Math.PI) * 0.12, J.bz); body.rotation.x = J.bx; body.rotation.z = flat * 1.46;
     hang(J.cape, now);
   }
-  return { root, animate, fade, dispose, wear };
+  return { root, animate, fade, dispose, wear, look };
 }
 
 // ── creatures ──

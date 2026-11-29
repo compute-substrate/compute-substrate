@@ -541,6 +541,72 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     ok(everything.length === whole.length + 12 + 1289, "and read all at once, as before, it's the same history");
   } finally { globalThis.fetch = realFetch; }
 }
+// ── how a traveller looks: a number in the save's head, for whoever draws them, and no part of what's checked ──
+{
+  const L = await import("./src/look");
+  let round = true, n = 0;
+  for (let build = 0; build < L.BUILDS.length; build++) for (let hair = 0; hair < L.HAIRS.length; hair++) for (let tone = 0; tone < L.TONES.length; tone++) for (let skin = 0; skin < L.SKINS.length; skin++) for (let beard = 0; beard < L.BEARDS.length; beard++) {
+    const l = { build, hair, tone, skin, beard }, back = L.unpackLook(L.packLook(l)); n++; if (!back || JSON.stringify(back) !== JSON.stringify(l)) round = false;
+  }
+  ok(round && n === 2 * 5 * 8 * 6 * 3, "every look there is to choose goes into its number and comes back out the same");
+  ok(L.unpackLook(3) === null && L.unpackLook(-1) === null && L.unpackLook(1 << 13) === null && L.unpackLook(5 << 2) === null && L.unpackLook(1.5) === null, "a number that isn't a look isn't read as one");
+  const key = "0x" + "7a".repeat(20), born = L.lookOfKey(key);
+  ok(born.build === 0 && born.hair === 0 && born.beard === 0 && born.tone < 6 && born.skin < 4 && L.lookToKeep(key, born) === undefined && JSON.stringify(L.lookOf(key)) === JSON.stringify(born) && JSON.stringify(L.lookOf(key, 8191)) === JSON.stringify(born),
+    "with nothing chosen (or nonsense), a traveller is drawn as they always were, and nothing's written for it");
+  const chosen = L.packLook({ build: 1, hair: 2, tone: 6, skin: 4, beard: 2 }), c36 = chosen.toString(36);
+  const you = { ...S.NEW_PLAYER, logs: 3 }, who = D.packDense(you)!;
+  const plain = saveText(77, "ab12", you, [], "", 3), first = saveText(77, "ab12", you, [], "", 3, chosen), dense = saveDense(77, "ab12", who, "AA", "", 3), second = saveDense(77, "ab12", who, "AA", "", 3, chosen);
+  const r0 = fromRecords(toRecords("t0", plain))!, r1 = fromRecords(toRecords("t1", first))!, r2 = fromRecords(toRecords("t2", second))!, r3 = fromRecords(toRecords("t3", dense))!;
+  ok(plain.startsWith("25.ab12.3~") && dense.startsWith("25.ab12.3.2~") && r0.look === undefined && r3.look === undefined && !("look" in r0), "a save that says nothing of looks is written and read exactly as before");
+  ok(first.startsWith(`25.ab12.3.1.${c36}~`) && second.startsWith(`25.ab12.3.2.${c36}~`) && r1.look === chosen && r2.look === chosen && r1.evs !== null && r1.dense === null && r2.dense === "AA" && r1.rules === 3 && S.packPlayer(r1.you) === S.packPlayer(you),
+    "a look rides after the rules and the way of writing, whichever way the save is written");
+  ok(fromRecords(toRecords("t4", first.replace(`.1.${c36}~`, ".1.zzzz~")))!.look === undefined && fromRecords(toRecords("t5", second.replace(`.2.${c36}~`, ".2.3~")))!.look === undefined && fromRecords(toRecords("t6", second.replace(`.2.${c36}~`, ".2.3~")))!.dense === "AA",
+    "a look that makes no sense is left out, and the save still reads");
+  // a journey to the fire and a rest, saved once with a look and once without: both count, and count the same
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "d");
+  const addr = "0x" + "5b".repeat(20), block = 900, sd = await seedOf(await hashAt(block), addr, ""), s = S.start(S.NEW_PLAYER, sd), did: S.Ev[] = [], say = (e: S.Ev) => { did.push(e); return [e]; }, c0 = S.theWorld().camps[0];
+  S.step(s, say({ t: 0, k: "to", x: c0.x + 3, y: c0.y + 4 })); for (let k = 0; k < 4000 && s.path.length; k++) S.step(s, []);
+  S.step(s, say({ t: s.tick, k: "to", x: c0.x, y: c0.y + 1 })); for (let k = 0; k < 4000 && (s.path.length || S.atCamp(s) < 0); k++) S.step(s, []);
+  S.step(s, say({ t: s.tick, k: "save" }));
+  const inputs = D.writeChecked(S.NEW_PLAYER, sd, 0, S.RULES, did, S.packPlayer(s.you))!, land = block + 6;
+  const went = async (look?: number) => {
+    const text = saveDense(block, "", D.packDense(s.you)!, inputs, "", S.RULES, look), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
+    const rows: Row[] = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: land, time: land * 120, author: addr }));
+    return { tag, j: (await walk(addr, groupsBy(rows).get(addr)!, land + 100, async h => ({ hash: await hashAt(h), time: h * 120 }))).journeys[0], look: fromRecords(rows.map(r => r.text))!.look };
+  };
+  const bare = await went(), dressed = await went(chosen);
+  ok(bare.j.good && dressed.j.good && bare.j.ticks === dressed.j.ticks && S.packPlayer(bare.j.you) === S.packPlayer(dressed.j.you) && bare.tag !== dressed.tag && bare.look === undefined && dressed.look === chosen,
+    "a save counts just the same with a look in it as without; only its name differs");
+}
+
+// ── things to be seen (sights.ts): by the clock, the same for everyone, and each of them where it can be ──
+{
+  const G = await import("./src/sights"), { DAY, timeOfDay } = await import("./src/sky"), w = S.theWorld();
+  let whales = 0, stags = 0, showers = 0, light = true, atSea = true, onGrass = true, timed = true, dark = true;
+  const DAYS = 600, day0 = 1_480_000;
+  for (let day = day0; day < day0 + DAYS; day++) for (const g of G.sightsOf(day)) {
+    const u0 = g.t0 / DAY - day, u1 = (g.t0 + g.dur) / DAY - day;
+    if (g.kind === "whale") {
+      whales++; if (u0 < 0.05 || u1 > 0.5) light = false;
+      // out past the edge of the map and the rocks drawn round it, on both ends of its way
+      const r = G.whaleOf(day); for (const p of [r.from, r.to]) { const tx = p.x + S.W / 2, ty = p.y + S.H / 2; if (tx > -9 && tx < S.W + 9 && ty > -9 && ty < S.H + 9) atSea = false; }
+    } else if (g.kind === "stag") {
+      stags++; if (u0 < 0.4 || u1 > 0.76) light = false;
+      const r = G.stagOf(day);
+      for (const p of r.pts) { const tx = Math.floor(p.x + S.W / 2), ty = Math.floor(p.z + S.H / 2), i = ty * S.W + tx, t = w.tiles[i]; if ((t !== S.T.Grass && t !== S.T.Forest) || w.treeAt[i] >= 0 || w.plot[i] || w.camps.some(c => (c.x - tx) ** 2 + (c.y - ty) ** 2 <= 49)) onGrass = false; }
+      if (Math.abs(r.stay.reduce((a, b) => a + b, 0) + r.walk.reduce((a, b) => a + b, 0) - g.dur) > 0.01 || r.stay.some(v => v < 3) || r.pts.length !== 14) timed = false;
+    } else {
+      showers++;
+      for (const at of [g.t0, g.t0 + g.dur]) { const tod = timeOfDay(at * 1000); if (tod > 0.2 && tod < 0.8) dark = false; }
+    }
+  }
+  ok(whales > DAYS * 0.34 && whales < DAYS * 0.5 && stags > DAYS * 0.3 && stags < DAYS * 0.46 && showers > DAYS * 0.26 && showers < DAYS * 0.42, `over ${DAYS} island days: a whale on about two in five (${whales}), a stag on a little over a third (${stags}), falling stars on a third of the nights (${showers})`);
+  ok(light && dark, "the whale and the stag come by day, the stag gone before dusk; the stars fall in the dark");
+  ok(atSea, "a whale keeps to open sea, out past the island's edge");
+  ok(onGrass && timed, "a stag walks only open ground among the trees, well away from the camps, and its standing and walking come to its few minutes exactly");
+  ok(JSON.stringify(G.sightsOf(day0 + 7)) === JSON.stringify(G.sightsOf(day0 + 7)) && G.whaleOf(day0 + 7).from.equals(G.whaleOf(day0 + 7).from) && G.sightIn(day0 * DAY, "stag", 0.5) > 0, "and it's all worked out from the clock alone, so it's the same for whoever is looking");
+}
+
 // ── a camp's things: on open, near-level ground at every camp, whatever cliff is at its elbow ──
 {
   const { layoutOf } = await import("./src/camp"), { heightAt, tileCentre } = await import("./src/land"), w = S.theWorld();

@@ -14,6 +14,7 @@ import { heightAt, toWorld, tileCentre } from "./land";
 import type { Traveller } from "./net";
 import { capeShown } from "./capes";
 import { rareShown } from "./goals";
+import { lookOf } from "./look";
 
 const PAUSE = 40;                       // seconds an echo is gone between rounds
 const LONGEST = 6 * 60 * S.TPS;         // of a long journey, only its last six minutes are walked again
@@ -51,6 +52,8 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
       x.rest.fig.wear(t.you.gear, t.you.hat, capeShown(t.you.xp, hashOf(t.addr)), rareShown(t.you.rare ?? 0, hashOf(t.addr)));
       const walks = walkers.has(t.addr) && !!t.last;
       if (walks && !x.echo) x.echo = figure(t.addr, true); else if (!walks && x.echo) { drop(x.echo); x.echo = null; x.s = null; }
+      // as they've chosen to look (look.ts), by the fire and out walking
+      x.rest.fig.look(lookOf(t.addr, t.look)); x.echo?.fig.look(lookOf(t.addr, t.look));
     }
     const sat = new Map<number, number>();
     for (const x of [...all.values()].sort((a, b) => a.t.time - b.t.time || (a.t.addr < b.t.addr ? -1 : 1))) { const c = Math.min(x.t.you.camp, w.camps.length - 1), k = sat.get(c) ?? 0; x.seat = layoutOf(c).seats[k] ?? null; sat.set(c, k + 1); }
