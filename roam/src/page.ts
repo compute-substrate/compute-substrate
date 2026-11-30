@@ -989,16 +989,20 @@ function stoneSays(keeps: number): string {
 const HAS = S.CAMP_HAS, DOES = ["Hits harder, and truer", "Quicker work with the axe and the pick", "Softer blows, and more heart"], MAKE_ICON = [IC.sword, IC.axe, IC.shield, IC.tonic, IC.pot];
 let tabC: "make" | "build" | "notes" = "make", campOpen = 0, campDrawn = "";
 const built = [-1, -1, -1, -1, -1];
+let builtWhole = false;   // the whole of the island's history has been counted once: from then on a higher stage is news
 // what each camp's been given, by everyone: the others as their saves say, you as you stand
 const givers = (c: number) => { const m = new Map<string, number>(); for (const t of isle?.travellers ?? []) if (t.addr !== mine && t.you.gave[c]) m.set(t.addr, t.you.gave[c]); const me = (s?.you ?? from).gave[c]; if (me) m.set(mine, me); return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)); };
 function syncCamps() {
   CAMP_NAMES.forEach((name, c) => {
     const g = givers(c), stage = S.campStage(g.reduce((n, x) => n + x[1], 0));
     camps.setBuilt(c, stage, g.length ? capeOf(g[0][0]) : null);
-    // something new stands here: say so (not on the first look)
-    if (built[c] >= 0 && stage > built[c] && playing) { place(`${name} has ${HAS[stage]}`); audio.made(); }
+    // something new stands here: say so. (Not on the first look, and not while the island's history is still
+    // coming in a few pages at a time: each page can lift what a camp's been given, and that's old news
+    // arriving late, not something just built. Someone quick to begin was told of lanterns put up long ago.)
+    if (builtWhole && stage > built[c] && playing) { place(`${name} has ${HAS[stage]}`); audio.made(); }
     if (isleWhole || stage > built[c]) built[c] = Math.max(built[c], stage);
   });
+  builtWhole ||= isleWhole;
 }
 const cost = (c: S.Cost, p: S.Player) => S.STUFF.filter(k => c[k]).map(k => `<i class="${p[k] >= c[k]! ? "ok" : "no"}">${BAG_ICON[k]}${c[k]}</i>`).join("");
 function drawCamp() {
