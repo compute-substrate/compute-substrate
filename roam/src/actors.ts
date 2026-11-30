@@ -37,9 +37,11 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const born = lookOfKey(key), skin = new THREE.Color(SKINS[born.skin]), hair = new THREE.Color(TONES[born.tone]);
   const M = { tunic: soft(cloth), dark: soft(cloth.clone().multiplyScalar(0.7), { side: THREE.DoubleSide }), cape: soft(capeC, { side: THREE.DoubleSide }), capeOut: soft("#ffffff", { side: THREE.FrontSide, roughness: 0.9 }), capeIn: soft(capeC.clone().multiplyScalar(0.55), { side: THREE.BackSide, roughness: 0.95 }), skin: soft(skin, { roughness: 0.7, emissive: skin.clone().multiplyScalar(0.2) }), hair: soft(hair, { roughness: 0.9, side: THREE.DoubleSide }), legs: soft("#3b4050"),
     leather: soft("#4a3324"), hat: soft(["#5b4130", "#6d5a44", "#40382f", "#7a4c30", "#4f4a3c"][hue(key, 13) % 5], { roughness: 0.9 }), steel: std("#d5d9e0", { metalness: 0.7, roughness: 0.28 }), blade: std("#8f9298", { metalness: 0.7, roughness: 0.3 }), tool: std("#8f9298", { metalness: 0.7, roughness: 0.34 }), hide: soft("#7a5536", { roughness: 0.95, side: THREE.DoubleSide }), fur: soft("#3d2a1d", { roughness: 1 }), wood: std("#7a5434"), gold: std("#e2b548", { metalness: 0.6, roughness: 0.35 }), eye: soft("#1d1a22", { roughness: 0.3 }),
-    // the rare things: a golden feather, a lamp, a clover, an old crown, a wolf's pelt
+    // the rare things found by chance: a golden feather, a lamp, a clover, an old crown, a wolf's pelt
     rGold: soft("#f2c14a", { metalness: 0.5, roughness: 0.35, emissive: "#8a5a10", emissiveIntensity: 0.7, side: THREE.DoubleSide }), rOld: soft("#b8923a", { metalness: 0.55, roughness: 0.5, side: THREE.DoubleSide }), rGem: soft("#c23a4a", { roughness: 0.25, emissive: "#5a0f1a", emissiveIntensity: 0.6 }),
-    rIron: std("#3a3c42", { metalness: 0.6, roughness: 0.5 }), rGlow: new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc66a").multiplyScalar(2.1) }) as unknown as THREE.MeshStandardMaterial, rLeaf: soft("#4fbf55", { roughness: 0.6, emissive: "#0f3a12", emissiveIntensity: 0.5 }), rPelt: soft("#8d939c", { roughness: 1 }), rPeltDark: soft("#565b63", { roughness: 1 }) };
+    rIron: std("#3a3c42", { metalness: 0.6, roughness: 0.5 }), rGlow: new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc66a").multiplyScalar(2.1) }) as unknown as THREE.MeshStandardMaterial, rLeaf: soft("#4fbf55", { roughness: 0.6, emissive: "#0f3a12", emissiveIntensity: 0.5 }), rPelt: soft("#8d939c", { roughness: 1 }), rPeltDark: soft("#565b63", { roughness: 1 }),
+    // and the two that are earned from Old Mossback: a rune cut in a stone, and a sapling off his back
+    rStone: std("#6b655d", { roughness: 0.9 }), rRune: new THREE.MeshBasicMaterial({ color: new THREE.Color("#5df04e").multiplyScalar(1.15) }) as unknown as THREE.MeshStandardMaterial, rMoss: std("#6f9f41", { roughness: 1 }), rBark: std("#ece8dc", { roughness: 0.9 }), rBirch: std("#8fc04c", { roughness: 0.85, emissive: "#1f3a10", emissiveIntensity: 0.4 }) };
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const leg = (x: number) => grp(x, 0.46, 0, mesh(new THREE.CapsuleGeometry(0.066, 0.24, 6, 12), M.legs, 0, -0.19, 0), mesh(ball(0.1, 0.72, 0.66, 1.16), M.leather, 0, -0.395, 0.035), mesh(new THREE.CylinderGeometry(0.076, 0.07, 0.05, 12), M.leather, 0, -0.325, 0));
   const legL = leg(-0.088), legR = leg(0.088);
@@ -136,8 +138,16 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const pelt = grp(0, 0.405, -0.005, mesh(new THREE.TorusGeometry(0.182, 0.07, 8, 18).rotateX(Math.PI / 2).scale(1, 0.8, 0.94), M.rPelt),
     (() => { const t = mesh(new THREE.ConeGeometry(0.05, 0.3, 7), M.rPelt, 0.13, -0.17, 0.135); t.rotation.set(0.25, 0, Math.PI + 0.25); return t; })(), mesh(ball(0.03, 1, 1.4, 1, 8, 6), M.rPeltDark, 0.165, -0.31, 0.105),
     mesh(ball(0.072, 1, 0.8, 1.15, 10, 8), M.rPelt, -0.19, 0.035, 0.075), mesh(new THREE.ConeGeometry(0.026, 0.06, 4), M.rPeltDark, -0.225, 0.095, 0.05), mesh(new THREE.ConeGeometry(0.026, 0.06, 4), M.rPeltDark, -0.165, 0.1, 0.045), mesh(ball(0.016, 1, 1, 1, 6, 5), M.eye, -0.19, 0.03, 0.155));
-  torso.add(lamp, clover, pelt);
-  const rares = [goldFeather, lamp, clover, crown, pelt];
+  // Old Mossback's rune: a stone worn at the chest, with his mark cut in it, still lit
+  const cut = (x: number, y: number, len: number, lean: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.011, len, 0.004), M.rRune); m.position.set(x, y, 0.011); m.rotation.z = lean; return m; };
+  const rune = grp(0.015, 0.235, 0.176, mesh(new THREE.CylinderGeometry(0.047, 0.041, 0.018, 6).rotateX(Math.PI / 2), M.rStone), cut(0, 0, 0.056, 0), cut(0.013, 0.009, 0.03, -0.85), cut(-0.013, -0.007, 0.03, -0.85));
+  rune.rotation.x = -0.1;
+  // a sapling off his back: a birch a hand high, rooted in a clump of moss on one shoulder
+  const sapling = grp(0.2, 0.41, -0.012, mesh(ball(0.062, 1.1, 0.5, 1, 8, 6), M.rMoss), mesh(new THREE.CylinderGeometry(0.007, 0.012, 0.21, 5), M.rBark, 0.004, 0.115, 0),
+    mesh(new THREE.IcosahedronGeometry(0.052, 0), M.rBirch, 0.008, 0.245, 0), mesh(new THREE.IcosahedronGeometry(0.04, 0), M.rBirch, 0.042, 0.18, 0.012), mesh(new THREE.IcosahedronGeometry(0.035, 0), M.rBirch, -0.03, 0.16, -0.012));
+  sapling.rotation.z = -0.16; sapling.scale.setScalar(1.2);
+  torso.add(lamp, clover, pelt, rune, sapling);
+  const rares = [goldFeather, lamp, clover, crown, pelt, rune, sapling];
   body.add(legL, legR, torso);
   root.scale.setScalar(1.18);
   // what they carry and wear, as good as it's been made: [blade, tools, armour], each 0..4

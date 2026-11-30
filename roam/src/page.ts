@@ -25,7 +25,8 @@ import { makeFx } from "./fx";
 import { makeShips, shipIn, passage } from "./ships";
 import { makeSights, sightIn, sightsOf, whaleOf, stagOf, type Kind as SightKind } from "./sights";
 import { lookOf, lookToKeep, BUILDS, HAIRS, BEARDS, TONES, SKINS, type Look } from "./look";
-import { person, creature, capeOf, type Doing, type Being } from "./actors";
+import { person, creature, capeOf, type Doing, type Being, type Kind as Creature } from "./actors";
+import { mossback } from "./moss";
 import { makeOthers } from "./others";
 import { masteryOf, capeShown } from "./capes";
 import { nextAt, newAt, raresOf, rareShown } from "./goals";
@@ -84,6 +85,8 @@ const sights = makeSights(scene, { mist: fx.bits, glow: fx.sparks, told: {
   blow: near => audio.blow(near), song: near => audio.whale(near), splash: (near, big) => audio.splash(near, big),
 } });
 const you = person(mine); scene.add(you.root);
+// Old Mossback, where he sleeps
+const lair = tileCentre(S.MOSS.x, S.MOSS.y), moss = mossback(heightAt, lair.x, lair.y); scene.add(moss.root, moss.ground);
 const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshStandardMaterial({ color: "#e2452f", roughness: 0.5 })); bobber.add(new THREE.Mesh(new THREE.SphereGeometry(0.071, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#f6f1e7", roughness: 0.5 }))); bobber.visible = false; scene.add(bobber);
 const others = makeOthers(scene, { layer: $("names"), name: pretty, tap: (a, echo) => showWho(a, echo) });
 // the glow: bright things (fire, the sun on water, the old stones' light) spill a little
@@ -111,7 +114,7 @@ for (let i = 0; i < FLAKES * 3; i++) flakeP[i] = Math.random();
 flakeG.setAttribute("position", new THREE.BufferAttribute(new Float32Array(FLAKES * 3), 3));
 const flakes = new THREE.Points(flakeG, new THREE.PointsMaterial({ color: "#ffffff", size: 0.11, transparent: true, opacity: 0.9, depthWrite: false })); flakes.frustumCulled = false; flakes.visible = false; scene.add(flakes);
 function snowfall(t: number, focus: THREE.Vector3) {
-  const deep = param.has("winter") || winter > 0; G.snow.value += ((deep ? 1 : 0) - G.snow.value) * 0.03; flakes.visible = G.snow.value > 0.05;
+  const deep = param.has("winter") || (s?.winter ?? 0) > 0; G.snow.value += ((deep ? 1 : 0) - G.snow.value) * 0.03; flakes.visible = G.snow.value > 0.05;
   if (!flakes.visible) return;
   const a = flakeG.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < FLAKES; i++) { const x = flakeP[i * 3], y = flakeP[i * 3 + 1], z = flakeP[i * 3 + 2], fall = ((y + t * (0.05 + x * 0.03)) % 1); a.setXYZ(i, focus.x + (x - 0.5) * 46 + Math.sin(t * 0.6 + i) * 0.5, focus.y + 15 - fall * 19, focus.z + (z - 0.5) * 46 + Math.cos(t * 0.5 + i * 1.7) * 0.5); }
@@ -182,14 +185,15 @@ function effect(f: S.Fx) {
   const mid = (up: number) => at3(f.x, f.y, up);
   if (f.kind === "swing") { doing.swings++; fx.slash(youAt(), doing.heading, doing.swings % 2 ? 1 : -1, clock); audio.swing(); }
   else if (f.kind === "hit") {
-    const at = mid((model?.tall ?? 1) * 0.55);
+    const at = foe?.kind === "troll" ? mossHit() : mid((model?.tall ?? 1) * 0.55);
+    if (foe?.kind === "troll") moss.hurt(clock);
     float(at.clone().setY(at.y + 0.5), String(f.n), (f.n ?? 0) >= 4 ? "hit big" : "hit"); fx.impact(at, clock); fx.sparks(at, { n: 9, colors: ["#fff6da", "#ffd27a"], speed: 3, up: 2.2, size: 0.13, life: 0.4, glow: 2.4 });
     if (model) model.hurtAt = clock; audio.hit(); fx.shake(0.14);
   }
   else if (f.kind === "miss") float(mid(1.3), "miss", "miss", 0.8);
   else if (f.kind === "hurt" || f.kind === "dodge") {
     if (model) model.attackAt = clock;
-    if (foe) audio.foe(foe.kind, "attack");
+    if (foe && foe.kind !== "troll") audio.foe(foe.kind, "attack");
     if (f.kind === "hurt") { float(youAt().setY(youAt().y + 1.9), `-${f.n}`, "hurt"); doing.hurtAt = clock; hurtFlash = 1; fx.shake(0.22 + (f.n ?? 1) * 0.04); fx.bits(youAt().setY(youAt().y + 1), { n: 6, colors: ["#d8402c", "#ff8a6a"], speed: 2, up: 2, size: 0.08, life: 0.5 }); audio.hurt(); }
     else audio.dodge();
   }
@@ -242,6 +246,20 @@ function effect(f: S.Fx) {
   else if (f.kind === "cooked") { const burnt = +(f.text ?? 0); float(youAt().setY(youAt().y + 1.9), `${IC.meal}<b>+${f.n}</b>${burnt ? `<small>${burnt} burnt</small>` : ""}`, "gain", 2); fx.sparks(youAt().setY(youAt().y + 0.8), { n: 12, colors: ["#ffb85a", "#ffe9a8"], speed: 1, up: 2.2, size: 0.1, life: 0.9, gravity: 1, glow: 2 }); audio.cooked(); bump("meals"); drawCamp(); }
   else if (f.kind === "eat") { float(youAt().setY(youAt().y + 1.9), `${IC.meal}`, "gain", 1.2); audio.eat(); bump("meals"); }
   else if (f.kind === "level") { const skill = S.SKILLS.indexOf((f.text ?? "").replace(/ \d+$/, "") as any), got = ss.rules >= 3 ? newAt(skill, f.n ?? 0) : []; doing.cheerAt = clock; fx.levelUp(youAt(), clock, FLOWERS[skill], (f.n ?? 0) % 10 === 0 || f.n === 99); toast(f.text ?? "", "", got.length ? `Now: ${got.join(", ")}` : ""); audio.level(); }
+  // Old Mossback: a swat, his fists going up, his fists coming down, losing interest, and sitting back down
+  else if (f.kind === "swat") { moss.swat(clock); audio.moss("swat"); }
+  else if (f.kind === "wind") { moss.wind(clock, S.MOSS.wind / S.TPS); audio.moss("wind"); }
+  else if (f.kind === "slam") {
+    moss.slam(clock); audio.moss("slam"); fx.shake(f.n ? 0.75 : 0.5);
+    // (dust where they land, a moment after they start down, and a ring of it rolling out to how far they reach)
+    later.push({ at: clock + 0.1, run: () => { const g = at3(f.x, f.y), R = S.MOSS.slam / S.U; fx.ring(g, clock, "#f1e6cc", 0.8, R * 2.05, 0.6, 1.1); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + 0.3, q = new THREE.Vector3(g.x + Math.sin(a) * 2.1, 0, g.z + Math.cos(a) * 2.1); q.y = heightAt(q.x, q.z) + 0.15; fx.bits(q, { n: 7, colors: ["#cfc3a8", "#b5a88c", "#8a7a55", "#9db86a"], speed: 2.6, up: 2.2, size: 0.2, life: 0.9, gravity: 1.2, spread: 0.9 }); } } });
+  }
+  else if (f.kind === "shrug") { moss.shrug(clock); audio.moss("shrug"); }
+  else if (f.kind === "bested") {
+    const got = f.n ?? -1; put("roam.moss.met", 1);
+    // (he takes a couple of seconds over sitting down: what you carry away is said once he has)
+    later.push({ at: clock + 2.3, run: () => { doing.cheerAt = clock; if (got >= 0) { fx.found(youAt(), clock); toast(S.RARES[got].name, "Earned"); audio.level(); audio.made(); } else toast("Old Mossback", "Back to sleep", times(s?.you.mossN ?? 0)); } });
+  }
   else if (f.kind === "heal") { fx.sparks(youAt().setY(youAt().y + 0.6), { n: 10, colors: ["#b6f0a8", "#ffffff"], speed: 0.8, up: 2, size: 0.1, life: 0.9, gravity: 1, glow: 1.8 }); audio.rested(); }
   hud();
 }
@@ -301,7 +319,7 @@ const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; live?: boolean; board?: number; sign?: number; stone?: number; sight?: string };
+type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; live?: boolean; board?: number; sign?: number; stone?: number; sight?: string; moss?: boolean };
 // Everything under the pointer, nearest first: whatever a line from the eye through that spot passes
 // through, down to the ground. A creature within a finger's width of the spot comes before anything
 // else, so one standing among the trees can always be got at (`reach`: how near, on the screen).
@@ -309,11 +327,11 @@ function pickAll(cx: number, cy: number, reach = 22): Thing[] {
   if (!s) return [];
   const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.stone ?? ""}|${t.sight ?? ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
+  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.stone ?? ""}|${t.sight ?? ""}|${t.moss ? "m" : ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
   const v = new THREE.Vector3(), near: [number, number][] = [];
   for (const [i, f] of foes) { if (!f.root.visible || s.foes[i].dead) continue; v.copy(f.root.position).setY(f.root.position.y + 0.45).project(camera); if (v.z > 1) continue; const d = Math.hypot((v.x + 1) / 2 * r.width + r.left - cx, (1 - v.y) / 2 * r.height + r.top - cy); if (d < reach) near.push([d, i]); }
   for (const [, i] of near.sort((a, b) => a[0] - b[0])) add({ id: S.idOf.foe(i), tx: 0, ty: 0 });
-  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...sights.roots.filter(x => x.visible), ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, land.terrain], true);
+  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...sights.roots.filter(x => x.visible), ...(moss.root.visible ? [moss.root] : []), ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, land.terrain], true);
   for (const h of hits) {
     const one = thingAt(h); if (one) add(one);
     if (h.object.name === "land") break;
@@ -329,7 +347,9 @@ function thingAt(h: THREE.Intersection): Thing | null {
     if (h.object.userData.stone !== undefined) return { id: null, tx: -1, ty: -1, stone: h.object.userData.stone };
     if (h.object.userData.camp !== undefined) return { id: null, tx: -1, ty: -1, board: h.object.userData.camp };
     let o: THREE.Object3D | null = h.object;
-    while (o && o.userData.foe === undefined && o.userData.other === undefined && o.parent) o = o.parent;
+    while (o && o.userData.foe === undefined && o.userData.other === undefined && !o.userData.moss && o.parent) o = o.parent;
+    // (Old Mossback: up, he's someone to fight; asleep, or already seen off, a hill to look at)
+    if (o?.userData.moss) return S.mossUp(s) ? { id: S.idOf.foe(S.mossOf(s)!.id), tx: 0, ty: 0 } : { id: null, tx: -1, ty: -1, moss: true };
     if (o?.userData.other !== undefined) return { id: null, tx: -1, ty: -1, who: o.userData.other, echo: o.userData.echo, live: !!o.userData.live };
     if (o?.userData.foe !== undefined) return s.foes[o.userData.foe].dead ? null : { id: S.idOf.foe(o.userData.foe), tx: 0, ty: 0 };
     if (h.object.name === "trees" && h.instanceId !== undefined) { const i = flora.treeOf(h.object, h.instanceId); return s.treeBack[i] <= s.tick ? { id: S.idOf.tree(s, i), tx: 0, ty: 0 } : null; }
@@ -357,7 +377,7 @@ canvas.addEventListener("pointerdown", e => {
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
   if (!p && e.pointerType === "mouse" && (!playing || dead)) { point(""); return; }
-  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined || a.sight !== undefined) ? what(a) : null; point(w ? w.verb : ""); hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
+  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined || a.sight !== undefined || a.moss) ? what(a) : null; point(w ? w.verb : ""); hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
   hover("", 0, 0);
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
   // (tilted as far down as it goes, the camera looks out level across the island: the sea to the horizon, and the sky over it)
@@ -394,7 +414,7 @@ type Picked = Thing;
 function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
   audio.tap();
   if (a.who) showWho(a.who, !!a.echo);
-  else if (a.sign !== undefined || a.stone !== undefined || a.sight !== undefined) say1(what(a).look, x, y);
+  else if (a.sign !== undefined || a.stone !== undefined || a.sight !== undefined || a.moss) say1(what(a).look, x, y);
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
@@ -408,10 +428,11 @@ function what(a: Picked): { verb: string; name: string; look: string } {
   if (a.sight === "stag") return { verb: "Look at", name: "the white stag", look: "A white stag. It knows you're there, and doesn't mind. Whoever else is on the island is seeing it too." };
   if (a.sight === "whale") return { verb: "Look at", name: "the whale", look: "A whale, out past the shallows. It blows, rolls, and goes under again." };
   if (a.stone !== undefined) return { verb: "Read", name: "the standing stone", look: stoneSays(flora.keeps[a.stone]) };
+  if (a.moss) return { verb: "Look at", name: mossMet() ? "Old Mossback" : "the hillock", look: mossSays() };
   if (a.sign !== undefined) return { verb: "Read", name: "the sign", look: `${CAMP_NAMES[a.sign]} camp.${built[a.sign] > 0 ? ` It has ${HAS[built[a.sign]]}.` : ""} The board under it points to the nearest water${a.sign === 0 ? ", and the way there from here is a quiet one" : ""}.` };
   if (a.board !== undefined) { const n = (isle?.notes ?? []).filter(x => x.camp === a.board).length; return { verb: "Read", name: `the board at ${CAMP_NAMES[a.board]}`, look: n ? `${n === 1 ? "One note is" : `${n} notes are`} pinned to it.` : "Nothing's pinned to it yet." }; }
   if (a.id !== null) {
-    if (a.id < ss.foes.length) { const k = ss.foes[a.id].kind; return { verb: "Fight", name: `the ${k}`, look: FOES[k] }; }
+    if (a.id < ss.foes.length) { const k = ss.foes[a.id].kind; return k === "troll" ? { verb: "Fight", name: "Old Mossback", look: mossSays() } : { verb: "Fight", name: `the ${k}`, look: FOES[k] }; }
     const t = a.id - ss.foes.length;
     if (t < w.trees.length) return { verb: "Chop", name: `the ${TREES[flora.kind(t)]}`, look: w.trees[t].big ? `An old one. More wood in it before it falls.${ss.rules >= 3 && S.levelOf(ss.you.xp[1]) < S.NEEDS ? ` It wants Woodcutting ${S.NEEDS}.` : ""}` : "A good tree for wood." };
     const h = t - w.trees.length;
@@ -463,6 +484,7 @@ const LORE = [
   "The better you fish, the better what you bring up: minnows, then trout, pike, salmon, sturgeon.",
   "Herbs and ore are the same: the more you know, the more you find worth taking.",
   "Now and then, to someone at their work, something rare turns up. It's worn from then on.",
+  "Not every hill on the island is a hill.",
   "Ore shows as bright metal in the rock. Tap it to mine it.",
   "Nothing hunts on the sand. Where rings spread on the water, there are fish.",
   "Cook your catch at a fire. A meal is eaten by itself as you go, and mends you a little at a time.",
@@ -488,7 +510,7 @@ const LORE = [
 ];
 const WINTER = "It's winter. Snow lies on the island until the new year, and there's a hat to be fished up by the patient.";
 function news(): string[] {
-  if (!isle) return winter ? [WINTER] : [];
+  if (!isle) return s?.winter ? [WINTER] : [];
   const them = isle.travellers.filter(t => t.addr !== mine), out: string[] = [];
   const notes = isle.notes.filter(n => !n.pending && n.by !== mine).slice(0, 4).map(n => `<q>${esc(n.text)}</q><cite>${esc(pretty(n.by))}, at ${CAMP_NAMES[n.camp]}</cite>`);
   const rests: string[] = [];
@@ -497,7 +519,8 @@ function news(): string[] {
     const l = t.last, i = l ? SKILL_IX.find(k => S.levelOf(l.you.xp[k]) > S.levelOf(l.from.xp[k])) : undefined;
     if (l && i !== undefined) rests.push(`${esc(pretty(t.addr))} reached ${S.SKILLS[i]} ${S.levelOf(l.you.xp[i])}.`);
     if (l && l.you.hat && !l.from.hat) rests.push(`${esc(pretty(t.addr))} fished up the winter hat of ${l.you.hat}.`);
-    if (l) S.RARES.forEach((r, i) => { if ((l.you.rare >> i & 1) && !(l.from.rare >> i & 1)) rests.push(`${esc(pretty(t.addr))} found ${raresOf(1 << i, t.nth)[0].replace(/^./, c => c.toLowerCase()).replace(/^/, /^[aeiou]/i.test(r.name) ? "an " : "a ")}.`); });
+    if (l && (l.you.mossN ?? 0) > (l.from.mossN ?? 0)) rests.push(`${esc(pretty(t.addr))} ${mossDid(l.you.mossN)}.`);
+    if (l) S.RARES.slice(0, S.FOUND).forEach((r, i) => { if ((l.you.rare >> i & 1) && !(l.from.rare >> i & 1)) rests.push(`${esc(pretty(t.addr))} found ${raresOf(1 << i, t.nth)[0].replace(/^./, c => c.toLowerCase()).replace(/^/, /^[aeiou]/i.test(r.name) ? "an " : "a ")}.`); });
     if (l) S.SKILLS.forEach((name, i) => { if (S.levelOf(l.you.xp[i]) >= 99 && S.levelOf(l.from.xp[i]) < 99) rests.push(`${esc(pretty(t.addr))} has mastered ${name.toLowerCase()}, and wears its cape.`); });
     const k = l ? [0, 1, 2].find(k => l.you.gear[k] > l.from.gear[k]) : undefined;
     if (l && k !== undefined) rests.push(`${esc(pretty(t.addr))} made ${k === 1 ? "" : /^[AEIOU]/.test(S.GEAR[k].steps[l.you.gear[k]]) ? "an " : "a "}${S.GEAR[k].steps[l.you.gear[k]].replace(/^./, c => c.toLowerCase())}.`);
@@ -508,7 +531,7 @@ function news(): string[] {
   const waiting: string[] = [], cut: string[] = [];
   if (isleWhole) for (let k = 0; k < CAMP_NAMES.length + 2; k++) { const f = cutOn(k); if (!f) waiting.push(`Nobody has ${did(k)} yet. A standing stone is waiting for a name.`); else if (f.addr !== mine) cut.push(`${esc(pretty(f.addr))} was the first to ${deed(k)}. A standing stone says so.`); }
   out.push(...cut.slice(0, 2), ...waiting.slice(0, 2));
-  if (winter) out.push(WINTER);
+  if (s?.winter) out.push(WINTER);
   if (them.length > 1) out.push(`${them.length} other travellers have rested by these fires.`);
   return out;
 }
@@ -549,7 +572,7 @@ async function open() {
       // the stretch you were in the middle of, if it follows on from the same save; else a new one, with fresh dice
       // (it carries on under the rules it was begun under: one from before rules were numbered, under the first)
       const live = get<{ block: number; before: string; evs: S.Ev[]; tick: number; at: number; rules?: number } | null>(liveKey(), null);
-      if (live && live.block && live.before === before) { seedBlock = live.block; rules = live.rules ?? 1; ({ seed, winter } = await roam.seedFor(seedBlock, before)); s = S.replay(from, seed, live.evs, live.tick, winter, rules); log = live.evs; started = live.at; }
+      if (live && live.block && live.before === before) { seedBlock = live.block; rules = live.rules ?? 1; ({ seed, winter } = await roam.seedFor(seedBlock, before, rules)); s = S.replay(from, seed, live.evs, live.tick, winter, rules); log = live.evs; started = live.at; }
       else { const f = await roam.fresh(before, chain.block); seedBlock = f.block; seed = f.seed; winter = f.winter; rules = f.rules; s = S.start(from, seed, winter, rules); log = []; started = Date.now(); keepLive(); }
       for (const tag of chain.ahead) flying(tag);
       pump(true);
@@ -633,12 +656,59 @@ async function saveNow() {
   await done(); playing = true; hud();
 }
 
+// ── Old Mossback (moss.ts draws him; the rules say what he's doing) ──
+let mossSeen = false, snoreAt = 0, mossKnown = !!get("roam.moss.met", 0);
+// have you seen him up? (till then he's a hillock, and that's all anything says of him)
+const mossMet = () => mossKnown || (s?.you.mossN ?? 0) > 0;
+const times = (n: number) => n < 2 ? "" : n === 2 ? "Twice now" : `${n} times now`;
+// what's said of someone who's come back from seeing him off (`n`: how many times that makes)
+const mossDid = (n: number) => `sent Old Mossback back to sleep${n === 1 ? ", and carries his rune" : n === 5 ? " for the fifth time, and carries a sapling off his back" : ""}`;
+// where a blow on him lands: his near side, at about your shoulder's reach
+function mossHit() { const m = S.mossOf(s!)!, g = at3(m.x, m.y, 2.0), p = youAt(), d = Math.hypot(p.x - g.x, p.z - g.z) || 1; return g.set(g.x + (p.x - g.x) / d * 1.05, g.y, g.z + (p.z - g.z) / d * 1.05); }
+// when he's next up, in the words of wherever you are (his day is by the island's clock, which may not be yours)
+function mossWhen(): string {
+  const at = (S.visitOf(Date.now() / 1000) + 1) * 7 * 86400 + 2 * 86400, d = new Date(at * 1000), h = d.getHours();
+  // (most of a week off, it's "next Saturday": said on his own day, "on Saturday" would sound like today)
+  const day = `${at - Date.now() / 1000 > 5.5 * 86400 ? "next " : ""}${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getDay()]}`, on = day.startsWith("next") ? "" : "on ";
+  return h < 5 ? `early ${on}${day}` : h < 12 ? `${on}${day} morning` : h < 17 ? `${on}${day} afternoon` : h < 21 ? `${on}${day} evening` : `late ${on}${day}`;
+}
+function mossSays(): string {
+  const ss = s!, m = S.mossOf(ss);
+  if (m && S.mossUp(ss)) { const left = m.hp / S.KINDS.troll.hp; return left >= 1 ? "Old Mossback, up for the day. He minds his own business, as long as you mind yours." : left > 0.6 ? "Old Mossback. Wide awake, and not best pleased." : left > 0.25 ? "Old Mossback. He's starting to yawn." : "Old Mossback. He can hardly keep his eyes open."; }
+  if (!mossMet()) return "A mossy hillock, with a birch growing on it. Warm, for a hill.";
+  const now = S.clockOf(ss), yours = ss.rules >= 4 && ss.you.moss === S.visitOf(now) && S.visiting(now), first = isle?.memory.moss ?? null, last = S.visitOf(Date.now() / 1000), n = (isle?.travellers ?? []).filter(t => (t.you.moss ?? 0) === last).length;
+  return [yours ? "Old Mossback, fast asleep again. That was you." : "Old Mossback, fast asleep.", `He'll be up again ${mossWhen()}.`,
+    !isleWhole ? "" : !first ? (ss.you.mossN ? "" : "Nobody has sent him back to sleep yet.") : `${first.addr === mine ? "You were" : `${pretty(first.addr)} was`} the first to send him back to sleep.`,
+    !isleWhole || !first || n < 2 ? "" : `${n} travellers ${S.visiting(Date.now() / 1000) ? "have today" : "did, the last time he was up"}.`].filter(Boolean).join(" ");
+}
+// (every frame) how he is, and whether he's in a fight with you
+function mossNow(ss: S.Session, p: THREE.Vector3, dt: number): boolean {
+  const m = S.mossOf(ss), up = !!m && S.mossUp(ss), dx = p.x - lair.x, dz = p.z - lair.y, far = Math.hypot(dx, dz);
+  moss.root.visible = moss.ground.visible = far < 70;
+  moss.set(up, clock, !mossSeen); mossSeen = true;
+  const fighting = !!m && ss.task?.kind === "fight" && ss.task.id === m.id, roused = up && (fighting || ss.dodge || m!.hp < S.KINDS.troll.hp || (m!.wind ?? 0) > 0);
+  const turned = moss.update(clock, dt, { tired: up ? 1 - m!.hp / S.KINDS.troll.hp : 0, toward: up && !dead && (roused || far < 9) ? Math.atan2(dx, dz) : null, roused, winding: up && (m!.wind ?? 0) > 0 });
+  if (turned) {
+    // one shape gives way to the other in a puff of dust and a few leaves
+    const g = new THREE.Vector3(lair.x, heightAt(lair.x, lair.y) + 0.5, lair.y);
+    fx.bits(g, { n: 34, colors: ["#cfc3a8", "#b5a88c", "#8a7a55"], speed: 2.4, up: 1.6, size: 0.24, life: 1.1, gravity: 0.8, spread: 1.7 }); fx.bits(g.clone().setY(g.y + 1.6), { n: 16, colors: ["#a6cb5a", "#7fae48", "#c6de7a"], speed: 1.2, up: 1.2, size: 0.11, life: 2.0, gravity: 1.3, spread: 1.2 });
+    if (far < 16) { audio.moss(turned === "sat" ? "sit" : "rise", 1 - far / 20); fx.shake(0.3 * (1 - far / 16)); }
+    if (turned === "sat") snoreAt = clock + 2.6;
+  }
+  if (up && far < 13 && !mossKnown) { mossKnown = true; put("roam.moss.met", 1); }
+  // asleep, and you near enough to hear it: he snores
+  if (!moss.standing && far < 7 && playing && !saving && clock > snoreAt) { snoreAt = clock + 5.4; audio.moss("snore", 1 - far / 7.5); }
+  return roused && far < 9;
+}
+
 // ── creatures: a model each, kept in step with the rules ──
 function syncFoes(reset = false) {
   if (reset) { for (const f of foes.values()) scene.remove(f.root, f.bar); foes.clear(); }
+  if (reset) mossSeen = false;
   for (const f of s!.foes) {
+    if (f.kind === "troll") continue;   // (Old Mossback is drawn by himself: moss.ts)
     let m = foes.get(f.id);
-    if (!m) { m = Object.assign(creature((param.get("as") as S.Kind) ?? f.kind, f.id), { deadAt: 0, hurtAt: -10, attackAt: -10, heading: (f.id * 2.4) % 6.28 }); m.root.userData.foe = f.id; foes.set(f.id, m); scene.add(m.root, m.bar); }
+    if (!m) { m = Object.assign(creature((param.get("as") as Creature) ?? f.kind, f.id), { deadAt: 0, hurtAt: -10, attackAt: -10, heading: (f.id * 2.4) % 6.28 }); m.root.userData.foe = f.id; foes.set(f.id, m); scene.add(m.root, m.bar); }
     if (f.dead && !m.deadAt) m.deadAt = clock;
     if (!f.dead && m.deadAt) m.deadAt = 0;
   }
@@ -878,7 +948,8 @@ function tell(prev: Island, next: Island) {
     // and what they came back with: a skill mastered, a round number passed, something rare
     const more: string[] = [];
     S.SKILLS.forEach((name, i) => { const a = S.levelOf(l.from.xp[i]), b = S.levelOf(l.you.xp[i]); if (b >= 99 && a < 99) more.push(`${who} has mastered ${name.toLowerCase()}`); else if (Math.floor(b / 10) > Math.floor(a / 10)) more.push(`${who} reached ${name} ${b}`); });
-    S.RARES.forEach((r, i) => { if ((l.you.rare >> i & 1) && !(l.from.rare >> i & 1)) more.push(`${who} found ${/^[aeiou]/i.test(r.name) ? "an" : "a"} ${r.name.replace(/^./, c => c.toLowerCase())}`); });
+    if ((l.you.mossN ?? 0) > (l.from.mossN ?? 0)) more.push(`${who} ${mossDid(l.you.mossN)}`);
+    S.RARES.slice(0, S.FOUND).forEach((r, i) => { if ((l.you.rare >> i & 1) && !(l.from.rare >> i & 1)) more.push(`${who} found ${/^[aeiou]/i.test(r.name) ? "an" : "a"} ${r.name.replace(/^./, c => c.toLowerCase())}`); });
     if (l.you.hat && !l.from.hat) more.push(`${who} fished up the winter hat of ${l.you.hat}`);
     for (const line of more.slice(0, 3)) heard.push([line, "people"]);
   }
@@ -987,8 +1058,8 @@ function showWho(addr: string, echo = false) {
   setText($("whowhere"), addr === mine ? `You last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : about ? `On the island right now. Last rested at ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}.` : echo ? `This is their last journey, playing over. They rested at ${CAMP_NAMES[t.you.camp]} ${ago(t.time)}.` : `Resting at ${CAMP_NAMES[t.you.camp]}. Came in ${ago(t.time)}.`);
   const kit = [...S.GEAR.map((g, k) => t.you.gear[k] ? g.steps[t.you.gear[k]] : ""), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? "", ...raresOf(t.you.rare ?? 0, t.nth)].filter(Boolean), gave = t.you.gave.reduce((a, b) => a + b, 0);
   setText($("whokit"), [kit.length ? `${kit.join(", ")}.` : "", gave ? `Has brought ${gave} to build the camps.` : ""].filter(Boolean).join(" ")); $("whokit").hidden = !kit.length && !gave;
-  const stones = isleWhole ? firstsOf(addr, isle!.memory).length : 0;
-  setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.${stones ? ` ${addr === mine ? "Your name is" : "Named"} on ${stones === 1 ? "a standing stone" : `${["", "", "two", "three", "four", "five", "six", "seven"][stones]} standing stones`}.` : ""}`);
+  const stones = isleWhole ? firstsOf(addr, isle!.memory).length : 0, seen = t.you.mossN ?? 0;
+  setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.${stones ? ` ${addr === mine ? "Your name is" : "Named"} on ${stones === 1 ? "a standing stone" : `${["", "", "two", "three", "four", "five", "six", "seven"][stones]} standing stones`}.` : ""}${seen ? ` ${addr === mine ? "You've" : "Has"} sent Old Mossback back to sleep ${seen === 1 ? "once" : seen === 2 ? "twice" : `${seen} times`}.` : ""}`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
   // (someone here now can be stopped being heard, and heard again: kept in this browser, and nobody's told)
   const mb = $("whomute"); mb.hidden = addr === mine || !(about || muted.has(addr)); setText(mb, muted.has(addr) ? "Hear them again" : "Stop hearing them");
@@ -1128,7 +1199,7 @@ function frame(now: number) {
         doing.action = ss.task.kind;
         doing.beat = ss.task.kind === "chop" || ss.task.kind === "mine" ? ((ss.work % S.strokeOf(ss.you)) + alpha) / S.strokeOf(ss.you) : ss.task.kind === "fish" ? ((ss.work % 46) + alpha) / 46 : ss.task.kind === "fight" ? Math.max(0, Math.min(1, 1 - (ss.cool - alpha) / 14)) : 1;
       }
-      aim = { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : ss.task.kind === "fish" ? flora.spotAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (foes.get(ss.task.id)?.tall ?? 1) * 1.1 : ss.task.kind === "fish" ? 1.45 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
+      aim = { at: ss.task.kind === "mine" ? flora.veinAt(ss.task.id) : ss.task.kind === "fish" ? flora.spotAt(ss.task.id) : g, hostile: ss.task.kind === "fight", size: ss.task.kind === "fight" ? (ss.foes[ss.task.id].kind === "troll" ? 3.3 : (foes.get(ss.task.id)?.tall ?? 1) * 1.1) : ss.task.kind === "fish" ? 1.45 : ss.task.kind === "chop" || ss.task.kind === "mine" ? 1.25 : 0.8 };
     }
     fx.target(aim);
     // (choosing how you look: stood facing where the camera was when the choosing began)
@@ -1140,6 +1211,7 @@ function frame(now: number) {
     // them
     const safe = doing.resting; let fighting = 0;
     for (const f of ss.foes) {
+      if (f.kind === "troll") continue;
       const m = foes.get(f.id)!, pr = prev.get(f.id) ?? [f.x, f.y], q = toWorld(pr[0] + (f.x - pr[0]) * alpha, pr[1] + (f.y - pr[1]) * alpha);
       const dx = p.x - q.x, dz = p.z - q.y, far = Math.abs(dx) + Math.abs(dz);
       m.root.visible = far < 44 && (!m.deadAt || clock - m.deadAt < 1.6); m.bar.visible = false;
@@ -1153,6 +1225,7 @@ function frame(now: number) {
       if (m.bar.visible) { m.bar.position.set(q.x, y + m.tall + 0.45, q.y); m.bar.quaternion.copy(camera.quaternion); }
       if (being.alert && far < 4) fighting = 1;
     }
+    if (mossNow(ss, p, dt)) fighting = 1;
     // the air around you, a couple of times a second
     if (now - placed > 500) {
       placed = now; const { tx, ty } = { tx: Math.floor(p.x + S.W / 2), ty: Math.floor(p.z + S.H / 2) }, w = S.theWorld();
@@ -1206,6 +1279,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); }, sayAloud, waveNow, openSay, muted, rested, canTalk, get aside() { return aside; }, get playing() { return playing; }, get first() { return firstJourney; } };
+if (param.has("debug") || (globalThis as any).fathomShow?.debug) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); }, sayAloud, waveNow, openSay, muted, rested, canTalk, get aside() { return aside; }, get playing() { return playing; }, get first() { return firstJourney; }, moss, hud, mossSays };
 requestAnimationFrame(frame);
 open();

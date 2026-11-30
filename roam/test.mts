@@ -7,6 +7,8 @@ import * as H from "../games/history";
 import { groupsBy, walk, seedOf, hashText, GRACE, deedsOf, memoryOf, type Row } from "./src/chain";
 import { masteryOf } from "./src/capes";
 let f = 0; const ok = (c: boolean, m: string) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) f++; };
+// (the clock of the made-up network these checks run on, where nothing else is said: the first of December 2026, when the rules as they are now may be played under)
+const EPOCH = Date.UTC(2026, 11, 1) / 1000;
 const w = S.theWorld();
 ok(w.camps.length === 5 && w.trees.length > 300 && w.herbs.length > 10, `the world: ${w.camps.length} campfires, ${w.trees.length} trees, ${w.herbs.length} herbs`);
 // a wandering player: a direction now and then, acting on what's around
@@ -144,7 +146,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
 
 // winter: a stretch played in winter can turn up a hat, once in a long while; out of winter, never
 {
-  const fishFor = (winter: number, sd: string) => { const s = S.start(S.NEW_PLAYER, sd, winter), v = w.spots[3]; s.x = s.px = (v.x + v.fx) * S.U + S.U / 2; s.y = s.py = (v.y + v.fy) * S.U + S.U / 2; for (let k = 0; k < 400000 && !s.you.hat; k++) { S.step(s, s.task || s.spotBack[3] > s.tick ? [] : [{ t: s.tick, k: "on", id: S.idOf.spot(s, 3) }]); s.fx.length = 0; } return s.you; };
+  const fishFor = (winter: number, sd: string) => { const s = S.start(S.NEW_PLAYER, sd, winter, 3), v = w.spots[3]; s.x = s.px = (v.x + v.fx) * S.U + S.U / 2; s.y = s.py = (v.y + v.fy) * S.U + S.U / 2; for (let k = 0; k < 400000 && !s.you.hat; k++) { S.step(s, s.task || s.spotBack[3] > s.tick ? [] : [{ t: s.tick, k: "on", id: S.idOf.spot(s, 3) }]); s.fx.length = 0; } return s.you; };
   let hat = 0, none = 0, tries = 0;
   for (const sd of ["a1", "b2", "c3", "d4", "e5", "f6", "17", "28"].map(x => x.repeat(32))) { tries++; const y = fishFor(2026, sd); if (y.hat) { hat = y.hat; none = fishFor(0, sd).hat; break; } }
   ok(hat === 2026 && none === 0, `fishing through a winter turns up that winter's hat in the end (after ${tries} long sit${tries === 1 ? "" : "s"}); the same sit out of winter, never`);
@@ -153,7 +155,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
 // a traveller's saves make a chain anyone can walk; notes ride along in them
 {
   // blocks two minutes apart
-  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "a"), blockAt = async (h: number) => ({ hash: await hashAt(h), time: h * 120 });
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "a"), blockAt = async (h: number) => ({ hash: await hashAt(h), time: EPOCH + h * 120 });
   // a short outing: chop the nearest tree for a while, walk back to the fire, save
   const outing = (from: S.Player, sd: string, ticks: number) => {
     const s = S.start(from, sd), evs: S.Ev[] = [], say = (e: S.Ev) => { evs.push(e); return [e]; };
@@ -169,7 +171,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   type At = { you: S.Player; before: string; block: number };
   const put = async (rows: Row[], who: string, at: At, ticks: number, land: number, note = "", block = Math.max(at.block, land - 40), o: Partial<Row> = {}): Promise<At> => {
     const sd = await seedOf(await hashAt(block), who, at.before), out = outing(at.you, sd, ticks), text = saveText(block, at.before, out.you, out.evs, note), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
-    toRecords(tag, text).forEach((t, i) => rows.push({ id: `${tag}${i}`, text: t, height: land, time: land * 120, author: who, ...o }));
+    toRecords(tag, text).forEach((t, i) => rows.push({ id: `${tag}${i}`, text: t, height: land, time: EPOCH + land * 120, author: who, ...o }));
     return { you: out.you, before: tag, block };
   };
   const NEW: At = { you: S.NEW_PLAYER, before: "", block: 0 };
@@ -197,7 +199,9 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const dec = Date.UTC(2026, 11, 24) / 1000, snowy = "0x" + "2a".repeat(20), sr: Row[] = [];
   await put(sr, snowy, NEW, 300, 6000);
   const cold = await walk(snowy, groupsBy(sr).get(snowy)!, 9000, async h => ({ hash: await hashAt(h), time: dec + h * 120 }));
-  ok(all.journeys.every(j => j.winter === 0) && cold.journeys[0].winter === 2026 && cold.journeys[0].good, "a stretch whose dice came from a block in late December was played in winter, and everyone checking knows it");
+  // (what the rules are told of when a stretch begins is its winter, or from the fourth rules the time itself: either way, this is what they make of it)
+  const winterIn = (j: { winter: number; rules: number }) => S.start(S.NEW_PLAYER, "ab".repeat(32), j.winter, j.rules).winter;
+  ok(all.journeys.every(j => winterIn(j) === 0) && winterIn(cold.journeys[0]) === 2026 && cold.journeys[0].good, "a stretch whose dice came from a block in late December was played in winter, and everyone checking knows it");
   // nobody waits for a save to land: the next can be written straight after, and even land in the same block.
   // Each says which it follows, so they're read in the right order whatever the block says
   const quick = "0x" + "3b".repeat(20), qr: Row[] = [];
@@ -281,7 +285,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(safe.every(r => !r.died && r.fish > 0) && prior.some(r => r.died), `a newcomer goes from Heartfire down to the sea and fishes, unharmed, every time in twelve (under the rules before, ${prior.filter(r => r.died).length} of the twelve were struck down)`);
   // rare things: kept in the save, one number more
   const plain = S.packPlayer({ ...S.NEW_PLAYER, logs: 2 }), found = S.packPlayer({ ...S.NEW_PLAYER, logs: 2, rare: 0b10010 }), both = S.packPlayer({ ...S.NEW_PLAYER, hat: 2026, rare: 1 });
-  ok(plain.split(".").length === 24 && found.split(".").length === 26 && S.unpackPlayer(found)!.rare === 0b10010 && S.unpackPlayer(found)!.hat === 0 && S.unpackPlayer(both)!.hat === 2026 && S.unpackPlayer(both)!.rare === 1 && S.unpackPlayer(plain + ".0.w") === null,
+  ok(plain.split(".").length === 24 && found.split(".").length === 26 && S.unpackPlayer(found)!.rare === 0b10010 && S.unpackPlayer(found)!.hat === 0 && S.unpackPlayer(both)!.hat === 2026 && S.unpackPlayer(both)!.rare === 1 && S.unpackPlayer(plain + ".0." + (1 << S.RARES.length).toString(36)) === null,
     "something rare found is one more number in the save (and nothing changes for anyone who hasn't); a rare thing there isn't doesn't read");
   // a feather comes of woodcutting, sooner or later, and only under the third rules
   const chopFor = (rules: number, sd: string) => { const s = S.start({ ...S.NEW_PLAYER, xp: [0, S.xpFor(60), 0, 0, 0, 0] as any, gear: [0, 4, 0] }, sd, 0, rules); let logs = 0;
@@ -335,8 +339,8 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   S.step(s, say({ t: s.tick, k: "to", x: c0.x, y: c0.y + 1 })); for (let k = 0; k < 20000 && (s.path.length || S.atCamp(s) < 0); k++) S.step(s, []);
   S.step(s, say({ t: s.tick, k: "save" }));
   const text = saveText(block, "", s.you, did), tag = (await hashText(`${sd}|${text}`)).slice(0, 12), land = block + Math.ceil(s.tick / S.TPS / 120) + 2;
-  const rows: Row[] = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: land, time: land * 120, author: addr }));
-  const went = await walk(addr, groupsBy(rows).get(addr)!, land + 100, async h => ({ hash: await hashAt(h), time: h * 120 })), j = went.journeys[0];
+  const rows: Row[] = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: land, time: EPOCH + land * 120, author: addr }));
+  const went = await walk(addr, groupsBy(rows).get(addr)!, land + 100, async h => ({ hash: await hashAt(h), time: EPOCH + h * 120 })), j = went.journeys[0];
   ok(!!slime.dead && !s.deaths && j.good && j.slain.join() === "1,0,0", "a save that counts comes with what was seen off in it (a newcomer's slime)");
   const mine = deedsOf(undefined, went.journeys);
   ok(mine.camps[0]?.[0] === land && mine.camps.slice(1).every(x => x === null) && mine.bear === null && mine.master === null, "from it: a first rest at Heartfire, and nothing else yet");
@@ -447,7 +451,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     "a record is filled to what the network holds (488 characters of a save in each, where it was 440), and never past it");
   ok(toRecords("abcdef123456", long.slice(0, 1000), 440).map(x => x.split(" ")[3].length).join() === "440,440,120", "a save kept from before that is still cut the way it was");
   // one traveller's chain, written the first way, then the second, then the first again; each counts
-  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "d"), blockAt = async (h: number) => ({ hash: await hashAt(h), time: h * 120 });
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "d"), blockAt = async (h: number) => ({ hash: await hashAt(h), time: EPOCH + h * 120 });
   const addr = "0x" + "2f".repeat(20), rows: Row[] = []; let you = S.NEW_PLAYER, before = "", land = 3000, kept = "", lens: number[] = [];
   const stretch = async (way: 1 | 2, spoil?: (text: string, inputs: string, ends: S.Player) => string) => {
     const block = land - 30, sd = await seedOf(await hashAt(block), addr, before), r = S.rngOf(`chain ${land}`), t = tapper(you, sd, 0, 3, r, 40);
@@ -455,7 +459,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     let text = way === 1 ? saveText(block, before, t.s.you, t.evs, "", 3) : saveDense(block, before, D.packDense(t.s.you)!, inputs, way === 2 && !spoil ? "Written small." : "", 3);
     if (spoil) text = spoil(text, inputs, t.s.you);
     const tag = (await hashText(`${sd}|${text}`)).slice(0, 12); land += Math.ceil(t.s.tick / S.TPS / 120) + 5;
-    toRecords(tag, text).forEach((x, i) => rows.push({ id: `${tag}${i}`, text: x, height: land, time: land * 120, author: addr }));
+    toRecords(tag, text).forEach((x, i) => rows.push({ id: `${tag}${i}`, text: x, height: land, time: EPOCH + land * 120, author: addr }));
     lens.push(text.length); land += 40;
     return { tag, text, ends: t.s.you, evs: t.evs, sd };
   };
@@ -498,7 +502,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   type Rec = { id: string; uri: string; height: number; time: number };
   const all: Rec[] = []; let asked = 0, checked = 0;
   // 1,730 records over 900 blocks: mostly one or two a block, one block with 40, one with 700 (more than a page)
-  for (let h = 1, n = 0; h <= 900; h++) { const k = h === 300 ? 40 : h === 520 ? 700 : h % 3 === 0 ? 2 : 1; for (let j = 0; j < k && n < 1730 + 600; j++, n++) all.push({ id: `0x${(h * 1000 + j).toString(16).padStart(8, "0")}`, uri: `r${h}.${j}`, height: h, time: h * 120 }); }
+  for (let h = 1, n = 0; h <= 900; h++) { const k = h === 300 ? 40 : h === 520 ? 700 : h % 3 === 0 ? 2 : 1; for (let j = 0; j < k && n < 1730 + 600; j++, n++) all.push({ id: `0x${(h * 1000 + j).toString(16).padStart(8, "0")}`, uri: `r${h}.${j}`, height: h, time: EPOCH + h * 120 }); }
   const lies = new Set([all[77].id, all[250].id]);
   const net = { node: "https://node.test", read: async (_t: string, o: any) => [...all].reverse().slice(0, o.limit).map(r => ({ id: r.id, text: r.uri, height: r.height, time: r.time })), check: async (id: string) => { checked++; return lies.has(id) ? { ok: false } : { ok: true, author: "0x" + id.slice(-4).padStart(40, "a") }; } };
   const realFetch = globalThis.fetch;
@@ -527,7 +531,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     await b.top(1010);
     ok(b.rows().length === whole.length + 12 && asked === n0 && b.complete(), "what's new since comes with the next look at the top, at no more cost than the look");
     // a long time away: the top is read down until it meets what's kept
-    for (let h = 1011, j = 0; h < 2300; h++, j++) all.push({ id: `0xgap${j.toString().padStart(5, "0")}`, uri: `g${j}`, height: h, time: h * 120 });
+    for (let h = 1011, j = 0; h < 2300; h++, j++) all.push({ id: `0xgap${j.toString().padStart(5, "0")}`, uri: `g${j}`, height: h, time: EPOCH + h * 120 });
     H.newVisit(); b = H.book(net, "t.long"); await b.top(2400);
     ok(b.complete() && b.rows().length === whole.length + 12 + 1289 && new Set(b.rows().map(r => r.id)).size === b.rows().length, "after a long while away, the top is read down until it meets what was kept, and nothing is missed or doubled");
     // a node too old to page (it lists the newest 500 whatever it's asked): no going round in circles
@@ -571,8 +575,8 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const inputs = D.writeChecked(S.NEW_PLAYER, sd, 0, S.RULES, did, S.packPlayer(s.you))!, land = block + 6;
   const went = async (look?: number) => {
     const text = saveDense(block, "", D.packDense(s.you)!, inputs, "", S.RULES, look), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
-    const rows: Row[] = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: land, time: land * 120, author: addr }));
-    return { tag, j: (await walk(addr, groupsBy(rows).get(addr)!, land + 100, async h => ({ hash: await hashAt(h), time: h * 120 }))).journeys[0], look: fromRecords(rows.map(r => r.text))!.look };
+    const rows: Row[] = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: land, time: EPOCH + land * 120, author: addr }));
+    return { tag, j: (await walk(addr, groupsBy(rows).get(addr)!, land + 100, async h => ({ hash: await hashAt(h), time: EPOCH + h * 120 }))).journeys[0], look: fromRecords(rows.map(r => r.text))!.look };
   };
   const bare = await went(), dressed = await went(chosen);
   ok(bare.j.good && dressed.j.good && bare.j.ticks === dressed.j.ticks && S.packPlayer(bare.j.you) === S.packPlayer(dressed.j.you) && bare.tag !== dressed.tag && bare.look === undefined && dressed.look === chosen,
@@ -588,7 +592,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     `where someone is, what they're doing and what they're wearing goes into a few dozen characters and comes back (${text})`);
   ok(Hr.readHere(Hr.tellHere({ ...me, look: undefined }))!.look === undefined && Hr.readHere(Hr.tellHere({ ...me, st: "s", h: 3.14 }))!.st === "s", "with no look chosen, and sat by a fire, the same");
   const sea = w.tiles.findIndex(t => t === S.T.Water), rock = w.tiles.findIndex(t => t === S.T.Rock), at = (i: number) => ({ x: i % S.W + 0.5 - S.W / 2, z: Math.floor(i / S.W) + 0.5 - S.H / 2 });
-  const bad = [text.replace("f1", "f2"), text + ",1", text.replace(",w,", ",q,"), text.replace(",204,", ",205,"), text.replace(",3053", ",8191"), text.replace(",5,33,", ",99,33,"), text.replace(",5,33,", ",5,64,"), Hr.tellHere({ ...me, x: 60 }), Hr.tellHere({ ...me, ...at(sea) }), Hr.tellHere({ ...me, ...at(rock) }), Hr.tellHere({ ...me, x: NaN }), Hr.tellHere({ ...me, h: 12.3 }), "", "f1,,,,,,,,,", text.replace(/^f1,[^,]+/, "f1,1e2")];
+  const bad = [text.replace("f1", "f2"), text + ",1", text.replace(",w,", ",q,"), text.replace(",204,", ",205,"), text.replace(",3053", ",8191"), text.replace(",5,33,", `,${1 << S.RARES.length},33,`), text.replace(",5,33,", ",5,64,"), Hr.tellHere({ ...me, x: 60 }), Hr.tellHere({ ...me, ...at(sea) }), Hr.tellHere({ ...me, ...at(rock) }), Hr.tellHere({ ...me, x: NaN }), Hr.tellHere({ ...me, h: 12.3 }), "", "f1,,,,,,,,,", text.replace(/^f1,[^,]+/, "f1,1e2")];
   ok(bad.every(t => Hr.readHere(t) === null), "what doesn't make sense isn't read: another version, a stance or a look there isn't, more than can be carried, out at sea, up in the rock, off the map");
   const xp = S.SKILLS.map((_, i) => i === 0 || i === 5 ? S.xpFor(99) : S.xpFor(40));
   ok(Hr.mastered(xp) === 0b100001 && Hr.mastered(Hr.xpOf(0b100001)) === 0b100001 && Hr.mastered(S.NEW_PLAYER.xp) === 0 && masteryOf(Hr.xpOf(0b100001))?.id === masteryOf(xp)?.id, "the skills someone has mastered are said as a bit each, and the cape drawn from that is the one they wear");
@@ -663,6 +667,150 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(stood, "at every camp the sign, the board, the bedroll and the seats stand on open ground, near the fire's level");
   ok(apart, "and none of them on top of another");
   ok(usual >= 3, "and a camp with room for everything is laid out as it always was");
+}
+
+// ── Old Mossback (fourth rules): asleep six days in seven, and on the seventh as hard as he's meant to be ──
+{
+  const SAT = Date.UTC(2026, 11, 5) / 1000, NOON = SAT + 12 * 3600, WED = SAT - 3 * 86400, U = S.U;
+  ok(S.visiting(SAT) && S.visiting(SAT + 86399) && !S.visiting(SAT - 1) && !S.visiting(SAT + 86400) && new Date(SAT * 1000).getUTCDay() === 6
+    && S.visitOf(SAT) === S.visitOf(SAT + 86399) && S.visitOf(SAT + 7 * 86400) === S.visitOf(SAT) + 1 && S.visitOf(SAT - 1) === S.visitOf(SAT) - 1 && S.visitOf(SAT + 7 * 86400 - 1) === S.visitOf(SAT),
+    "Old Mossback is up from midnight to midnight on a Saturday by the island's clock, and each Saturday is a visit of its own");
+  const strong = (lvl: number, blade: number, armour: number, more: Partial<S.Player> = {}): S.Player => { const p: S.Player = { ...structuredClone(S.NEW_PLAYER), xp: [S.xpFor(lvl), 0, 0, 0, 0, S.xpFor(50)], gear: [blade, 0, armour], tonics: 6, meals: 8, ...more }; return { ...p, hp: S.maxHp(p) }; };
+  const seedN = (i: number) => (i * 7919 + 13).toString(16).padStart(8, "0").repeat(8);
+  // someone going at him: stepping back out of the way when the fists go up (or not), until it's over one way or the other
+  function fight(you: S.Player, sd: string, when: number, dodge: boolean, most = 20 * 60 * 12) {
+    const s = S.start(you, sd, when, 4), m = S.mossOf(s)!, evs: S.Ev[] = [];
+    let now: S.Ev[] = [{ t: 0, k: "on", id: m.id }], seen = -1, slams = 0, struck = 0, back = 0, shrugs = 0, swats = 0, got = -2;
+    while (s.tick < most && s.you.mossN === you.mossN && !s.deaths) {
+      evs.push(...now); S.step(s, now); now = [];
+      for (const x of s.fx) { if (x.kind === "wind") seen = s.tick + 12; if (x.kind === "slam") { slams++; if (x.n) struck++; else if (dodge && s.task?.kind === "fight" && s.task.id === m.id) back++; } if (x.kind === "shrug") shrugs++; if (x.kind === "swat") swats++; if (x.kind === "bested") got = x.n ?? -1; }
+      s.fx.length = 0;
+      if (dodge && seen === s.tick && m.wind! > 0) { const dx = s.x - m.x, dy = s.y - m.y, d = Math.hypot(dx, dy) || 1; now = [{ t: s.tick, k: "to", x: Math.floor((m.x + dx / d * 4.6 * U) / U), y: Math.floor((m.y + dy / d * 4.6 * U) / U) }]; }
+      if (!s.task && !s.path.length && !s.dodge && m.wind === 0 && !now.length && s.you.mossN === you.mossN && !s.deaths) now = [{ t: s.tick, k: "on", id: m.id }];
+    }
+    return { s, m, evs, slams, struck, back, shrugs, swats, got };
+  }
+  // off his day: a hill, and nothing to be done to it. And under the rules before him, no hill at all
+  {
+    const s = S.start(strong(80, 4, 4), seed, WED, 4), m = S.mossOf(s)!, s3 = S.start(strong(80, 4, 4), seed, 0, 3);
+    S.step(s, [{ t: 0, k: "on", id: m.id }]);
+    const idle = !s.task && !s.path.length;
+    S.step(s, [{ t: 1, k: "to", x: S.MOSS.x, y: S.MOSS.y }]); for (let i = 0; i < 20 * 40; i++) S.step(s, []);
+    const tx = Math.floor(s.x / U), ty = Math.floor(s.y / U), kept = Math.abs(tx - S.MOSS.x) > 1 || Math.abs(ty - S.MOSS.y) > 1;
+    S.step(s3, [{ t: 0, k: "to", x: S.MOSS.x, y: S.MOSS.y }]); for (let i = 0; i < 20 * 40; i++) S.step(s3, []);
+    ok(m.kind === "troll" && m.id === s.foes.length - 1 && !S.mossUp(s) && idle && kept && m.hp === S.KINDS.troll.hp && s.you.hp === S.maxHp(s.you),
+      "on any other day he's a hill: there's nothing to fight, and no walking through him");
+    ok(S.mossOf(s3) === null && s3.foes.every(x => x.kind !== "troll") && s3.foes.length === s.foes.length - 1 && Math.floor(s3.x / U) === S.MOSS.x && Math.floor(s3.y / U) === S.MOSS.y,
+      "under the rules before him there's no hill there: what was saved then plays as it did");
+    // and the creatures are where they were, but for any that would have stood where he sleeps
+    const lair = (x: S.Foe) => Math.abs(x.home[0] - S.MOSS.x) <= 1 && Math.abs(x.home[1] - S.MOSS.y) <= 1;
+    ok(s.foes.slice(0, -1).every(x => !lair(x)), "and nothing else makes its home where he sleeps");
+  }
+  // on his day
+  const kit = strong(70, 3, 3), won = fight(kit, seedN(1), NOON, true);
+  ok(won.s.you.mossN === 1 && won.s.you.moss === S.visitOf(NOON) && (won.s.you.rare >> S.FOUND & 1) === 1 && won.got === S.FOUND && won.m.dead > 0 && !S.mossUp(won.s) && !won.s.task,
+    `someone strong enough who steps out of the way of his fists sends him back to sleep (in ${(won.s.tick / 20).toFixed(0)} seconds), and carries his rune from then on`);
+  ok(won.s.you.xp[0] === kit.xp[0] + S.KINDS.troll.xp && won.s.you.kills === 0 && won.s.you.hides === 0,
+    "blows landed on him teach nothing by themselves: what's learned is learned once, on seeing him off");
+  ok(won.slams >= 3 && won.struck === 0 && won.back === won.slams && won.swats > 10,
+    `stepping back while the fists are up, they land on nobody (${won.slams} of them), and you go back at him by yourself each time`);
+  const stood = fight(kit, seedN(1), NOON, false);
+  ok(stood.struck >= 2 && stood.struck === stood.slams, "standing where you are, they land on you");
+  ok(JSON.stringify(S.replay(kit, seedN(1), won.evs, won.s.tick, NOON, 4).you) === JSON.stringify(won.s.you) && JSON.stringify(S.replay(kit, seedN(1), won.evs, won.s.tick, WED, 4).you) !== JSON.stringify(won.s.you),
+    "played again from its inputs and its time, the fight comes out the same; given another day, there was no fight");
+  // once a visit: the same Saturday he stays a hill for you; the next, he's up again
+  {
+    const again = S.start(won.s.you, seedN(2), NOON + 3600, 4), next = S.start(won.s.you, seedN(2), NOON + 7 * 86400, 4);
+    S.step(again, [{ t: 0, k: "on", id: S.mossOf(again)!.id }]);
+    ok(!S.mossUp(again) && !again.task && S.mossUp(next), "once a visit: he's a hill again, for you, until his next");
+    // (a stretch may take its dice from a block a little older than the one before it did: never a way to have a visit twice)
+    const seenNext = { ...won.s.you, moss: S.visitOf(NOON) + 1, mossN: 2 }, back = S.start(seenNext, seedN(2), NOON, 4), on = S.start(seenNext, seedN(2), NOON + 14 * 86400, 4);
+    ok(!S.mossUp(back) && S.mossUp(on), "and a visit earlier than the last one you saw him off on is over for you, whatever block the dice come from");
+  }
+  // the fifth time, a sapling; and never a second of either
+  {
+    const fifth = fight({ ...kit, moss: S.visitOf(NOON) - 1, mossN: 4, rare: 1 << S.FOUND }, seedN(3), NOON, true), sixth = fight({ ...kit, moss: S.visitOf(NOON) - 1, mossN: 5, rare: 3 << S.FOUND }, seedN(4), NOON, true);
+    ok(fifth.s.you.mossN === 5 && fifth.got === S.FOUND + 1 && fifth.s.you.rare === (3 << S.FOUND) && sixth.s.you.mossN === 6 && sixth.got === -1 && sixth.s.you.rare === (3 << S.FOUND),
+      "the fifth time, a sapling off his back; after that the count goes on and there's nothing more to carry");
+  }
+  // what's found by chance is still only the first five
+  ok(S.RARES.length === 7 && S.FOUND === 5 && S.RARES.slice(S.FOUND).every(r => r.in === 0) && S.RARES.slice(0, S.FOUND).every(r => r.in > 0), "his two things are earned, and never turn up by chance");
+  // too much for a newcomer, a near thing in iron, sure in steel
+  {
+    const rate = (you: S.Player, n: number) => Array.from({ length: n }, (_, i) => fight(you, seedN(100 + i), NOON, true)).filter(r => r.s.you.mossN === 1).length / n;
+    const green = rate(strong(20, 1, 1), 12), iron = rate(strong(40, 2, 2), 30), steel = rate(strong(60, 3, 3), 12);
+    ok(green === 0 && iron > 0.05 && iron < 0.75 && steel === 1, `he's too much for someone new (${Math.round(green * 100)}% of the time), a near thing at combat 40 in iron and hide (${Math.round(iron * 100)}%), and sure at 60 in steel (${Math.round(steel * 100)}%)`);
+    const lost = fight(strong(20, 1, 1), seedN(100), NOON, true);
+    ok(lost.s.deaths === 1 && lost.s.you.mossN === 0 && lost.m.hp === S.KINDS.troll.hp && lost.m.wind === 0 && lost.s.you.rare === 0, "fall to him and he shakes off whatever was done to him");
+  }
+  // leave him be and he shakes it off
+  {
+    const s = S.start(kit, seedN(5), NOON, 4), m = S.mossOf(s)!;
+    S.step(s, [{ t: 0, k: "on", id: m.id }]); let shrug = 0;
+    while (m.hp > S.KINDS.troll.hp - 150 && s.tick < 20 * 120) { S.step(s, []); s.fx.length = 0; }
+    const hurt = m.hp;
+    // (a walk off when his fists aren't up is leaving, not stepping aside)
+    while (m.wind! > 0) { S.step(s, []); s.fx.length = 0; }
+    S.step(s, [{ t: s.tick, k: "to", x: S.MOSS.x - 14, y: S.MOSS.y + 3 }]);
+    for (let i = 0; i < 20 * 30 && !shrug; i++) { S.step(s, []); if (s.fx.some(x => x.kind === "shrug")) shrug = s.tick; s.fx.length = 0; }
+    ok(hurt < S.KINDS.troll.hp && shrug > 0 && m.hp === S.KINDS.troll.hp && !s.dodge && s.you.mossN === 0, "walk away from him and he's as he was before you began");
+  }
+  // his day begins and ends by the clock, in the middle of a stretch as much as between two
+  {
+    const eve = S.start(kit, seedN(6), SAT - 30, 4);
+    const before = S.mossUp(eve); for (let i = 0; i < 20 * 31; i++) S.step(eve, []);
+    const late = S.start(kit, seedN(6), SAT + 86400 - 40, 4), ml = S.mossOf(late)!;
+    S.step(late, [{ t: 0, k: "on", id: ml.id }]); let mid = false;
+    for (let i = 0; i < 20 * 39; i++) { S.step(late, []); if (ml.hp < S.KINDS.troll.hp) mid = true; }
+    const fighting = late.task?.kind === "fight"; for (let i = 0; i < 20 * 3; i++) S.step(late, []);
+    ok(!before && S.mossUp(eve) && S.clockOf(eve) === SAT + 1, "at midnight he gets up, whoever's there to see it");
+    ok(mid && fighting && !S.mossUp(late) && !late.task && ml.hp === S.KINDS.troll.hp && late.you.mossN === 0, "and at the next he sits down, finished with or not");
+  }
+  // written down: a 27th number, only for those who've seen him off
+  {
+    const all = { ...strong(90, 4, 4), camp: 2, hat: 2026, rare: 127, moss: S.visitOf(NOON), mossN: 12 }, bare = { ...strong(50, 2, 2), moss: S.visitOf(NOON), mossN: 1, rare: 1 << S.FOUND };
+    const count = (p: S.Player) => S.packPlayer(p).split(".").length;
+    ok(count(S.NEW_PLAYER) === 24 && count({ ...S.NEW_PLAYER, hat: 2026 }) === 25 && count({ ...S.NEW_PLAYER, rare: 3 }) === 26 && count(bare) === 27
+      && [all, bare].every(p => JSON.stringify(S.unpackPlayer(S.packPlayer(p))) === JSON.stringify(p) && S.packPlayer(D.unpackDense(D.packDense(p)!)!) === S.packPlayer(p))
+      && S.unpackPlayer(S.packPlayer(S.NEW_PLAYER))!.mossN === 0 && S.unpackPlayer(`${S.packPlayer(S.NEW_PLAYER)}.0.0.${(2970).toString(36)}`)!.moss === 0 && S.unpackPlayer(S.packPlayer({ ...all, rare: 128 })) === null && S.unpackPlayer(S.packPlayer(all) + ".1") === null,
+      "a traveller who's seen him off is written with one number more, either way of writing, and reads back the same; nobody else's save is a character longer");
+  }
+  // and a save of it checks out, by the clock of the block its dice came from
+  {
+    const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "e"), addr = "0x" + "6d".repeat(20), c = w.camps[0], BLOCK = 5000, from = kit, SEEN = "5ee5ee5ee5ee";
+    // someone already checked as far as a save of theirs, who goes at him in a stretch whose dice come from block 5000, and rests
+    const stretch = async (time0: number) => {
+      const blockAt = async (h: number) => ({ hash: await hashAt(h), time: time0 + h * 120 }), when = time0 + BLOCK * 120;
+      const sd = await seedOf(await hashAt(BLOCK), addr, SEEN), r = fight(from, sd, when, true), s = r.s, evs = r.evs;
+      const say = (e: S.Ev) => { evs.push(e); S.step(s, [e]); };
+      say({ t: s.tick, k: "to", x: c.x, y: c.y + 1 }); while (s.path.length || S.atCamp(s) < 0) S.step(s, []);
+      say({ t: s.tick, k: "save" });
+      return { sd, when, evs, you: structuredClone(s.you), blockAt };
+    };
+    const walked = async (m: Awaited<ReturnType<typeof stretch>>, way: 1 | 2, rules = 4, blockAt = m.blockAt) => {
+      const land = BLOCK + 30, text = way === 1 ? saveText(BLOCK, SEEN, m.you, m.evs, "", rules) : saveDense(BLOCK, SEEN, D.packDense(m.you)!, D.writeChecked(from, m.sd, m.when, 4, m.evs, S.packPlayer(m.you))!, "", rules);
+      const tag = (await hashText(`${m.sd}|${text}`)).slice(0, 12);
+      const rows: Row[] = [{ id: `${SEEN}0`, text: `roam ${SEEN} 1/1 x`, height: BLOCK - 20, time: 0, author: addr }, ...toRecords(tag, text).map((x, k) => ({ id: `${tag}${k}`, text: x, height: land, time: 0, author: addr }))];
+      return (await walk(addr, groupsBy(rows).get(addr)!, land + 100, blockAt, { tag: SEEN, you: from, block: BLOCK - 10, began: (await blockAt(BLOCK - 20)).time, spent: 0 })).journeys[0];
+    };
+    const sat = await stretch(NOON - BLOCK * 120), wed = await stretch(NOON - 3 * 86400 - BLOCK * 120), j1 = await walked(sat, 1), j2 = await walked(sat, 2);
+    ok(sat.you.mossN === 1 && !!j1?.good && !!j2?.good && j1.you.mossN === 1 && j2.you.mossN === 1 && j1.rules === 4 && j1.winter === sat.when && D.same(j1.evs, j2.evs),
+      "a save of seeing him off checks out, written either way: whoever checks it plays it by the clock of the block its dice came from");
+    // the same save laid against a Wednesday's block: there was nobody to fight, and it doesn't count
+    const j3 = await walked(sat, 1, 4, wed.blockAt);
+    ok(wed.you.mossN === 0 && !!j3 && !j3.good, "and the same save against a block from any other day doesn't count");
+    // nor under the rules before him: there, the same inputs do nothing to a hill that isn't there
+    const j4 = await walked(sat, 1, 3);
+    ok(!!j4 && !j4.good, "nor as a save under the rules before him");
+    // nor against a Saturday from before he'd come to the island at all
+    const early = await stretch(NOON - 7 * 86400 - BLOCK * 120), j5 = await walked(early, 1);
+    ok(early.you.mossN === 1 && !!j5 && !j5.good, "and no stretch can be laid against a Saturday from before he came");
+    // who was first, and how many since
+    const other = "0x" + "1c".repeat(20), d1 = deedsOf(undefined, [{ ...j1, height: 5030, time: sat.when + 3600 }]), d2 = deedsOf(undefined, [{ ...j1, height: 5031, time: sat.when + 3720 }]), none = deedsOf(undefined, [{ ...j1, you: from, height: 5029, time: sat.when }]);
+    const mem = memoryOf([{ addr: other, deeds: d2 }, { addr, deeds: d1 }, { addr: "0x" + "9e".repeat(20), deeds: none }]);
+    ok(mem.moss?.addr === addr && mem.moss.time === sat.when + 3600 && mem.moss.since === 1 && none.moss === null && memoryOf([{ addr, deeds: none }]).moss === null,
+      "and the island remembers who saw him off first, and how many have since");
+  }
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

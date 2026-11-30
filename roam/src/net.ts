@@ -23,7 +23,7 @@
 import * as S from "./sim";
 import { fromRecords, toRecords, saveText, saveDense, encode, decode, tidyNote, PER_RECORD, PER_RECORD_WAS } from "./log";
 import { writeChecked, packDense } from "./dense";
-import { groupsBy, walk, seedOf, winterAt, rulesAt, hashText, playAgain, GRACE, deedsOf, memoryOf, type Journey, type Play, type Played, type From, type Deeds, type Memory } from "./chain";
+import { groupsBy, walk, seedOf, markOf, rulesAt, hashText, playAgain, GRACE, deedsOf, memoryOf, type Journey, type Play, type Played, type From, type Deeds, type Memory } from "./chain";
 export { GRACE };
 import { book, keptValue } from "../../games/history";
 import { blockReader } from "../../games/blocks";
@@ -81,9 +81,10 @@ const aside: Play = async (you, seed, evs, winter, rules, limit) => {
   return { you: r.you, tick: r.tick, slain: r.slain, evs: r.evs };
 };
 // your own inputs, written the second way (and read back, to be sure of them): null if they can't be.
-// (Resting waits on this, so the helper is given a few seconds and no more: it may be busy with everyone else's saves)
+// (Resting waits on this, so the helper is given a few seconds and no more: it may be busy with everyone else's saves.
+// And a helper the browser has kept from before these rules would play the stretch wrongly and say it can't be written: its answer isn't taken)
 const written = async (you: S.Player, seed: string, winter: number, rules: number, evs: S.Ev[], ends: string) =>
-  (await ask<{ text: string | null }>({ you, seed, evs, winter, rules, write: ends }, d => !!d.second && "text" in d, () => ({ text: writeChecked(you, seed, winter, rules, evs, ends) }), 4000)).text;
+  (await ask<{ text: string | null }>({ you, seed, evs, winter, rules, write: ends }, d => !!d.second && "text" in d && (d.knows ?? 1) >= rules, () => ({ text: writeChecked(you, seed, winter, rules, evs, ends) }), 4000)).text;
 
 // has a save landed, all of it? (every one of its records in a block, not just some of them)
 const whole = (g: { rows: { text: string; height: number; pending?: boolean }[] }, tip: number) => fromRecords(g.rows.filter(r => !r.pending && r.height <= tip).map(r => r.text)) !== null;
@@ -144,9 +145,10 @@ export function makeNet(net: any, addr: string) {
   async function fresh(before: string, notBefore = 0) {
     const tip = (await net.api.tip()).height, h = Math.max(1, notBefore, tip - 2);
     const b = await block(h);
-    return { block: h, seed: await seedOf(b.hash, me, before), winter: winterAt(b.time), rules: rulesAt(b.time) };
+    return { block: h, seed: await seedOf(b.hash, me, before), winter: markOf(rulesAt(b.time), b.time), rules: rulesAt(b.time) };
   }
-  const seedFor = async (h: number, before: string) => { const b = await block(h); return { seed: await seedOf(b.hash, me, before), winter: winterAt(b.time) }; };
+  // (`rules`: the ones the stretch is being played under, which decide what it's told of when it began: see markOf)
+  const seedFor = async (h: number, before: string, rules = 1) => { const b = await block(h); return { seed: await seedOf(b.hash, me, before), winter: markOf(rules, b.time) }; };
   // A save, as it will be written: what it says and the tag it goes by. Nothing's kept or sent yet.
   // It's written the second, denser way (`from.you`, `from.winter`: where the stretch began and in what
   // season, which writing it that way needs) unless that can't be done, or what's written doesn't read

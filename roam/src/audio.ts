@@ -222,6 +222,18 @@ export const audio = {
     else if (kind === "wolf") { if (what === "attack") { growl(150, 95, 0.2, 0.16, 800, 34); hiss("highpass", 2500, 1500, 1, 0.03, 0.08, { at: 0.12 }); } else { tone("sine", 720, 300, 0.36, 0.07, { wet: 0.4 }); growl(120, 70, 0.3, 0.08, 500, 20); } }
     else { if (what === "attack") { growl(86, 56, 0.55, 0.26, 520, 23); hiss("lowpass", 450, 200, 0.5, 0.5, 0.14); } else { growl(92, 40, 0.8, 0.22, 420, 14); tone("sine", 60, 32, 0.4, 0.3, { at: 0.5 }); } }
   },
+  // Old Mossback: a snore (heard from near the hill), a swat, the breath he takes as his fists go up, his fists
+  // coming down, a shrug, and the two ways he changes: sitting back down, and getting up (`near`: 1 right there)
+  moss(what: "snore" | "swat" | "wind" | "slam" | "shrug" | "sit" | "rise", near = 1) {
+    if (near <= 0.02) return;
+    if (what === "snore") { hiss("lowpass", 240, 420, 0.8, 1.5, 0.075 * near, { attack: 0.7, wet: 0.3 }); growl(47, 43, 1.5, 0.05 * near, 170, 13, { at: 0.25 }); hiss("bandpass", 520, 300, 1.1, 1.5, 0.04 * near, { at: 2.2, attack: 0.5, wet: 0.4 }); }
+    else if (what === "swat") { hiss("lowpass", 260, 900, 0.7, 0.22, 0.16 * near, { attack: 0.05 }); growl(72, 50, 0.4, 0.17 * near, 400, 15, { at: 0.04 }); tone("sine", 74, 40, 0.2, 0.26 * near, { at: 0.18 }); }
+    else if (what === "wind") { hiss("bandpass", 260, 1150, 0.8, 1.6, 0.13 * near, { attack: 0.7, wet: 0.4 }); growl(44, 76, 1.7, 0.15 * near, 340, 9); }
+    else if (what === "slam") { tone("sine", 62, 24, 1.0, 0.7 * near); tone("triangle", 118, 38, 0.3, 0.34 * near); hiss("lowpass", 1100, 110, 0.5, 1.0, 0.45 * near, { wet: 0.5 }); hiss("highpass", 2400, 1500, 0.7, 0.6, 0.05 * near, { at: 0.18 }); growl(60, 40, 0.7, 0.14 * near, 300, 11, { at: 0.12 }); }
+    else if (what === "shrug") { growl(84, 58, 0.45, 0.13 * near, 380, 12); hiss("lowpass", 500, 220, 0.6, 0.5, 0.07 * near, { at: 0.1, attack: 0.1 }); }
+    else if (what === "sit") { tone("sine", 58, 26, 0.9, 0.5 * near); hiss("lowpass", 800, 120, 0.5, 0.9, 0.3 * near, { wet: 0.5 }); hiss("bandpass", 560, 210, 0.9, 2.4, 0.09 * near, { at: 0.5, attack: 0.5, wet: 0.6 }); growl(64, 40, 1.8, 0.08 * near, 240, 7, { at: 0.5 }); }
+    else { growl(40, 66, 2.2, 0.16 * near, 300, 8); hiss("lowpass", 300, 900, 0.6, 2.2, 0.16 * near, { attack: 0.9, wet: 0.4 }); tone("sine", 52, 34, 0.7, 0.3 * near, { at: 0.5 }); tone("sine", 58, 30, 0.8, 0.36 * near, { at: 2.3 }); }
+  },
   kill() { hiss("bandpass", 900, 260, 0.9, 0.26, 0.14, { wet: 0.3 }); tone("sine", 990, 1320, 0.1, 0.05, { at: 0.05, wet: 0.6 }); tone("sine", 1480, 1760, 0.16, 0.04, { at: 0.13, wet: 0.6 }); },
   level() { [523, 659, 784, 1047, 1319].forEach((f, i) => { tone("triangle", f, f, i === 4 ? 0.9 : 0.2, 0.11, { at: i * 0.095, wet: 0.7 }); tone("sine", f * 2, f * 2.01, i === 4 ? 1.1 : 0.2, 0.04, { at: i * 0.095, wet: 0.8 }); }); tone("sine", 261, 261, 1.2, 0.09, { attack: 0.1, wet: 0.5 }); hiss("highpass", 5000, 8000, 0.5, 0.9, 0.025, { at: 0.35, wet: 0.5 }); },
   rested() { tone("sine", 523, 523, 0.3, 0.06, { wet: 0.7, attack: 0.05 }); tone("sine", 784, 784, 0.5, 0.06, { at: 0.16, wet: 0.7, attack: 0.05 }); },

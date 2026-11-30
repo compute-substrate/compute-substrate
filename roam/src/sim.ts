@@ -5,6 +5,7 @@
 //
 // Everything here is integers and a fixed tick (20 a second), so the same inputs give the same
 // world on every computer, to the last step.
+import { isWinter, winterOf } from "../../games/season";
 export const TPS = 20;                 // ticks a second
 export const U = 256;                  // sub-units in a tile
 export const W = 96, H = 96;           // the world, in tiles
@@ -116,21 +117,23 @@ export function theWorld(): World {
 //   hat: the winter whose hat you fished up (the year it began; 0: none). The first one is the one you keep
 //   rare: which of the rare things you've found (RARES, one bit each)
 //   gave: what you've given to each camp, in all (a log 1; an herb, a fish or a piece of ore 2; a hide 3)
-export type Player = { camp: number; hp: number; xp: [number, number, number, number, number, number]; logs: number; ore: number; herbs: number; hides: number; fish: number; tonics: number; meals: number; gear: [number, number, number]; gave: number[]; kills: number; hat: number; rare: number };
+export type Player = { camp: number; hp: number; xp: [number, number, number, number, number, number]; logs: number; ore: number; herbs: number; hides: number; fish: number; tonics: number; meals: number; gear: [number, number, number]; gave: number[]; kills: number; hat: number; rare: number; moss: number; mossN: number };
 export const SKILLS = ["Combat", "Woodcutting", "Mining", "Gathering", "Fishing", "Cooking"] as const;
-export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0, 0, 0, 0], logs: 0, ore: 0, herbs: 0, hides: 0, fish: 0, tonics: 0, meals: 0, gear: [0, 0, 0], gave: [0, 0, 0, 0, 0], kills: 0, hat: 0, rare: 0 };
+export const NEW_PLAYER: Player = { camp: 0, hp: 10, xp: [0, 0, 0, 0, 0, 0], logs: 0, ore: 0, herbs: 0, hides: 0, fish: 0, tonics: 0, meals: 0, gear: [0, 0, 0], gave: [0, 0, 0, 0, 0], kills: 0, hat: 0, rare: 0, moss: 0, mossN: 0 };
 // levels: the same curve as Fathom (and RuneScape)
 const XP_AT: number[] = (() => { const t = [0, 0]; let p = 0; for (let l = 1; l < 99; l++) { p += Math.floor(l + 300 * 2 ** (l / 7)); t.push(Math.floor(p / 4)); } return t; })();
 export const levelOf = (xp: number) => { let l = 1; while (l < 99 && xp >= XP_AT[l + 1]) l++; return l; };
 export const xpFor = (l: number) => XP_AT[l];
 export const maxHp = (p: Player) => 10 + (levelOf(p.xp[0]) >> 1) + 4 * p.gear[2];
-// (24 numbers; a 25th only for someone with a hat, and a 26th only for someone who's found something
-// rare: saves from before there were either read as they always did)
-export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills, ...(p.rare ? [p.hat, p.rare] : p.hat ? [p.hat] : [])].map(n => n.toString(36)).join(".");
+// (24 numbers; a 25th only for someone with a hat, a 26th only for someone who's found something
+// rare, and a 27th only for someone who's sent Old Mossback back to sleep: how many times, and on which
+// of his visits last (in one number: the times, by 8192, and the visit). Saves from before there were
+// any of these read as they always did)
+export const packPlayer = (p: Player) => [p.camp, p.hp, ...p.xp, p.logs, p.ore, p.herbs, p.hides, p.fish, p.tonics, p.meals, ...p.gear, ...p.gave, p.kills, ...(p.mossN ? [p.hat, p.rare, p.mossN * 8192 + p.moss] : p.rare ? [p.hat, p.rare] : p.hat ? [p.hat] : [])].map(n => n.toString(36)).join(".");
 export function unpackPlayer(s: string): Player | null {
   const v = s.split(".").map(x => parseInt(x, 36));
-  if (v.length < 24 || v.length > 26 || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP) || (v[25] ?? 0) >= 1 << RARES.length) return null;
-  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23], hat: v[24] ?? 0, rare: v[25] ?? 0 };
+  if (v.length < 24 || v.length > 27 || v.some(n => !Number.isSafeInteger(n) || n < 0) || v.slice(15, 18).some(g => g > TOP) || (v[25] ?? 0) >= 1 << RARES.length) return null;
+  return { camp: v[0], hp: v[1], xp: [v[2], v[3], v[4], v[5], v[6], v[7]], logs: v[8], ore: v[9], herbs: v[10], hides: v[11], fish: v[12], tonics: v[13], meals: v[14], gear: [v[15], v[16], v[17]], gave: v.slice(18, 23), kills: v[23], hat: v[24] ?? 0, rare: v[25] ?? 0, moss: (v[26] ?? 0) >= 8192 ? v[26] % 8192 : 0, mossN: Math.floor((v[26] ?? 0) / 8192) };
 }
 
 // ── what's made at a fire, and what's given to one ──
@@ -170,20 +173,26 @@ export const campStage = (given: number) => { let k = 0; while (k < CAMP_AT.leng
 export type Ev = { t: number } & ({ k: "dir"; d: number } | { k: "to"; x: number; y: number } | { k: "on"; id: number } | { k: "act" } | { k: "save" } | { k: "make"; what: number } | { k: "give"; what: number; n: number });
 
 // ── a session: from one save to the next ──
-export type Kind = "slime" | "wolf" | "bear";
+export type Kind = "slime" | "wolf" | "bear" | "troll";
 export const KINDS: Record<Kind, { hp: number; hit: number; speed: number; reach: number; xp: number; hide: number; sense: number }> = {
   slime: { hp: 6, hit: 2, speed: 14, reach: 190, xp: 24, hide: 0, sense: 4 },
   wolf: { hp: 18, hit: 5, speed: 30, reach: 210, xp: 70, hide: 1, sense: 6 },
   bear: { hp: 64, hit: 11, speed: 22, reach: 240, xp: 260, hide: 3, sense: 5 },
+  troll: { hp: 1200, hit: 16, speed: 0, reach: 600, xp: 5000, hide: 0, sense: 0 },   // (Old Mossback: see MOSS)
 };
-export type Foe = { id: number; kind: Kind; x: number; y: number; hp: number; home: [number, number]; dir: number; wait: number; cool: number; dead: number };
+// (`wind`, `next`, `lull`: Old Mossback's alone. Ticks until the slam he's winding up for lands (0: he isn't);
+// ticks until he next winds up; and how long he's been left alone with a fight unfinished)
+export type Foe = { id: number; kind: Kind; x: number; y: number; hp: number; home: [number, number]; dir: number; wait: number; cool: number; dead: number; wind?: number; next?: number; lull?: number };
 // what just happened, for whoever's drawing it (`id`: the creature it's about)
-export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal" | "mine" | "ore" | "spent" | "made" | "gave" | "drink" | "cast" | "fish" | "gone" | "cooked" | "eat" | "hat" | "needs" | "rare"; x: number; y: number; n?: number; text?: string; id?: number };
+export type Fx = { t: number; kind: "hit" | "miss" | "hurt" | "dodge" | "log" | "herb" | "kill" | "level" | "chop" | "swing" | "fall" | "heal" | "mine" | "ore" | "spent" | "made" | "gave" | "drink" | "cast" | "fish" | "gone" | "cooked" | "eat" | "hat" | "needs" | "rare" | "wind" | "slam" | "swat" | "shrug" | "bested"; x: number; y: number; n?: number; text?: string; id?: number };
 export type Task = { kind: "fight" | "chop" | "pick" | "mine" | "fish"; id: number } | null;
 export type Session = {
   tick: number; rng: Rng; you: Player; x: number; y: number; px: number; py: number; face: number; dir: number;
   path: [number, number][]; task: Task; cool: number; work: number; regen: number; stuck: number;
   foes: Foe[]; logsLeft: Int8Array; treeBack: Int32Array; herbBack: Int32Array; oreLeft: Int8Array; veinBack: Int32Array; fishLeft: Int8Array; spotBack: Int32Array; sip: number; fed: number; winter: number; rules: number; dry: number; was: Task; slain: [number, number, number]; fx: Fx[]; saved: boolean; deaths: number;
+  // (fourth rules) `at`: the clock when the stretch began, in seconds (the time of the block its dice came from).
+  // `dodge`: you stepped away from Old Mossback as he wound up, and will go back at him once it's landed
+  at: number; dodge: boolean;
 };
 // the ids `on` names: creatures first, then trees, then herbs, then veins, then places to fish
 export const idOf = { foe: (i: number) => i, tree: (s: Session, i: number) => s.foes.length + i, herb: (s: Session, i: number) => s.foes.length + theWorld().trees.length + i, vein: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + i, spot: (s: Session, i: number) => s.foes.length + theWorld().trees.length + theWorld().herbs.length + theWorld().veins.length + i };
@@ -205,7 +214,78 @@ export const HAT_IN = 600;
 //      sets on you at your work and you see it off, you go back to what you were doing. And the way from
 //      Heartfire down to the nearest water is as quiet as the ground round the fire, so a newcomer can
 //      get to the sea to fish. And a slime never starts a fight: it only fights back
-export const RULES = 3;
+//   4  Old Mossback (below). And the stretch knows what time it began, where before it knew only
+//      whether it was winter: `when`, given to `start`, is that time from here on
+export const RULES = 4;
+
+// ── Old Mossback (fourth rules). A troll, asleep at the foot of the mountain north-east of Heartfire six
+// days in seven: a mossy hillock with a birch on it, three tiles by three that nobody walks through. On
+// the seventh, a Saturday by the island's clock, he's up from midnight to midnight, and whoever likes can
+// have at him. He never starts it. He's slow and very strong: he swats at whoever's in reach, and every
+// so often raises both fists and, two seconds later, brings them down on everything near him; step back
+// out of the way in those two seconds (anywhere will do) and you walk back in by yourself once they've
+// landed. Leave him be, or fall, and he shakes off whatever was done to him. Wear him right down and he
+// sits and is a hill again, for you, until his next visit: once a visit, however many times you rest.
+// What's earned isn't chanced on: a rune the first time, a sapling off his back the fifth. Blows landed
+// on him teach nothing by themselves (a thing that stands still and can be hit all day would be a way to
+// train); seeing him off teaches a good deal, once.
+// What everyone at the mound sees is their own troll. Nobody's save leans on anyone else's.
+//   hp, hit: KINDS.troll. reach: how near you have to be to strike him (and he you). slam: how near is
+//   too near when the fists land. wind: ticks of warning. every: ticks between slams (and a few more, by
+//   the dice). swat: ticks between swats. rest: ticks he takes to straighten up after a slam.
+//   slamHit: what the fists do, before armour (three off for each step of it). xp: for seeing him off
+export const MOSS = { x: 62, y: 43, face: -2.73, reach: 600, slam: 800, wind: 40, every: 200, swat: 26, rest: 34, slamHit: 34, leave: 12 };
+const WEEK = 7 * 86400, SATURDAY = 2 * 86400;   // (the first of January 1970 was a Thursday)
+// which of his visits a moment falls in (or comes before), and whether he's about at that moment
+export const visitOf = (time: number) => Math.floor((time - SATURDAY) / WEEK);
+export const visiting = (time: number) => (((time - SATURDAY) % WEEK) + WEEK) % WEEK < 86400;
+// the island's clock in a stretch: when it began, and the seconds played since (0 before the fourth rules, which don't keep one)
+export const clockOf = (s: Session) => s.at + Math.floor(s.tick / TPS);
+// is he up, for you, now? (it's his day, and it's a visit later than the last one you sent him back to sleep on:
+// so once a visit, and a stretch whose dice come from an older block than your last one's can't have an earlier visit over again)
+export const mossUp = (s: Session) => s.rules >= 4 && visiting(clockOf(s)) && visitOf(clockOf(s)) > s.you.moss;
+export const mossOf = (s: Session): Foe | null => s.rules >= 4 ? s.foes[s.foes.length - 1] : null;
+const lairAt = (tx: number, ty: number) => Math.abs(tx - MOSS.x) <= 1 && Math.abs(ty - MOSS.y) <= 1;
+function mossFresh(f: Foe) { f.hp = KINDS.troll.hp; f.wind = 0; f.next = MOSS.every; f.lull = 0; f.cool = 0; }
+// his turn, each tick
+function mossStep(s: Session, f: Foe) {
+  const you = s.you, fighting = s.task?.kind === "fight" && s.task.id === f.id;
+  if (f.dead) return;
+  if (!mossUp(s)) { if (fighting) { s.task = null; s.path = []; } if (f.hp < KINDS.troll.hp || f.wind) mossFresh(f); s.dodge = false; return; }
+  const dx = s.x - f.x, dy = s.y - f.y, d2 = dx * dx + dy * dy, roused = fighting || f.hp < KINDS.troll.hp || f.wind! > 0;
+  if (!roused) return;
+  // left alone long enough, or from far enough off, he shakes it off
+  if (!fighting && !s.dodge) { if (++f.lull! > TPS * 8 || d2 > (MOSS.leave * U) ** 2) { mossFresh(f); s.fx.push({ t: s.tick, kind: "shrug", x: f.x, y: f.y, id: f.id }); return; } } else f.lull = 0;
+  if (f.wind! > 0) {
+    if (--f.wind! > 0) return;
+    // the fists land
+    const hit = d2 <= MOSS.slam * MOSS.slam; let dmg = 0;
+    if (hit) { dmg = Math.max(8, MOSS.slamHit - 3 * you.gear[2] + roll(s.rng, 6)); you.hp -= dmg; s.fx.push({ t: s.tick, kind: "hurt", x: s.x, y: s.y, n: dmg, id: f.id }); }
+    s.fx.push({ t: s.tick, kind: "slam", x: f.x, y: f.y, id: f.id, n: hit ? 1 : 0 });
+    f.cool = MOSS.rest;
+    // stepped out of the way: back at him
+    if (s.dodge) { s.dodge = false; if (you.hp > 0 && !s.task) { s.task = { kind: "fight", id: f.id }; s.dir = 0; s.work = 0; s.stuck = 0; s.path = wayTo(s, s.task); } }
+    return;
+  }
+  if (--f.next! <= 0) { f.wind = MOSS.wind; f.next = MOSS.every + roll(s.rng, 60); s.fx.push({ t: s.tick, kind: "wind", x: f.x, y: f.y, id: f.id }); return; }
+  if (f.cool > 0) { f.cool--; return; }
+  if (d2 <= MOSS.reach * MOSS.reach) {
+    f.cool = MOSS.swat;
+    s.fx.push({ t: s.tick, kind: "swat", x: f.x, y: f.y, id: f.id });
+    if (roll(s.rng, 100) < 55) { const dmg = Math.max(1, 2 + roll(s.rng, KINDS.troll.hit) - you.gear[2]); you.hp -= dmg; s.fx.push({ t: s.tick, kind: "hurt", x: s.x, y: s.y, n: dmg, id: f.id }); }
+    else s.fx.push({ t: s.tick, kind: "dodge", x: s.x, y: s.y, id: f.id });
+  }
+}
+// worn right down: he sits, and what's earned is earned
+function mossBested(s: Session, f: Foe) {
+  const you = s.you;
+  f.dead = s.tick; f.hp = 0; f.wind = 0; s.task = null; s.was = null; s.dodge = false; s.path = [];
+  you.moss = visitOf(clockOf(s)); you.mossN++;
+  const got = you.mossN === 1 ? FOUND : you.mossN === 5 ? FOUND + 1 : -1;
+  if (got >= 0) you.rare |= 1 << got;
+  gain(s, 0, KINDS.troll.xp);
+  s.fx.push({ t: s.tick, kind: "bested", x: f.x, y: f.y, id: f.id, n: got });
+}
 const TAME = 24, DRY = 6, WAY = 11;
 // the nearest place to stand and fish from each camp (the first camp's is where its quiet way leads)
 let seas: [number, number][] | null = null;
@@ -219,8 +299,9 @@ export function seaOf(camp: number): [number, number] {
 let way: [number, number][] | null = null;
 function onTheWay(s: Session, px: number, py: number) {
   if (!way) {
-    const w = theWorld(), c = w.camps[0], [sx, sy] = seaOf(0), spot = w.spots.findIndex(v => v.x + v.fx === sx && v.y + v.fy === sy), at = [s.x, s.y];
-    s.x = c.x * U + U / 2; s.y = (c.y + 1) * U + U / 2; way = [[c.x, c.y + 1], ...wayTo(s, { kind: "fish", id: spot }), [sx, sy]]; [s.x, s.y] = at;
+    // (as the island was before anything was added to it: the way is the same whichever rules ask first)
+    const w = theWorld(), c = w.camps[0], [sx, sy] = seaOf(0), spot = w.spots.findIndex(v => v.x + v.fx === sx && v.y + v.fy === sy), at = [s.x, s.y], asked = s.rules;
+    s.rules = Math.min(asked, 3); s.x = c.x * U + U / 2; s.y = (c.y + 1) * U + U / 2; way = [[c.x, c.y + 1], ...wayTo(s, { kind: "fish", id: spot }), [sx, sy]]; [s.x, s.y] = at; s.rules = asked;
   }
   for (const [x, y] of way) if ((x - px) ** 2 + (y - py) ** 2 < WAY * WAY) return true;
   return false;
@@ -247,12 +328,20 @@ export const RARES = [
   { name: "Four-leaf clover", of: "gathering", in: 2200 },
   { name: "Old crown", of: "fishing", in: 2000 },
   { name: "Wolf pelt", of: "wolves", in: 750 },
+  // (these two aren't chanced on: they're Old Mossback's, for the first time you send him back to sleep, and the fifth)
+  { name: "Mossback's rune", of: "Old Mossback", in: 0 },
+  { name: "Mossback's sapling", of: "Old Mossback", in: 0 },
 ] as const;
-export function start(you: Player, seed: string, winter = 0, rules = RULES): Session {
+export const FOUND = 5;   // how many of the rare things are found by chance, doing the work (the first so many)
+// (`when`: from the fourth rules, the time of the block the stretch's dice came from, in seconds: what season
+// it is and whether it's Old Mossback's day are both read off it. Before them, as it always was: the winter
+// the stretch is played in (the year it began), or 0)
+export function start(you: Player, seed: string, when = 0, rules = RULES): Session {
   const w = theWorld(), rng = rngOf(seed), c = w.camps[Math.min(you.camp, w.camps.length - 1)];
+  const winter = rules >= 4 ? (isWinter(when) ? winterOf(when) : 0) : when;
   const s: Session = {
-    tick: 0, rng, you: structuredClone(you), x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
-    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, rules, dry: 0, was: null, slain: [0, 0, 0], fx: [], saved: false, deaths: 0,
+    tick: 0, rng, you: { ...structuredClone(you), moss: you.moss ?? 0, mossN: you.mossN ?? 0 }, x: c.x * U + U / 2, y: (c.y + 1) * U + U / 2, px: 0, py: 0, face: 4, dir: 0,
+    path: [], task: null, cool: 0, work: 0, regen: 0, stuck: 0, foes: [], logsLeft: new Int8Array(w.trees.length), treeBack: new Int32Array(w.trees.length), herbBack: new Int32Array(w.herbs.length), oreLeft: new Int8Array(w.veins.length), veinBack: new Int32Array(w.veins.length), fishLeft: new Int8Array(w.spots.length), spotBack: new Int32Array(w.spots.length), sip: 0, fed: 0, winter, rules, dry: 0, was: null, slain: [0, 0, 0], fx: [], saved: false, deaths: 0, at: rules >= 4 ? when : 0, dodge: false,
   };
   s.px = s.x; s.py = s.y;
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
@@ -263,12 +352,14 @@ export function start(you: Player, seed: string, winter = 0, rules = RULES): Ses
     let x = 0, y = 0;
     for (let k = 0; k < 40; k++) {
       x = 2 + roll(rng, W - 4); y = 2 + roll(rng, H - 4);
-      if (open(x, y) && w.tiles[y * W + x] !== T.Sand && !w.camps.some(c => Math.abs(c.x - x) + Math.abs(c.y - y) < 9)) break;
+      if (open(x, y) && w.tiles[y * W + x] !== T.Sand && !w.camps.some(c => Math.abs(c.x - x) + Math.abs(c.y - y) < 9) && !(rules >= 4 && lairAt(x, y))) break;
     }
     const far = Math.abs(x - W / 2) + Math.abs(y - H / 2), p = roll(rng, 100), tame = (rules >= 2 && Math.abs(x - w.camps[0].x) + Math.abs(y - w.camps[0].y) < TAME) || (rules >= 3 && onTheWay(s, x, y));
     const kind: Kind = tame ? "slime" : far > 34 && p < 30 ? "bear" : far > 18 && p < 60 ? "wolf" : p < 25 ? "wolf" : "slime";
     s.foes.push({ id: n, kind, x: x * U + U / 2, y: y * U + U / 2, hp: KINDS[kind].hp, home: [x, y], dir: 0, wait: roll(rng, 60), cool: 0, dead: 0 });
   }
+  // (fourth rules) and Old Mossback, where he always is: the last of them
+  if (rules >= 4) s.foes.push({ id: s.foes.length, kind: "troll", x: MOSS.x * U + U / 2, y: MOSS.y * U + U / 2, hp: KINDS.troll.hp, home: [MOSS.x, MOSS.y], dir: 0, wait: 0, cool: 0, dead: 0, wind: 0, next: MOSS.every, lull: 0 });
   s.you.hp = Math.min(s.you.hp, maxHp(s.you)) || maxHp(s.you);
   return s;
 }
@@ -280,6 +371,7 @@ function open(tx: number, ty: number) {
   return t !== T.Water && t !== T.Rock && w.treeAt[ty * W + tx] < 0 && !w.plot[ty * W + tx];
 }
 const solid = (s: Session, tx: number, ty: number) => {
+  if (s.rules >= 4 && lairAt(tx, ty)) return true;   // (nobody walks through Old Mossback, asleep or up)
   if (!open(tx, ty)) {
     // a felled tree is a stump you can walk over until it grows back
     const i = tx >= 0 && ty >= 0 && tx < W && ty < H ? theWorld().treeAt[ty * W + tx] : -1;
@@ -337,7 +429,7 @@ const near = (s: Session, x: number, y: number, r: number) => { const dx = x - s
 function inFront(s: Session): Task {
   let best: Task = null, bd = 1e12;
   const consider = (t: Task, x: number, y: number) => { const d = (x - s.x) ** 2 + (y - s.y) ** 2; if (d < REACH * REACH * 1.6 && d < bd) { bd = d; best = t; } };
-  for (const f of s.foes) if (!f.dead) consider({ kind: "fight", id: f.id }, f.x, f.y);
+  for (const f of s.foes) if (!f.dead && (f.kind !== "troll" || mossUp(s))) consider({ kind: "fight", id: f.id }, f.x, f.y);
   const w = theWorld(), tx = tileOf(s.x), ty = tileOf(s.y);
   for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
     const x = tx + i, y = ty + j; if (x < 0 || y < 0 || x >= W || y >= H) continue;
@@ -348,7 +440,7 @@ function inFront(s: Session): Task {
 }
 function taskOf(s: Session, id: number): Task {
   const w = theWorld();
-  if (id < s.foes.length) return s.foes[id].dead ? null : { kind: "fight", id };
+  if (id < s.foes.length) return s.foes[id].dead || (s.foes[id].kind === "troll" && !mossUp(s)) ? null : { kind: "fight", id };
   if (id < s.foes.length + w.trees.length) return { kind: "chop", id: id - s.foes.length };
   if (id < s.foes.length + w.trees.length + w.herbs.length) return { kind: "pick", id: id - s.foes.length - w.trees.length };
   if (id < s.foes.length + w.trees.length + w.herbs.length + w.veins.length) return { kind: "mine", id: id - s.foes.length - w.trees.length - w.herbs.length };
@@ -386,7 +478,7 @@ function found(s: Session, table: [number, number, string][], level: number) {
 }
 // once in a long while, doing the work, something rare (third rules)
 function rare(s: Session, which: number) {
-  if (s.rules < 3 || roll(s.rng, RARES[which].in) !== 0) return;
+  if (s.rules < 3 || which >= FOUND || roll(s.rng, RARES[which].in) !== 0) return;
   if (!(s.you.rare & (1 << which))) { s.you.rare |= 1 << which; s.fx.push({ t: s.tick, kind: "rare", x: s.x, y: s.y, n: which }); }
 }
 // an old tree or a rich vein asks for some skill first (third rules): without it, the tap comes to nothing but a word
@@ -407,7 +499,11 @@ export function step(s: Session, evs: Ev[]) {
   }
   for (const e of evs) {
     // (anything you ask for yourself is what you're doing now: whatever a fight broke off is forgotten)
-    if (e.k !== "save" && e.k !== "make" && e.k !== "give") s.was = null;
+    if (e.k !== "save" && e.k !== "make" && e.k !== "give") {
+      s.was = null;
+      // (fourth rules) walking off while Old Mossback has his fists up is stepping out of the way: you'll go back at him. Anything else you ask for is what you want instead
+      if (s.rules >= 4) { const m = mossOf(s)!; s.dodge = (e.k === "to" || (e.k === "dir" && e.d !== 0)) && m.wind! > 0 && (s.dodge || (s.task?.kind === "fight" && s.task.id === m.id)); }
+    }
     if (e.k === "dir") { s.dir = e.d; if (e.d) { s.path = []; s.task = null; } }
     else if (e.k === "to") { s.dir = 0; s.task = null; s.stuck = 0; s.path = pathTo(s, e.x, e.y); }
     else if (e.k === "on") { s.dir = 0; s.task = able(s, taskOf(s, e.id)); s.work = 0; s.stuck = 0; s.path = s.task ? wayTo(s, s.task) : []; }
@@ -470,9 +566,10 @@ export function step(s: Session, evs: Ev[]) {
         s.fx.push({ t: s.tick, kind: "swing", x: s.x, y: s.y, n: s.face });
         if (roll(s.rng, 100) < 62 + Math.min(30, (lvl >> 1) + 4 * you.gear[0])) {
           const dmg = 1 + you.gear[0] + roll(s.rng, 3 + Math.floor(lvl / 5) + 2 * you.gear[0]);
-          f.hp -= dmg; gain(s, 0, dmg * 4);
+          f.hp -= dmg; if (f.kind !== "troll") gain(s, 0, dmg * 4);
           s.fx.push({ t: s.tick, kind: "hit", x: f.x, y: f.y, n: dmg, id: f.id });
-          if (f.hp <= 0) {
+          if (f.hp <= 0 && f.kind === "troll") mossBested(s, f);
+          else if (f.hp <= 0) {
             f.dead = s.tick; gain(s, 0, KINDS[f.kind].xp); you.kills++; you.hides += KINDS[f.kind].hide; s.task = null;
             // (how many of each this stretch: slimes, wolves, bears. Not kept in the save; anyone playing it again can count)
             s.slain[f.kind === "slime" ? 0 : f.kind === "wolf" ? 1 : 2]++;
@@ -542,6 +639,7 @@ export function step(s: Session, evs: Ev[]) {
   if (s.cool > 0) s.cool--;
   // creatures: those near you wake and move; those far off stand still (so they cost nothing)
   for (const f of s.foes) {
+    if (f.kind === "troll") { mossStep(s, f); continue; }
     if (f.dead) { if (s.tick - f.dead > TPS * 150 && !near(s, f.home[0] * U, f.home[1] * U, 12 * U)) { f.dead = 0; f.hp = KINDS[f.kind].hp; f.x = f.home[0] * U + U / 2; f.y = f.home[1] * U + U / 2; } continue; }
     const dx = s.x - f.x, dy = s.y - f.y, far = Math.abs(dx) + Math.abs(dy);
     if (far > 18 * U) continue;
@@ -584,6 +682,7 @@ export function step(s: Session, evs: Ev[]) {
   if (you.hp <= 0) {
     const c = w.camps[you.camp], wx = s.x, wy = s.y;
     you.hp = maxHp(you); you.logs >>= 1; you.ore >>= 1; you.herbs >>= 1; you.hides >>= 1; you.fish >>= 1; s.deaths++; s.fed = 0; s.was = null;
+    if (s.rules >= 4) { const m = mossOf(s)!; s.dodge = false; if (!m.dead) mossFresh(m); }
     s.x = s.px = c.x * U + U / 2; s.y = s.py = (c.y + 1) * U + U / 2; s.path = []; s.task = null; s.dir = 0;
     s.fx.push({ t: s.tick, kind: "fall", x: wx, y: wy, text: "You died" });   // (where it happened)
   }
@@ -592,8 +691,8 @@ export function step(s: Session, evs: Ev[]) {
 }
 
 // play a whole segment again: from a save, with its seed and its inputs
-export function replay(you: Player, seed: string, evs: Ev[], until?: number, winter = 0, rules = RULES): Session {
-  const s = start(you, seed, winter, rules);
+export function replay(you: Player, seed: string, evs: Ev[], until?: number, when = 0, rules = RULES): Session {
+  const s = start(you, seed, when, rules);
   const end = until ?? (evs.length ? evs[evs.length - 1].t + 1 : 0);
   let i = 0;
   while (s.tick < end) {

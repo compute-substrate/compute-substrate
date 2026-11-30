@@ -23,19 +23,28 @@ import { isWinter, winterOf } from "../../games/season";
 
 export type Row = { id: string; text: string; height: number; time: number; author?: string; pending?: boolean };
 export type Group = { tag: string; rows: Row[]; height: number; time: number; pending: boolean };
-// one stretch of play, from a save to the next (`block`: the one its dice came from)
+// one stretch of play, from a save to the next (`block`: the one its dice came from. `winter`: what the
+// rules were told of when it began: up to the third, the winter it was played in or 0; from the fourth,
+// the time on that block's clock, which says that and more. See `markOf`)
 export type Journey = { tag: string; height: number; time: number; block: number; winter: number; rules: number; from: S.Player; seed: string; evs: S.Ev[]; you: S.Player; note: string; good: boolean; ticks: number; slain: number[] };
 const sha = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, "0")).join("");
 export const hashText = sha;
 export const winterAt = (time: number) => isWinter(time) ? winterOf(time) : 0;
+// what a stretch's rules are told of when it began, by the clock of the block its dice came from: the
+// winter (or none), until the fourth rules; from them, the time itself
+export const markOf = (rules: number, time: number) => rules >= 4 ? time : winterAt(time);
 // When each set of rules may be played under, by the clock of the block a stretch's dice came from
 // (seconds; `until` is the first moment it no longer may). The first rules were the only ones until
 // the end of November 2026 and are allowed a few days more, for pages opened before the second came.
-// The second lasted a day before the third, and gets the same few days.
+// The second lasted a day before the third, and gets the same few days. The third goes on being
+// allowed for good beside the fourth (which only adds to it), so no page that knows the third ever
+// has to be put down. And the fourth begins the day it came, the last of November 2026: a stretch
+// can't be laid against a block from before then to meet Old Mossback on a day he hadn't yet come.
 export const WHEN: Record<number, { from: number; until: number }> = {
   1: { from: 0, until: Date.UTC(2026, 11, 3) / 1000 },
   2: { from: 0, until: Date.UTC(2026, 11, 4) / 1000 },
   3: { from: 0, until: Infinity },
+  4: { from: Date.UTC(2026, 10, 30) / 1000, until: Infinity },
 };
 export const allowed = (rules: number, time: number) => !!WHEN[rules] && time >= WHEN[rules].from && time < WHEN[rules].until;
 // the rules a stretch beginning now is played under: the newest that may be
@@ -99,7 +108,7 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
     if (r.block >= 1 && r.block >= block && r.block <= g.height) {
       // the block the dice came from also says, by its own clock, whether it was winter, and whether
       // the rules the save names were to be played under then
-      const from = await blockAt(r.block); winter = winterAt(from.time);
+      const from = await blockAt(r.block); winter = markOf(r.rules, from.time);
       seed = await seedOf(from.hash, addr, before);
       const most = (b.time - began + GRACE) * S.TPS - spent;
       const t0 = performance.now(), again: Played = allowed(r.rules, from.time) ? await play(you, seed, r.dense ?? r.evs!, winter, r.rules, most) : { you: null, tick: 0 };
@@ -120,29 +129,32 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
 // and how many have since; who first brought down a bear; who first took a skill to 99. Each is read off
 // the saves, in the order they landed, so it's the same for everyone and can't be claimed after the fact ──
 export type First = { addr: string; time: number };
-export type Memory = { camps: ((First & { since: number }) | null)[]; bear: First | null; master: (First & { skill: number }) | null };
+// (`moss`: who first sent Old Mossback back to sleep, and how many have since)
+export type Memory = { camps: ((First & { since: number }) | null)[]; bear: First | null; master: (First & { skill: number }) | null; moss?: (First & { since: number }) | null };
 // a traveller's own firsts: [the block the save landed in, its time] for their first rest at each camp,
 // their first bear, their first 99 (and in what)
-export type Deeds = { camps: ([number, number] | null)[]; bear: [number, number] | null; master: [number, number, number] | null };
+export type Deeds = { camps: ([number, number] | null)[]; bear: [number, number] | null; master: [number, number, number] | null; moss?: [number, number] | null };
 // carried on from what was known of them before, over the journeys of theirs that have counted since
 export function deedsOf(had: Deeds | undefined, fresh: Journey[]): Deeds {
-  const d: Deeds = { camps: S.CAMP_NAMES.map((_, c) => had?.camps[c] ?? null), bear: had?.bear ?? null, master: had?.master ?? null };
+  const d: Deeds = { camps: S.CAMP_NAMES.map((_, c) => had?.camps[c] ?? null), bear: had?.bear ?? null, master: had?.master ?? null, moss: had?.moss ?? null };
   for (const j of fresh) {
     if (!j.good) continue;
     d.camps[j.you.camp] ??= [j.height, j.time];
     if (!d.bear && j.slain[2] > 0) d.bear = [j.height, j.time];
     if (!d.master) { const k = j.you.xp.findIndex(x => S.levelOf(x) >= 99); if (k >= 0) d.master = [j.height, j.time, k]; }
+    if (!d.moss && (j.you.mossN ?? 0) > 0) d.moss = [j.height, j.time];
   }
   return d;
 }
 // for each first, whoever's save landed earliest (two in one block: the lower address, so everyone agrees)
 export function memoryOf(all: { addr: string; deeds: Deeds }[]): Memory {
   const earliest = (of: (d: Deeds) => number[] | null) => all.map(t => ({ addr: t.addr, d: of(t.deeds) })).filter(x => x.d).sort((x, y) => x.d![0] - y.d![0] || (x.addr < y.addr ? -1 : 1))[0] ?? null;
-  const bear = earliest(d => d.bear), master = earliest(d => d.master);
+  const bear = earliest(d => d.bear), master = earliest(d => d.master), moss = earliest(d => d.moss ?? null);
   return {
     camps: S.CAMP_NAMES.map((_, c) => { const f = earliest(d => d.camps[c]); return f ? { addr: f.addr, time: f.d![1], since: all.filter(t => t.deeds.camps[c]).length - 1 } : null; }),
     bear: bear ? { addr: bear.addr, time: bear.d![1] } : null,
     master: master ? { addr: master.addr, time: master.d![1], skill: master.d![2] } : null,
+    moss: moss ? { addr: moss.addr, time: moss.d![1], since: all.filter(t => t.deeds.moss).length - 1 } : null,
   };
 }
 // the firsts that are one traveller's: what a stone says they were the first to do, and when
