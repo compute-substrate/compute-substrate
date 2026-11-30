@@ -1,7 +1,8 @@
 // Things every part of the picture shares: the clock, where you are, how much cloud is overhead, and
 // a way to teach an ordinary material a few tricks:
 //   wind    sways with the gusts crossing the island (more the higher up a part is)
-//   bend    leans away from you as you walk through (grass)
+//   bend    leans away from you as you walk through (grass). A number: every part of it moves as if it were that
+//           high, so a small thing on a stalk (a flower's head) is pushed aside whole, and not pulled out of shape
 //   clouds  darkens under the cloud shadows drifting over the land
 //   see     opens up when it's between the camera and you (treetops)
 //   detail  a little grain in its colour, so flat ground isn't flat
@@ -24,7 +25,7 @@ export const NOISE = /* glsl */`
   float rCloud(vec2 p, float t){ p = p * 0.03 + t * vec2(0.011, 0.006);
     float n = rNoise(p) * 0.58 + rNoise(p * 2.1 + 7.0) * 0.3 + rNoise(p * 4.3) * 0.12; return smoothstep(0.5, 0.72, n); }
 `;
-export type Tricks = { wind?: number; bend?: boolean; clouds?: boolean; see?: boolean; detail?: boolean; up?: boolean; snow?: number; faces?: boolean };
+export type Tricks = { wind?: number; bend?: boolean | number; clouds?: boolean; see?: boolean; detail?: boolean; up?: boolean; snow?: number; faces?: boolean };
 export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
   m.customProgramCacheKey = () => `roam:${JSON.stringify(o)}`;
   m.onBeforeCompile = sh => {
@@ -42,9 +43,11 @@ export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
         float rS = (sin(uTime * 1.6 + rO.x * 0.8 + rO.z * 0.6) + 0.5 * sin(uTime * 2.7 + rO.z * 1.3)) * (0.3 + rG);
         rW.x += rS * ${o.wind.toFixed(4)} * rH * rH; rW.z += rS * ${(o.wind * 0.55).toFixed(4)} * rH * rH;` : ""}
       ${o.bend ? /* glsl */`
-        vec2 rA = rW.xz - uPlayer.xz; float rD = length(rA);
-        float rP = smoothstep(1.0, 0.1, rD) * rH * 2.4 * step(abs(rW.y - uPlayer.y), 1.5);
-        rW.xz += rA / max(rD, 0.0001) * rP; rW.y -= rP * 0.55;` : ""}
+        // (which way, and how far, goes by where the thing is rooted, so all of it leans together. Worked out corner by
+        // corner, a flower you stood right on had its corners sent off in every direction, and lay round your feet a yard wide)
+        vec2 rA = rO.xz - uPlayer.xz; float rD = length(rA);
+        float rP = smoothstep(1.0, 0.1, rD) * ${typeof o.bend === "number" ? o.bend.toFixed(3) : "rH"} * 2.4 * step(abs(rO.y - uPlayer.y), 1.5);
+        rW.xz += (rD > 0.0001 ? rA / rD : vec2(1.0, 0.0)) * rP; rW.y -= rP * 0.55;` : ""}
       vWPos = rW.xyz;
       ${o.faces ? "vFaceAt = rW.xyz;" : ""}
       vec4 mvPosition = viewMatrix * rW;

@@ -141,7 +141,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   // flowers, in drifts
   const FC = ["#fbf3dc", "#f6d967", "#ee9cc6", "#b8a2f2", "#f07a5a", "#ffffff"].map(c => new THREE.Color(c));
   const flowerSpots = tiles((t, x, y) => t === S.T.Grass && noCamp(x, y) && hash2(Math.floor(x / 4) + 7, Math.floor(y / 4) + 3) > 0.45 ? 0.5 : 0, 5);
-  scatter(part(new THREE.IcosahedronGeometry(0.04, 0).translate(0, 0.3, 0), "#ffffff", "#ffffff", 0, 1, 0), enhance(new THREE.MeshStandardMaterial({ roughness: 0.6 }), { wind: 0.9, bend: true }),
+  scatter(part(new THREE.IcosahedronGeometry(0.04, 0).translate(0, 0.3, 0), "#ffffff", "#ffffff", 0, 1, 0), enhance(new THREE.MeshStandardMaterial({ roughness: 0.6 }), { wind: 0.9, bend: 0.3 }),
     flowerSpots.map(p => ({ ...p, s: 0.8 + p.r * 0.7, c: FC[Math.floor(hash2(Math.floor(p.x / 3) + 9, Math.floor(p.z / 3)) * 4 + p.r * 2.99) % FC.length] })));
   // mossy rocks
   const rockG = new THREE.DodecahedronGeometry(0.35, 0), rp = rockG.attributes.position, rc = new Float32Array(rp.count * 3), grey = new THREE.Color("#8d8880"), moss = new THREE.Color("#6f8a48"), tc = new THREE.Color();
