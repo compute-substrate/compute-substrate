@@ -117,12 +117,20 @@ function bell(semi: number, vol: number, at: number, ring = 2.2) {
   const f = hz(semi), o = { at, wet: 1, bus: musicBus, attack: 0.004 };
   tone("sine", f, f, ring, vol, o); tone("sine", f * 2, f * 2, ring * 0.5, vol * 0.4, o); tone("sine", f * 3, f * 3, ring * 0.25, vol * 0.12, o); tone("sine", f * 4.2, f * 4.2, 0.28, vol * 0.06, o);
 }
-// sleigh bells: a handful of small high bells shaken, never quite together (each a thin ring of its own,
-// with the rattle of the thing inside it)
+// sleigh bells: small round bells on a strap, shaken. Each is a clear high ring of its own (its note, and
+// over it the few thin partials of something small and metal) that takes a moment to die away. One
+// shake sets a few of them going, never quite together, and some ring again as the strap comes back.
+// There's no rattle in it: a burst of hiss on every beat is a washboard, and it's the ringing that makes
+// these bells. (Their notes are from the tune's own scale, far up, so the shimmer sits in the chord.)
+const SLEIGH = [2349, 2637, 2960, 3520, 3951, 4699];
 function jingle(vol: number, at: number) {
-  for (let i = 0, n = 3 + Math.floor(Math.random() * 3); i < n; i++) {
-    const f = 3000 + Math.random() * 1500, v = vol * (0.5 + Math.random() * 0.5), o = { at: at + i * (0.02 + Math.random() * 0.025), wet: 0.4, bus: musicBus, pan: Math.random() * 0.9 - 0.45, attack: 0.002 };
-    tone("sine", f, f * 0.995, 0.16, v, o); tone("sine", f * 1.52, f * 1.52, 0.09, v * 0.5, o); hiss("highpass", 7000, 6000, 0.7, 0.05, v * 1.2, o);
+  const n = 3 + Math.floor(Math.random() * 2), first = Math.floor(Math.random() * SLEIGH.length);
+  for (let i = 0; i < n; i++) {
+    const f = SLEIGH[(first + i * 2 + (i > 2 ? 1 : 0)) % SLEIGH.length] * (1 + (Math.random() - 0.5) * 0.012), pan = Math.random() * 0.9 - 0.45, lag = i * (0.012 + Math.random() * 0.02);
+    for (const [late, k] of Math.random() < 0.5 ? [[0, 1]] : [[0, 1], [0.07 + Math.random() * 0.03, 0.5]]) {
+      const v = vol * k * (0.55 + Math.random() * 0.45), o = { at: at + lag + late, wet: 0.5, bus: musicBus, pan, attack: 0.0015 };
+      tone("sine", f, f, 0.42, v, o); tone("sine", f * 1.48, f * 1.48, 0.26, v * 0.5, o); tone("sine", f * 2.07, f * 2.07, 0.16, v * 0.28, o); tone("sine", f * 2.76, f * 2.76, 0.08, v * 0.14, o);
+    }
   }
 }
 // a high, faint, trembling note over a chord: frost on it
