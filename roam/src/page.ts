@@ -654,6 +654,7 @@ async function saveNow() {
   }
   saving = false;
   await done(); playing = true; hud();
+  if (isle?.newer) heard.push([MOVED_ON, null]);
 }
 
 // ── Old Mossback (moss.ts draws him; the rules say what he's doing) ──
@@ -912,9 +913,13 @@ function campNear(x: number, z: number) { let best = 0, d = Infinity; S.theWorld
 
 // ── everyone else: who's rested here, how far they've come, what they've pinned up ──
 let isle: Island | null = null, isleWhole = false, isleBusy = false, isleAt = 0, noteNext = "", tab: "people" | "notes" = "people";
+// (a page left open since before the island's rules were last added to: it says so, once when it finds out and again after each rest)
+const MOVED_ON = "The island has changed a little since you opened it. Open it again to carry on.";
+let toldNewer = false;
 function takeIsland(next: Island, whole: boolean) {
   if (whole && isle && isleWhole) tell(isle, next);
   isle = next; isleWhole ||= whole;
+  if (next.newer && !toldNewer) { toldNewer = true; heard.push([MOVED_ON, null]); }
   // (whoever has a save here, checked through yet or not: writing one is what it costs to be known)
   rested.clear(); for (const t of next.travellers) rested.add(t.addr);
   if (isleWhole) flora.setNamed(flora.keeps.map(k => cutOn(k, next.memory)?.addr ?? null));

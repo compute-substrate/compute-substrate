@@ -10,9 +10,10 @@
 //
 // The rules can be added to. A save names the rules its stretch was played under, it's played again
 // under exactly those, and each set of rules may only be named for stretches whose dice came from a
-// block in its own span of time (WHEN, below). So what was saved under earlier rules goes on counting
-// as it was, a page that's a little out of date goes on working for a while after newer rules begin,
-// and nobody can reach back for older rules once their time is up.
+// block in its own span of time, in a save that landed before a day of its own (WHEN, below). So what
+// was saved under earlier rules goes on counting as it was, a page that's a little out of date goes on
+// working for a while after newer rules begin, and nobody can reach back for older rules once their
+// time is up.
 //
 // Nothing here knows about browsers or the network: it's given the records and a way to ask for a
 // block, so anyone can run it anywhere.
@@ -36,17 +37,26 @@ export const markOf = (rules: number, time: number) => rules >= 4 ? time : winte
 // When each set of rules may be played under, by the clock of the block a stretch's dice came from
 // (seconds; `until` is the first moment it no longer may). The first rules were the only ones until
 // the end of November 2026 and are allowed a few days more, for pages opened before the second came.
-// The second lasted a day before the third, and gets the same few days. The third goes on being
-// allowed for good beside the fourth (which only adds to it), so no page that knows the third ever
-// has to be put down. And the fourth begins the day it came, the last of November 2026: a stretch
-// can't be laid against a block from before then to meet Old Mossback on a day he hadn't yet come.
-export const WHEN: Record<number, { from: number; until: number }> = {
-  1: { from: 0, until: Date.UTC(2026, 11, 3) / 1000 },
-  2: { from: 0, until: Date.UTC(2026, 11, 4) / 1000 },
-  3: { from: 0, until: Infinity },
-  4: { from: Date.UTC(2026, 10, 30) / 1000, until: Infinity },
+// The second lasted a day before the third, and gets the same few days. The fourth (Old Mossback)
+// begins the day it came, the last of November 2026: a stretch can't be laid against a block from
+// before then to meet him on a day he hadn't yet come. The fifth came hours after it, to put right the
+// pace of the skills, and begins the same day; and with it the third and the fourth, under which
+// mining went eight times as fast as it was ever meant to, are given the same few days and no more.
+//
+// `land`: the first moment (by the clock of the block a save lands in) at which a save under those
+// rules no longer counts, whatever block it says its dice came from. Without it, rules that had
+// closed could be played under for good by someone who went on naming the last block before they did
+// (a save may name the same block as the one before it). Three days past `until`: time for a stretch
+// begun at the last moment to be rested from.
+export const WHEN: Record<number, { from: number; until: number; land: number }> = {
+  1: { from: 0, until: Date.UTC(2026, 11, 3) / 1000, land: Date.UTC(2026, 11, 7) / 1000 },
+  2: { from: 0, until: Date.UTC(2026, 11, 4) / 1000, land: Date.UTC(2026, 11, 7) / 1000 },
+  3: { from: 0, until: Date.UTC(2026, 11, 4) / 1000, land: Date.UTC(2026, 11, 7) / 1000 },
+  4: { from: Date.UTC(2026, 10, 30) / 1000, until: Date.UTC(2026, 11, 4) / 1000, land: Date.UTC(2026, 11, 7) / 1000 },
+  5: { from: Date.UTC(2026, 10, 30) / 1000, until: Infinity, land: Infinity },
 };
-export const allowed = (rules: number, time: number) => !!WHEN[rules] && time >= WHEN[rules].from && time < WHEN[rules].until;
+// (`landed`: the clock of the block the save landed in. Left out, only the dice's block is asked about: which rules a stretch beginning now is played under)
+export const allowed = (rules: number, time: number, landed = 0) => !!WHEN[rules] && time >= WHEN[rules].from && time < WHEN[rules].until && landed < WHEN[rules].land;
 // the rules a stretch beginning now is played under: the newest that may be
 export const rulesAt = (time: number) => Math.max(...Object.keys(WHEN).map(Number).filter(v => allowed(v, time)));
 export const seedOf = (blockHash: string, addr: string, before: string) => sha(`roam|${blockHash.toLowerCase().replace(/^0x/, "")}|${addr.toLowerCase()}|${before}`);
@@ -111,7 +121,7 @@ export async function walk(addr: string, groups: Group[], tip: number, blockAt: 
       const from = await blockAt(r.block); winter = markOf(r.rules, from.time);
       seed = await seedOf(from.hash, addr, before);
       const most = (b.time - began + GRACE) * S.TPS - spent;
-      const t0 = performance.now(), again: Played = allowed(r.rules, from.time) ? await play(you, seed, r.dense ?? r.evs!, winter, r.rules, most) : { you: null, tick: 0 };
+      const t0 = performance.now(), again: Played = allowed(r.rules, from.time, b.time) ? await play(you, seed, r.dense ?? r.evs!, winter, r.rules, most) : { you: null, tick: 0 };
       ms += performance.now() - t0; ticks = again.tick; slain = again.slain ?? slain; evs = again.evs ?? evs;
       // it counts if playing it again ends where it says, and there's been time for it
       // (compared as they're written down, so someone remembered from before a newer thing could be carried reads the same)

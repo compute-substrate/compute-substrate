@@ -216,7 +216,13 @@ export const HAT_IN = 600;
 //      get to the sea to fish. And a slime never starts a fight: it only fights back
 //   4  Old Mossback (below). And the stretch knows what time it began, where before it knew only
 //      whether it was winter: `when`, given to `start`, is that time from here on
-export const RULES = 4;
+//   5  the even pace the third rules meant and missed. They were set by watching someone who walked
+//      straight at the nearest thing and took a second over every choice; someone who picks their way
+//      well mined eight times as fast as they chopped, and fished and fought twice as fast. Now what a
+//      fish, an herb, a piece of ore and a dish teach is set (TEACH) so that each skill, done as well as
+//      it can be, keeps woodcutting's pace at every level; and a blow teaches 2 for each point of harm
+//      where it taught 4, and a kill half what it did. Woodcutting, and Old Mossback, are as they were
+export const RULES = 5;
 
 // ── Old Mossback (fourth rules). A troll, asleep at the foot of the mountain north-east of Heartfire six
 // days in seven: a mossy hillock with a birch on it, three tiles by three that nobody walks through. On
@@ -308,16 +314,25 @@ function onTheWay(s: Session, px: number, py: number) {
 }
 // what old trees and rich veins ask of you (from the third rules)
 export const NEEDS = 15;
-// What a catch, a pick or a strike turns out to be: each kind from a level on, and what it teaches. Of the
-// kinds your level allows, it's the best 45 times in 100, the next 30, then 15, 7 and 3 (and whatever's
-// left over, the plainest).
+// What a catch, a pick or a strike turns out to be: each kind from a level on, and what it taught under
+// the third and fourth rules (from the fifth: TEACH, below). Of the kinds your level allows, it's the
+// best 45 times in 100, the next 30, then 15, 7 and 3 (and whatever's left over, the plainest).
 export const FINDS = {
   fish: [[1, 30, "minnow"], [20, 70, "trout"], [40, 115, "pike"], [60, 180, "salmon"], [80, 220, "sturgeon"]],
   herb: [[1, 22, "yarrow"], [20, 50, "feverfew"], [40, 70, "goldenroot"], [60, 95, "moonwort"], [80, 130, "starbloom"]],
   ore: [[1, 70, "copper"], [20, 150, "iron"], [40, 205, "silver"], [60, 280, "gold"], [80, 380, "moonsteel"]],
 } as Record<"fish" | "herb" | "ore", [number, number, string][]>;
 const ODDS = [45, 75, 90, 97, 100];
-// what a fish is cooked into, by how well you cook: from a level on, what one teaches, and what a burnt one does
+// What each of those teaches from the fifth rules on, in the same order (and a dish: cooked, burnt). Set
+// against woodcutting, which nothing here changes: with these, an hour of any of them at its best (the
+// walk between, the wait for things to come back, the work) is within a few parts in a hundred of an
+// hour's chopping, at level 1 as at 99. A rich vein still gives half as much again.
+// (Why these and not rounder ones: fishing has no tool to quicken it, so its catch has to climb where
+// an axe's stroke does; herbs are all walking, so theirs climbs most; ore has the same stroke and the
+// same luck as wood, so it hardly climbs at all.)
+export const TEACH = { fish: [25, 55, 65, 80, 95], herb: [12, 36, 46, 72, 100], ore: [20, 28, 32, 36, 40], dish: [[28, 7], [46, 12], [54, 14], [68, 17], [92, 23]] };
+const teaches = (s: Session, what: "fish" | "herb" | "ore", k: number) => s.rules >= 5 ? TEACH[what][k] : FINDS[what][k][1];
+// what a fish is cooked into, by how well you cook: from a level on, what one taught under the third and fourth rules, and what a burnt one did
 export const DISHES: [number, number, number, string][] = [[1, 30, 8, "grilled fish"], [20, 48, 12, "smoked fish"], [40, 72, 18, "fish stew"], [60, 110, 28, "fish pie"], [80, 150, 38, "a feast"]];
 export const tierOf = (table: { 0: number }[], level: number) => { let k = 0; while (k < table.length - 1 && level >= table[k + 1][0]) k++; return k; };
 // The rare things: what each is, what it comes of, and how seldom (one in so many logs, pieces of ore,
@@ -516,8 +531,8 @@ export function step(s: Session, evs: Ev[]) {
         // the whole catch, over the fire: some of it burns, less as you learn
         let done = 0; const burn = Math.max(4, 36 - 2 * levelOf(you.xp[5]));
         for (let i = 0; i < you.fish; i++) if (roll(s.rng, 100) >= burn) done++;
-        // (before the third rules: 22 for one cooked, 6 for one burnt, however well you cooked)
-        const burnt = you.fish - done, dish = s.rules >= 3 ? DISHES[tierOf(DISHES, levelOf(you.xp[5]))] : [1, 22, 6]; you.fish = 0; you.meals += done; gain(s, 5, done * (dish[1] as number) + burnt * (dish[2] as number));
+        // (before the third rules: 22 for one cooked, 6 for one burnt, however well you cooked. From the fifth: TEACH)
+        const burnt = you.fish - done, tier = tierOf(DISHES, levelOf(you.xp[5])), dish = s.rules >= 5 ? TEACH.dish[tier] : s.rules >= 3 ? [DISHES[tier][1], DISHES[tier][2]] : [22, 6]; you.fish = 0; you.meals += done; gain(s, 5, done * dish[0] + burnt * dish[1]);
         s.fx.push({ t: s.tick, kind: "cooked", x: s.x, y: s.y, n: done, text: String(burnt) });
       } else if (atCamp(s) >= 0 && e.what >= 0 && e.what <= 3 && canPay(you, c)) {
         for (const k of STUFF) you[k] -= c![k] ?? 0;
@@ -566,11 +581,11 @@ export function step(s: Session, evs: Ev[]) {
         s.fx.push({ t: s.tick, kind: "swing", x: s.x, y: s.y, n: s.face });
         if (roll(s.rng, 100) < 62 + Math.min(30, (lvl >> 1) + 4 * you.gear[0])) {
           const dmg = 1 + you.gear[0] + roll(s.rng, 3 + Math.floor(lvl / 5) + 2 * you.gear[0]);
-          f.hp -= dmg; if (f.kind !== "troll") gain(s, 0, dmg * 4);
+          f.hp -= dmg; if (f.kind !== "troll") gain(s, 0, dmg * (s.rules >= 5 ? 2 : 4));
           s.fx.push({ t: s.tick, kind: "hit", x: f.x, y: f.y, n: dmg, id: f.id });
           if (f.hp <= 0 && f.kind === "troll") mossBested(s, f);
           else if (f.hp <= 0) {
-            f.dead = s.tick; gain(s, 0, KINDS[f.kind].xp); you.kills++; you.hides += KINDS[f.kind].hide; s.task = null;
+            f.dead = s.tick; gain(s, 0, s.rules >= 5 ? KINDS[f.kind].xp >> 1 : KINDS[f.kind].xp); you.kills++; you.hides += KINDS[f.kind].hide; s.task = null;
             // (how many of each this stretch: slimes, wolves, bears. Not kept in the save; anyone playing it again can count)
             s.slain[f.kind === "slime" ? 0 : f.kind === "wolf" ? 1 : 2]++;
             if (f.kind === "wolf") rare(s, 4);
@@ -602,7 +617,7 @@ export function step(s: Session, evs: Ev[]) {
         s.fx.push({ t: s.tick, kind: "mine", x: v.x * U + U / 2 + v.fx * 110, y: v.y * U + U / 2 + v.fy * 110 });
         if (lucky(s, 20 + (levelOf(you.xp[2]) >> 1))) {
           const k = found(s, FINDS.ore, levelOf(you.xp[2]));
-          you.ore++; gain(s, 2, s.rules >= 3 ? (FINDS.ore[k][1] * (v.rich ? 3 : 2)) >> 1 : v.rich ? 34 : 20);
+          you.ore++; gain(s, 2, s.rules >= 3 ? (teaches(s, "ore", k) * (v.rich ? 3 : 2)) >> 1 : v.rich ? 34 : 20);
           s.fx.push({ t: s.tick, kind: "ore", x: s.x, y: s.y, n: k });
           rare(s, 1);
           if (--s.oreLeft[t.id] <= 0) { s.veinBack[t.id] = s.tick + TPS * 150; s.oreLeft[t.id] = (v.rich ? 9 : 4) + roll(s.rng, 3); s.task = null; s.fx.push({ t: s.tick, kind: "spent", x: v.x * U + U / 2, y: v.y * U + U / 2 }); }
@@ -615,7 +630,7 @@ export function step(s: Session, evs: Ev[]) {
         s.fx.push({ t: s.tick, kind: "cast", x: v.x * U + U / 2, y: v.y * U + U / 2 });
         if (lucky(s, 22 + (levelOf(you.xp[4]) >> 1))) {
           const k = found(s, FINDS.fish, levelOf(you.xp[4]));
-          you.fish++; gain(s, 4, s.rules >= 3 ? FINDS.fish[k][1] : 26);
+          you.fish++; gain(s, 4, s.rules >= 3 ? teaches(s, "fish", k) : 26);
           s.fx.push({ t: s.tick, kind: "fish", x: v.x * U + U / 2, y: v.y * U + U / 2, n: k });
           rare(s, 3);
           // in winter, once in a long while, what comes up is a hat
@@ -629,7 +644,7 @@ export function step(s: Session, evs: Ev[]) {
         // the better you know them, the likelier there's a second worth taking
         const n = 1 + (roll(s.rng, 100) < Math.min(60, levelOf(you.xp[3])) ? 1 : 0);
         const k = found(s, FINDS.herb, levelOf(you.xp[3]));
-        s.herbBack[t.id] = s.tick + TPS * 120; you.herbs += n; gain(s, 3, s.rules >= 3 ? FINDS.herb[k][1] : 18 + roll(s.rng, 10));
+        s.herbBack[t.id] = s.tick + TPS * 120; you.herbs += n; gain(s, 3, s.rules >= 3 ? teaches(s, "herb", k) : 18 + roll(s.rng, 10));
         s.fx.push({ t: s.tick, kind: "herb", x: s.x, y: s.y, n, text: s.rules >= 3 ? FINDS.herb[k][2] : undefined });
         rare(s, 2);
       }

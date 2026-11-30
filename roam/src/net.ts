@@ -42,7 +42,8 @@ export type Note = { by: string; camp: number; text: string; time: number; pendi
 export type Traveller = { addr: string; you: S.Player; time: number; saves: number; days: number; last: Journey | null; found: number[]; nth: number[]; deeds: Deeds; sure: boolean; look?: number };
 // (`whole`: every save there has ever been is in hand. Until then, travellers whose earliest saves are
 // further back than has been read are yet to come, and what's counted over everyone isn't final)
-export type Island = { travellers: Traveller[]; notes: Note[]; memory: Memory; whole: boolean };
+// (`newer`: someone's save names rules this page has never heard of: the island has moved on, and this page should be opened again)
+export type Island = { travellers: Traveller[]; notes: Note[]; memory: Memory; whole: boolean; newer?: boolean };
 export const totalLevel = (p: S.Player) => p.xp.reduce((n, x) => n + S.levelOf(x), 0);
 const allXp = (p: S.Player) => p.xp.reduce((n, x) => n + x, 0);
 type Seen = Record<string, From & { good: string[]; found?: number[]; deeds?: Deeds; last: { tag: string; from: S.Player; seed: string; block: number; winter: number; rules?: number; ticks: number; evs?: string } | null }>;
@@ -202,7 +203,7 @@ export function makeNet(net: any, addr: string) {
   // everyone: checked, newest first for the checking so the people most likely to be met come up soonest.
   // `part`: told what's been found so far, every few travellers, so there's something to show early
   // what was made of each traveller's saves the last time they were looked at, kept while those saves stay as they are
-  let dirty = false;
+  let dirty = false, newer = false;
   const made = new Map<string, { sig: string; lowest: number; t: Traveller | null; notes: Note[]; entry: Seen[string] | null; through: number; waiting: boolean }>();
   async function island(part?: (so: Island) => void): Promise<Island> {
     const { tip, by } = await read(), seen = await seenAll(), whole = pages.complete();
@@ -213,7 +214,7 @@ export function makeNet(net: any, addr: string) {
     const number = () => { for (let i = 0; i < S.RARES.length; i++) [...travellers].filter(t => t.found[i]).sort((x, y) => x.found[i] - y.found[i] || (x.addr < y.addr ? -1 : 1)).forEach((t, k) => { t.nth[i] = k + 1; }); };
     // (`all`: everyone has been gone through. What's handed over part-way is never the whole island)
     const sorted = (all = true): Island => (number(), {
-      whole: whole && all, memory: memoryOf(travellers.filter(t => t.sure)),
+      whole: whole && all, newer, memory: memoryOf(travellers.filter(t => t.sure)),
       travellers: [...travellers].sort((x, y) => totalLevel(y.you) - totalLevel(x.you) || allXp(y.you) - allXp(x.you) || (x.addr < y.addr ? -1 : 1)),
       notes: [...notes].sort((x, y) => (y.pending ? 1e15 : y.time) - (x.pending ? 1e15 : x.time)),
     });
@@ -231,6 +232,7 @@ export function makeNet(net: any, addr: string) {
       if (was && lowest < was.lowest) delete walked[a];
       const mine: Note[] = [], done = (t: Traveller | null, entry: Seen[string] | null, through: number, waiting: boolean) => { made.set(a, { sig, lowest, t, notes: mine, entry, through, waiting }); notes.push(...mine); };
       const parsed = new Map(groups.map(g => [g.tag, fromRecords(g.rows.map(x => x.text))]));
+      for (const r of parsed.values()) if (r && r.rules > S.RULES) newer = true;
       const known = walked[a] ?? seen[a], had = known && groups.some(g => g.tag === known.tag) ? known : undefined;
       const w = await walk(a, groups, tip, block, had, rest, aside), fresh = w.journeys.filter(j => j.good);
       // the saves of theirs that count, so far

@@ -239,18 +239,23 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     "a save names the rules it was played under; the first rules go unnamed, as every save made under them was");
   // one short stretch, played under each rules and saved saying so (or saying otherwise), with dice from a block before or after the first rules' time ran out
   const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "b"), LATE = Date.UTC(2026, 11, 3) / 1000;
-  const one = async (played: number, named: number, time0: number) => {
+  const one = async (played: number, named: number, time0: number, landed?: number) => {
     const addr = "0x" + "5d".repeat(20), block = 500, sd = await seedOf(await hashAt(block), addr, ""), s = S.start(S.NEW_PLAYER, sd, 0, played), i = w2.trees.map((t, i) => ({ i, d: Math.abs(t.x - c0.x) + Math.abs(t.y - c0.y) })).sort((a, b) => a.d - b.d)[0].i, evs: S.Ev[] = [];
     for (let k = 0; k < 1500; k++) { const now: S.Ev[] = k === 5 ? [{ t: s.tick, k: "on", id: S.idOf.tree(s, i) }] : k === 1499 ? [{ t: s.tick, k: "save" }] : []; evs.push(...now); S.step(s, now); s.fx.length = 0; }
     const text = saveText(block, "", s.you, evs, "", named), tag = (await hashText(`${sd}|${text}`)).slice(0, 12);
     const rows = toRecords(tag, text).map((t, k) => ({ id: `${tag}${k}`, text: t, height: 520, time: time0 + 520 * 120, author: addr }));
-    return (await walk(addr, groupsBy(rows).get(addr)!, 9000, async h => ({ hash: await hashAt(h), time: time0 + h * 120 }))).journeys[0];
+    // (`landed`: the clock of the block the save landed in, when that's not simply a little after the dice's)
+    return (await walk(addr, groupsBy(rows).get(addr)!, 9000, async h => ({ hash: await hashAt(h), time: landed !== undefined && h >= 520 ? landed : time0 + h * 120 }))).journeys[0];
   };
-  const early = LATE - 30 * 86400, late = LATE + 86400;
-  const a = await one(1, 1, early), b = await one(1, 1, late), c = await one(2, 2, early), d = await one(2, 2, late), e = await one(2, 1, early), f3 = await one(3, 9, late), g = await one(3, 3, early), h = await one(3, 3, late);
-  ok(a.good && !b.good && c.good && !d.good, "a stretch under the first rules, or the second, counts while their time lasts, and not once it's up");
-  ok(g.good && h.good, "a stretch under the newest rules counts, then and after");
+  const early = LATE - 30 * 86400, late = LATE + 86400, NEW = S.RULES, DEC = (d: number) => Date.UTC(2026, 11, d) / 1000;
+  const a = await one(1, 1, early), b = await one(1, 1, late), c = await one(2, 2, early), d = await one(2, 2, late), e = await one(2, 1, early), f3 = await one(3, 9, late), g = await one(3, 3, early), h = await one(3, 3, late), g4 = await one(4, 4, DEC(1)), h4 = await one(4, 4, late);
+  ok(a.good && !b.good && c.good && !d.good && g.good && !h.good && g4.good && !h4.good, "a stretch under rules that have closed (the first four) counts while their time lasts, and not once it's up");
+  const n0 = await one(NEW, NEW, early), n1 = await one(NEW, NEW, DEC(1)), n2 = await one(NEW, NEW, late), n3 = await one(NEW, NEW, late + 400 * 86400);
+  ok(NEW === 5 && !n0.good && n1.good && n2.good && n3.good, "a stretch under the newest rules counts from the day they came, and for good");
   ok(!e.good && !f3.good, "a stretch played under one set of rules and saved as another doesn't count; nor does one naming rules there aren't");
+  // closed rules can't be played on under by going on naming a block from before they closed: the save has to have landed within a few days of it
+  const soon = await one(3, 3, DEC(1), DEC(6)), never = await one(3, 3, DEC(1), DEC(8)), old4 = await one(4, 4, DEC(1), DEC(40)), new5 = await one(NEW, NEW, DEC(1), DEC(40));
+  ok(soon.good && !never.good && !old4.good && new5.good, "and a save under closed rules counts only if it landed within a few days of their closing, whatever block it says its dice came from");
 }
 
 // the third rules: old trees and rich veins ask for some skill; what's caught, picked and dug gets better
@@ -451,7 +456,9 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     "a record is filled to what the network holds (488 characters of a save in each, where it was 440), and never past it");
   ok(toRecords("abcdef123456", long.slice(0, 1000), 440).map(x => x.split(" ")[3].length).join() === "440,440,120", "a save kept from before that is still cut the way it was");
   // one traveller's chain, written the first way, then the second, then the first again; each counts
-  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "d"), blockAt = async (h: number) => ({ hash: await hashAt(h), time: EPOCH + h * 120 });
+  // (these stretches are played under the third rules: on a clock from while they could be)
+  const EPOCH3 = Date.UTC(2026, 10, 20) / 1000;
+  const hashAt = async (h: number) => (h * 2654435761 % 4294967296).toString(16).padStart(64, "d"), blockAt = async (h: number) => ({ hash: await hashAt(h), time: EPOCH3 + h * 120 });
   const addr = "0x" + "2f".repeat(20), rows: Row[] = []; let you = S.NEW_PLAYER, before = "", land = 3000, kept = "", lens: number[] = [];
   const stretch = async (way: 1 | 2, spoil?: (text: string, inputs: string, ends: S.Player) => string) => {
     const block = land - 30, sd = await seedOf(await hashAt(block), addr, before), r = S.rngOf(`chain ${land}`), t = tapper(you, sd, 0, 3, r, 40);
@@ -459,7 +466,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     let text = way === 1 ? saveText(block, before, t.s.you, t.evs, "", 3) : saveDense(block, before, D.packDense(t.s.you)!, inputs, way === 2 && !spoil ? "Written small." : "", 3);
     if (spoil) text = spoil(text, inputs, t.s.you);
     const tag = (await hashText(`${sd}|${text}`)).slice(0, 12); land += Math.ceil(t.s.tick / S.TPS / 120) + 5;
-    toRecords(tag, text).forEach((x, i) => rows.push({ id: `${tag}${i}`, text: x, height: land, time: EPOCH + land * 120, author: addr }));
+    toRecords(tag, text).forEach((x, i) => rows.push({ id: `${tag}${i}`, text: x, height: land, time: EPOCH3 + land * 120, author: addr }));
     lens.push(text.length); land += 40;
     return { tag, text, ends: t.s.you, evs: t.evs, sd };
   };
@@ -669,7 +676,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(usual >= 3, "and a camp with room for everything is laid out as it always was");
 }
 
-// ── Old Mossback (fourth rules): asleep six days in seven, and on the seventh as hard as he's meant to be ──
+// ── Old Mossback (from the fourth rules on): asleep six days in seven, and on the seventh as hard as he's meant to be ──
 {
   const SAT = Date.UTC(2026, 11, 5) / 1000, NOON = SAT + 12 * 3600, WED = SAT - 3 * 86400, U = S.U;
   ok(S.visiting(SAT) && S.visiting(SAT + 86399) && !S.visiting(SAT - 1) && !S.visiting(SAT + 86400) && new Date(SAT * 1000).getUTCDay() === 6
@@ -678,8 +685,8 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const strong = (lvl: number, blade: number, armour: number, more: Partial<S.Player> = {}): S.Player => { const p: S.Player = { ...structuredClone(S.NEW_PLAYER), xp: [S.xpFor(lvl), 0, 0, 0, 0, S.xpFor(50)], gear: [blade, 0, armour], tonics: 6, meals: 8, ...more }; return { ...p, hp: S.maxHp(p) }; };
   const seedN = (i: number) => (i * 7919 + 13).toString(16).padStart(8, "0").repeat(8);
   // someone going at him: stepping back out of the way when the fists go up (or not), until it's over one way or the other
-  function fight(you: S.Player, sd: string, when: number, dodge: boolean, most = 20 * 60 * 12) {
-    const s = S.start(you, sd, when, 4), m = S.mossOf(s)!, evs: S.Ev[] = [];
+  function fight(you: S.Player, sd: string, when: number, dodge: boolean, most = 20 * 60 * 12, rules = S.RULES) {
+    const s = S.start(you, sd, when, rules), m = S.mossOf(s)!, evs: S.Ev[] = [];
     let now: S.Ev[] = [{ t: 0, k: "on", id: m.id }], seen = -1, slams = 0, struck = 0, back = 0, shrugs = 0, swats = 0, got = -2;
     while (s.tick < most && s.you.mossN === you.mossN && !s.deaths) {
       evs.push(...now); S.step(s, now); now = [];
@@ -692,7 +699,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   }
   // off his day: a hill, and nothing to be done to it. And under the rules before him, no hill at all
   {
-    const s = S.start(strong(80, 4, 4), seed, WED, 4), m = S.mossOf(s)!, s3 = S.start(strong(80, 4, 4), seed, 0, 3);
+    const s = S.start(strong(80, 4, 4), seed, WED), m = S.mossOf(s)!, s3 = S.start(strong(80, 4, 4), seed, 0, 3);
     S.step(s, [{ t: 0, k: "on", id: m.id }]);
     const idle = !s.task && !s.path.length;
     S.step(s, [{ t: 1, k: "to", x: S.MOSS.x, y: S.MOSS.y }]); for (let i = 0; i < 20 * 40; i++) S.step(s, []);
@@ -712,19 +719,20 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     `someone strong enough who steps out of the way of his fists sends him back to sleep (in ${(won.s.tick / 20).toFixed(0)} seconds), and carries his rune from then on`);
   ok(won.s.you.xp[0] === kit.xp[0] + S.KINDS.troll.xp && won.s.you.kills === 0 && won.s.you.hides === 0,
     "blows landed on him teach nothing by themselves: what's learned is learned once, on seeing him off");
+  ok(JSON.stringify(fight(kit, seedN(1), NOON, true, undefined, 4).s.you) === JSON.stringify(won.s.you), "and he's the same under the fourth rules, which brought him, as under the fifth");
   ok(won.slams >= 3 && won.struck === 0 && won.back === won.slams && won.swats > 10,
     `stepping back while the fists are up, they land on nobody (${won.slams} of them), and you go back at him by yourself each time`);
   const stood = fight(kit, seedN(1), NOON, false);
   ok(stood.struck >= 2 && stood.struck === stood.slams, "standing where you are, they land on you");
-  ok(JSON.stringify(S.replay(kit, seedN(1), won.evs, won.s.tick, NOON, 4).you) === JSON.stringify(won.s.you) && JSON.stringify(S.replay(kit, seedN(1), won.evs, won.s.tick, WED, 4).you) !== JSON.stringify(won.s.you),
+  ok(JSON.stringify(S.replay(kit, seedN(1), won.evs, won.s.tick, NOON).you) === JSON.stringify(won.s.you) && JSON.stringify(S.replay(kit, seedN(1), won.evs, won.s.tick, WED).you) !== JSON.stringify(won.s.you),
     "played again from its inputs and its time, the fight comes out the same; given another day, there was no fight");
   // once a visit: the same Saturday he stays a hill for you; the next, he's up again
   {
-    const again = S.start(won.s.you, seedN(2), NOON + 3600, 4), next = S.start(won.s.you, seedN(2), NOON + 7 * 86400, 4);
+    const again = S.start(won.s.you, seedN(2), NOON + 3600), next = S.start(won.s.you, seedN(2), NOON + 7 * 86400);
     S.step(again, [{ t: 0, k: "on", id: S.mossOf(again)!.id }]);
     ok(!S.mossUp(again) && !again.task && S.mossUp(next), "once a visit: he's a hill again, for you, until his next");
     // (a stretch may take its dice from a block a little older than the one before it did: never a way to have a visit twice)
-    const seenNext = { ...won.s.you, moss: S.visitOf(NOON) + 1, mossN: 2 }, back = S.start(seenNext, seedN(2), NOON, 4), on = S.start(seenNext, seedN(2), NOON + 14 * 86400, 4);
+    const seenNext = { ...won.s.you, moss: S.visitOf(NOON) + 1, mossN: 2 }, back = S.start(seenNext, seedN(2), NOON), on = S.start(seenNext, seedN(2), NOON + 14 * 86400);
     ok(!S.mossUp(back) && S.mossUp(on), "and a visit earlier than the last one you saw him off on is over for you, whatever block the dice come from");
   }
   // the fifth time, a sapling; and never a second of either
@@ -745,7 +753,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   }
   // leave him be and he shakes it off
   {
-    const s = S.start(kit, seedN(5), NOON, 4), m = S.mossOf(s)!;
+    const s = S.start(kit, seedN(5), NOON), m = S.mossOf(s)!;
     S.step(s, [{ t: 0, k: "on", id: m.id }]); let shrug = 0;
     while (m.hp > S.KINDS.troll.hp - 150 && s.tick < 20 * 120) { S.step(s, []); s.fx.length = 0; }
     const hurt = m.hp;
@@ -757,9 +765,9 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   }
   // his day begins and ends by the clock, in the middle of a stretch as much as between two
   {
-    const eve = S.start(kit, seedN(6), SAT - 30, 4);
+    const eve = S.start(kit, seedN(6), SAT - 30);
     const before = S.mossUp(eve); for (let i = 0; i < 20 * 31; i++) S.step(eve, []);
-    const late = S.start(kit, seedN(6), SAT + 86400 - 40, 4), ml = S.mossOf(late)!;
+    const late = S.start(kit, seedN(6), SAT + 86400 - 40), ml = S.mossOf(late)!;
     S.step(late, [{ t: 0, k: "on", id: ml.id }]); let mid = false;
     for (let i = 0; i < 20 * 39; i++) { S.step(late, []); if (ml.hp < S.KINDS.troll.hp) mid = true; }
     const fighting = late.task?.kind === "fight"; for (let i = 0; i < 20 * 3; i++) S.step(late, []);
@@ -787,14 +795,14 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
       say({ t: s.tick, k: "save" });
       return { sd, when, evs, you: structuredClone(s.you), blockAt };
     };
-    const walked = async (m: Awaited<ReturnType<typeof stretch>>, way: 1 | 2, rules = 4, blockAt = m.blockAt) => {
-      const land = BLOCK + 30, text = way === 1 ? saveText(BLOCK, SEEN, m.you, m.evs, "", rules) : saveDense(BLOCK, SEEN, D.packDense(m.you)!, D.writeChecked(from, m.sd, m.when, 4, m.evs, S.packPlayer(m.you))!, "", rules);
+    const walked = async (m: Awaited<ReturnType<typeof stretch>>, way: 1 | 2, rules = S.RULES, blockAt = m.blockAt) => {
+      const land = BLOCK + 30, text = way === 1 ? saveText(BLOCK, SEEN, m.you, m.evs, "", rules) : saveDense(BLOCK, SEEN, D.packDense(m.you)!, D.writeChecked(from, m.sd, m.when, S.RULES, m.evs, S.packPlayer(m.you))!, "", rules);
       const tag = (await hashText(`${m.sd}|${text}`)).slice(0, 12);
       const rows: Row[] = [{ id: `${SEEN}0`, text: `roam ${SEEN} 1/1 x`, height: BLOCK - 20, time: 0, author: addr }, ...toRecords(tag, text).map((x, k) => ({ id: `${tag}${k}`, text: x, height: land, time: 0, author: addr }))];
       return (await walk(addr, groupsBy(rows).get(addr)!, land + 100, blockAt, { tag: SEEN, you: from, block: BLOCK - 10, began: (await blockAt(BLOCK - 20)).time, spent: 0 })).journeys[0];
     };
     const sat = await stretch(NOON - BLOCK * 120), wed = await stretch(NOON - 3 * 86400 - BLOCK * 120), j1 = await walked(sat, 1), j2 = await walked(sat, 2);
-    ok(sat.you.mossN === 1 && !!j1?.good && !!j2?.good && j1.you.mossN === 1 && j2.you.mossN === 1 && j1.rules === 4 && j1.winter === sat.when && D.same(j1.evs, j2.evs),
+    ok(sat.you.mossN === 1 && !!j1?.good && !!j2?.good && j1.you.mossN === 1 && j2.you.mossN === 1 && j1.rules === S.RULES && j1.winter === sat.when && D.same(j1.evs, j2.evs),
       "a save of seeing him off checks out, written either way: whoever checks it plays it by the clock of the block its dice came from");
     // the same save laid against a Wednesday's block: there was nobody to fight, and it doesn't count
     const j3 = await walked(sat, 1, 4, wed.blockAt);
@@ -811,6 +819,52 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     ok(mem.moss?.addr === addr && mem.moss.time === sat.when + 3600 && mem.moss.since === 1 && none.moss === null && memoryOf([{ addr, deeds: none }]).moss === null,
       "and the island remembers who saw him off first, and how many have since");
   }
+}
+
+// ── the fifth rules: an even pace. What a fish, an herb, a piece of ore and a dish teach, and what a blow does ──
+{
+  // the same work under the fourth rules and the fifth: the same things come of it, and teach what each rules' table says
+  const work = (rules: number, skill: number, id: (s: S.Session) => number, ticks: number, enough = 99) => {
+    const xp = [S.xpFor(60), 0, 0, 0, 0, 0]; xp[skill] = S.xpFor(85);
+    const s = S.start({ ...S.NEW_PLAYER, xp: xp as any, gear: [3, 4, 3], hp: 60 }, seed, EPOCH, rules), x0 = s.you.xp[skill]; let said = 0; const got: number[] = [];
+    S.step(s, [{ t: 0, k: "on", id: id(s) }]);
+    while (s.tick < ticks && got.length < enough) { for (const f of s.fx) if (f.kind === "ore" || f.kind === "fish") got.push(f.n ?? 0); else if (f.kind === "herb") said++; s.fx.length = 0; S.step(s, []); }
+    return { gained: s.you.xp[skill] - x0, got, said, s };
+  };
+  // (veins there's a way to from the first fire: some are across the water, or up where nobody climbs)
+  const here = S.start(S.NEW_PLAYER, seed, EPOCH), reached = (v: S.Vein) => S.pathTo(here, v.x, v.y).length > 0;
+  const plain = w.veins.findIndex(v => !v.rich && reached(v)), rich = w.veins.findIndex(v => v.rich && reached(v)), sum = (ks: number[], table: number[], k = 2) => ks.reduce((a, i) => a + ((table[i] * k) >> 1), 0);
+  const o4 = work(4, 2, s => S.idOf.vein(s, plain), 1500), o5 = work(5, 2, s => S.idOf.vein(s, plain), 1500), r5 = work(5, 2, s => S.idOf.vein(s, rich), 40000, 6);
+  ok(o5.got.length >= 3 && o5.got.join() === o4.got.join() && o5.gained === sum(o5.got, S.TEACH.ore) && o4.gained === sum(o4.got, S.FINDS.ore.map(x => x[1])) && r5.got.length >= 5 && r5.gained === sum(r5.got, S.TEACH.ore, 3) && o4.gained > 6 * o5.gained,
+    `under the fifth rules a piece of ore teaches what the new table says (${o5.got.length} pieces: ${o5.gained} where it was ${o4.gained}), a rich vein's half as much again, and the same ore comes out of the rock either way`);
+  const f4 = work(4, 4, s => S.idOf.spot(s, 0), 3000), f5 = work(5, 4, s => S.idOf.spot(s, 0), 3000);
+  ok(f5.got.length >= 3 && f5.got.join() === f4.got.join() && f5.gained === f5.got.reduce((a, i) => a + S.TEACH.fish[i], 0) && f4.gained === f4.got.reduce((a, i) => a + S.FINDS.fish[i][1], 0), "and a fish the same");
+  ok(["fish", "herb", "ore"].every(k => (S.TEACH as any)[k].length === (S.FINDS as any)[k].length && (S.TEACH as any)[k].every((x: number, i: number, all: number[]) => !i || x > all[i - 1])) && S.TEACH.dish.length === S.DISHES.length && S.TEACH.dish.every((d, i, all) => d[0] > d[1] && (!i || d[0] > all[i - 1][0])),
+    "each table has a line for every kind there is, and something better always teaches more");
+  // a fight: 2 for each point of harm where it was 4, and half for the kill
+  const brawl = (rules: number) => {
+    const s = S.start({ ...S.NEW_PLAYER, xp: [S.xpFor(70), 0, 0, 0, 0, 0], gear: [4, 0, 4], hp: 80 }, seed, EPOCH, rules), slime = s.foes.find(f => f.kind === "slime")!; let harm = 0;
+    S.step(s, [{ t: 0, k: "on", id: slime.id }]);
+    while (!slime.dead && s.tick < 6000) { for (const f of s.fx) if (f.kind === "hit") harm += f.n ?? 0; s.fx.length = 0; S.step(s, []); }
+    for (const f of s.fx) if (f.kind === "hit") harm += f.n ?? 0;
+    return { gained: s.you.xp[0] - S.xpFor(70), harm, dead: !!slime.dead };
+  };
+  const b4 = brawl(4), b5 = brawl(5);
+  ok(b5.dead && b5.harm === b4.harm && b4.gained === 4 * b4.harm + S.KINDS.slime.xp && b5.gained === 2 * b5.harm + (S.KINDS.slime.xp >> 1), `a blow teaches 2 for each point of harm, and a kill half what it did (a slime seen off: ${b5.gained}, where it was ${b4.gained})`);
+  // The pace, with no walking at all (the most any route could ever make of it): strokes an hour, by how
+  // many it takes to come away with something, by what that teaches. Chopping old trees is the measure.
+  const tries = (chance: number) => (1 - (1 - chance / 100) ** 6) / (chance / 100), mean = (table: number[], lvl: number, tiers: { 0: number }[]) => { const top = S.tierOf(tiers, lvl), odds = [45, 30, 15, 7, 3]; let x = 0, left = 100; for (let k = 0; k <= top; k++) { x += odds[k] * table[top - k]; left -= odds[k]; } return (x + left * table[0]) / 100; };
+  const pace = (lvl: number, tools: number, ore: number[], fish: number[], dish: number[][]) => {
+    const stroke = 36 - 5 * tools, hour = 3600 * S.TPS, wood = hour / stroke / tries(18 + (lvl >> 1)) * (lvl >= S.NEEDS ? 30 : 18), caught = hour / 46 / tries(22 + (lvl >> 1)), burn = Math.max(4, 36 - 2 * lvl) / 100, d = dish[S.tierOf(S.DISHES, lvl)];
+    return { ore: hour / stroke / tries(20 + (lvl >> 1)) * mean(ore, lvl, S.FINDS.ore) / wood, fish: caught * mean(fish, lvl, S.FINDS.fish) / wood, dish: caught * ((1 - burn) * d[0] + burn * d[1]) / wood };
+  };
+  const was = (k: "ore" | "fish") => S.FINDS[k].map(x => x[1]), wasDish = S.DISHES.map(d => [d[1], d[2]]);
+  const now = [1, 20, 40, 60, 80, 99].map(l => pace(l, Math.min(4, Math.floor(l / 20)), S.TEACH.ore, S.TEACH.fish, S.TEACH.dish)), then = pace(99, 4, was("ore"), was("fish"), wasDish);
+  // (ore and wood are worked alike, so ore sits a little over wood here and comes level once the walk between veins is counted;
+  //  a rich vein is half as much again, and there are nine of them on the island)
+  ok(now.every(p => p.ore > 0.75 && p.ore < 1.4 && p.fish > 0.75 && p.fish < 1.3 && p.dish > 0.75 && p.dish < 1.3) && now[5].ore * 1.5 < 2,
+    `with no walking at all, mining, fishing and cooking keep within a quarter or so of chopping's pace at every level (at 99: ${now[5].ore.toFixed(2)}, ${now[5].fish.toFixed(2)} and ${now[5].dish.toFixed(2)} of it), and a rich vein under twice`);
+  ok(then.ore > 8 && then.fish > 1.8, `where under the rules before, the same sum came to ${then.ore.toFixed(1)} times chopping for mining and ${then.fish.toFixed(1)} for fishing`);
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");
