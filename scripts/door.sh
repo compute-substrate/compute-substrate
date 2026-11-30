@@ -209,7 +209,10 @@ if grep -q '/usr/share/caddy' /etc/caddy/Caddyfile 2>/dev/null || [ ! -s /etc/ca
 elif ! grep -q 'csd-door.caddy' /etc/caddy/Caddyfile; then
   printf '\nimport /etc/caddy/csd-door.caddy\n' >> /etc/caddy/Caddyfile
 fi
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+# (Caddy says a good deal while it checks a file, ending with "servers shutting down", which reads like
+# something going wrong. It's kept, and shown only if the file isn't right.)
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/tmp/csd-door-caddy.log 2>&1 \
+  || { cat /tmp/csd-door-caddy.log >&2; echo "Caddy won't take its configuration (above)." >&2; exit 1; }
 
 if command -v ufw >/dev/null && ufw status | grep -q active; then
   ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 17999/tcp >/dev/null
@@ -285,11 +288,31 @@ systemctl enable --now csd-door-announce.timer >/dev/null 2>&1
 systemctl start csd-door-announce.service >/dev/null 2>&1 || true
 
 ADDR="$(/usr/local/bin/csd wallet recover --privkey "$(cat "$KEY")" | awk '/^addr20:/ {print $2}')"
+
+# A door isn't answering the moment its programs start: the node takes a few seconds to open its
+# database, and on a name it hasn't served before Caddy has to fetch a certificate first. So it's
+# asked, for up to a minute and a half, and what's said at the end is what was found.
+HEIGHT=""
+if [ -z "$ONLY" ]; then
+  say "Waiting for it to answer"
+  for _ in $(seq 1 30); do
+    HEIGHT="$(curl -fsS --max-time 5 "$URL/tip" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["height"])' 2>/dev/null)" && [ -n "$HEIGHT" ] && break
+    HEIGHT=""; sleep 3
+  done
+fi
+
 say "Done. This door is $URL"
+if [ -n "$HEIGHT" ]; then echo "- It's answering, at block $HEIGHT (a new node goes on syncing for a while; the number climbs)."
+elif [ -z "$ONLY" ]; then cat <<EOF
+- It isn't answering yet from here. A first certificate can take a few minutes; try the line below
+  again shortly. If it stays that way: ports 80 and 443 have to be open (see the last line), and
+  with a domain of your own, the domain has to point at this server.
+EOF
+fi
 cat <<EOF
-- The node is syncing. Check it with:   curl -s $URL/tip
-- Its sites:                             curl -s $URL/sites
-- Its live channel:                      curl -s $URL/live
+- Check it with:                         curl -sS $URL/tip
+- Its sites:                             curl -sS $URL/sites
+- Its live channel:                      curl -sS $URL/live
 $(if [ -f /var/lib/csd/door-announce.json ]; then echo "- It has announced itself on the network."; else printf '%s\n' "- It announces itself once its key holds 0.3 CSD: send it to $ADDR" "  (or run this again with --invite <link>). See how it's going with:" "  journalctl -u csd-door-announce -n 5"; fi)
 - Sites you won't keep or serve go in /etc/csd/deny.txt (CIDs or .csd names, one per line). A door
   is a host: what it serves is yours to answer for.
