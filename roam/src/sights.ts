@@ -4,7 +4,8 @@
 // Some nights the stars fall, and most nights one or two do. Like the ships and the sky, all of it goes
 // by the clock on the wall, so whoever is on the island at that moment is watching the same whale, the
 // same stag, the same star. None of it is in the rules: nothing is gained by seeing any of it, and
-// nothing can be done to it. It's there to have been there for.
+// nothing can be done to it. It's there to have been there for. And nothing says so when it comes: no
+// line, no chime. A whale can be heard by someone near enough; the rest is for whoever happens to look.
 import * as THREE from "three";
 import * as S from "./sim";
 import { hash2, paint } from "./gfx";
@@ -129,7 +130,7 @@ function stagAt(r: Walk, t: number) {
 }
 
 type Emit = (at: THREE.Vector3, o: { n: number; colors: string[]; speed?: number; up?: number; size?: number; life?: number; gravity?: number; spread?: number; glow?: number }) => void;
-export type Told = { begin: (kind: Kind, where: string) => void; blow: (near: number) => void; song: (near: number) => void; splash: (near: number, big: boolean) => void };
+export type Told = { blow: (near: number) => void; song: (near: number) => void; splash: (near: number, big: boolean) => void };
 
 export function makeSights(scene: THREE.Scene, o: { mist: Emit; glow: Emit; told: Told }) {
   const flat = (color: THREE.ColorRepresentation, p: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, flatShading: true, ...p });
@@ -224,8 +225,8 @@ export function makeSights(scene: THREE.Scene, o: { mist: Emit; glow: Emit; told
   // where the stars fall from, on a night they fall
   const radiant = (day: number) => hash2(day, 9402) * Math.PI * 2;
 
-  // what's already been said and done this visit, so nothing is said twice
-  const said = new Set<string>(), did = { up: -1, song: -1, splash: -1, tail: -1 };
+  // what's already been done this visit, so nothing sounds twice
+  const did = { up: -1, song: -1, splash: -1, tail: -1 };
   let mote = 0;
   const near = (focus: THREE.Vector3, x: number, z: number, far: number) => Math.max(0, 1 - Math.hypot(focus.x - x, focus.z - z) / far) ** 1.5;
 
@@ -233,7 +234,6 @@ export function makeSights(scene: THREE.Scene, o: { mist: Emit; glow: Emit; told
   function update(wall: number, dt: number, sky: SkyState, eye: THREE.Vector3, focus: THREE.Vector3, you: THREE.Vector3 | null, quiet: boolean) {
     const day = Math.floor(wall / DAY), todays = sightsOf(day);
     const on = (kind: Kind) => { const s = todays.find(x => x.kind === kind); return s && wall >= s.t0 && wall < s.t0 + s.dur ? s : null; };
-    const tell = (s: Sight, where: string) => { const k = `${s.kind}${s.day}`; if (quiet || said.has(k) || wall > s.t0 + s.dur - 25) return; said.add(k); o.told.begin(s.kind, where); };
 
     // the whale
     const ws = on("whale");
@@ -244,7 +244,6 @@ export function makeSights(scene: THREE.Scene, o: { mist: Emit; glow: Emit; told
       const hx = r.to.x - r.from.x, hz = r.to.y - r.from.y, len = Math.hypot(hx, hz), fwd = how === "leap" ? Math.min(ph, 2.1) * 1.6 : Math.min(ph, 5) * 0.9;
       const x = mix(r.from.x, r.to.x, u) + hx / len * fwd, z = mix(r.from.y, r.to.y, u) + hz / len * fwd;
       whale.position.set(x, l.y, z); whale.rotation.set(-l.pitch, Math.atan2(hx, hz), l.roll); whale.visible = l.y > -4.2;
-      tell(ws, `off the ${r.side} shore`);
       const by = near(focus, x, z, 95);
       // it blows as its head comes up; the water closes over it in rings
       if (did.up !== cyc && ph > (how === "leap" ? 0.5 : 0.55) && ph < 3) {
@@ -276,7 +275,6 @@ export function makeSights(scene: THREE.Scene, o: { mist: Emit; glow: Emit; told
       neck.rotation.x = graze * 2.25 + (p.moving ? 0.12 : 0); head.rotation.x = -graze * 0.85 + 0.25; head.rotation.y = mix(about, Math.max(-1.2, Math.min(1.2, look)), wary);
       trunk.rotation.x = graze * 0.07; trunk.position.y = p.moving ? Math.abs(Math.sin(wall * 5.2)) * 0.03 : 0;
       legs.forEach((g, i) => { g.rotation.x = p.moving ? Math.sin(wall * 5.2 + [0, Math.PI, Math.PI * 0.5, Math.PI * 1.5][i]) * 0.42 : 0; });
-      tell(ss, `${r.way} of ${S.CAMP_NAMES[r.camp]}`);
       // a little light comes off it
       mote += dt; if (mote > 0.3 && shown > 0.5) { mote = 0; o.glow(V.set(p.at.x, p.at.y + 0.9, p.at.z), { n: 1, colors: ["#e6ecff", "#ffffff", "#cfe0ff"], speed: 0.12, up: 0.45, size: 0.075, life: 1.9, gravity: -0.15, spread: 1.3, glow: 1.5 + sky.night }); }
     }
@@ -290,7 +288,6 @@ export function makeSights(scene: THREE.Scene, o: { mist: Emit; glow: Emit; told
         if (k < 0 || k * 0.75 > st.dur || hash2(day * 7 + k, 9411) > 0.3 + 0.65 * Math.sin(Math.PI * k * 0.75 / st.dur)) continue;
         if (star(n, wall, eye, sky.night, st.t0 + (k + hash2(k, day + 9412)) * 0.75, 0.6 + hash2(k, day + 9413) * 0.55, from + (hash2(k, day + 9414) - 0.5) * 1.5, 0.12 + hash2(k, day + 9415) * 0.2, (hash2(k, day + 9416) - 0.5) * 0.3, 0.09 + hash2(k, day + 9417) * 0.07)) n++;
       }
-      if (sky.night > 0.5) tell(st, `low in the ${wayOf(Math.sin(from), -Math.cos(from), 4)}`);
     }
     const u = wall / DAY - day, k0 = Math.floor((u - 0.79) * DAY / 11);
     for (const k of [k0 - 1, k0]) {

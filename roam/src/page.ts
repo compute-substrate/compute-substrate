@@ -81,7 +81,6 @@ const shipClock = param.has("ship") ? shipIn(Date.now() / 1000, +(param.get("shi
 // (?sight=whale, stag or stars: the clock the island's sights go by is set on to when the next of that kind is part of the way through, for a look)
 const sightClock = param.has("sight") ? sightIn(Date.now() / 1000, param.get("sight") as SightKind, +(param.get("at") || 0.3)) : 0;
 const sights = makeSights(scene, { mist: fx.bits, glow: fx.sparks, told: {
-  begin: (kind, where) => { heard.push([kind === "whale" ? `A whale is blowing ${where}` : kind === "stag" ? `A white stag has come out of the trees, ${where}` : `Stars are falling, ${where}`, null]); audio.sight(); },
   blow: near => audio.blow(near), song: near => audio.whale(near), splash: (near, big) => audio.splash(near, big),
 } });
 const you = person(mine); scene.add(you.root);
@@ -471,8 +470,7 @@ const LORE = [
   "Brew tonics from herbs at a fire. You drink one by yourself when a fight goes badly.",
   "What travellers bring to a camp builds it up: a woodpile, a shelter, lanterns, a cabin.",
   "A camp's pennant flies the colour of whoever has built the most of it.",
-  "Now and then a whale blows off one of the shores, or a white stag walks out of the trees. Whoever is on the island then is seeing the same one.",
-  "Some nights the stars fall. Tilt your view right down to look out over the sea, and up at the sky.",
+  "Tilt your view right down to look out over the sea, and up at the sky.",
   "Bears roam the far edges of the island. Come back stronger.",
   "The pointed board on a camp's sign shows the way to the nearest water. From Heartfire it's a quiet walk.",
   "A note pinned at a fire stays there for whoever comes by.",
