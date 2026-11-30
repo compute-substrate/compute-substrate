@@ -704,7 +704,11 @@ function mossNow(ss: S.Session, p: THREE.Vector3, dt: number): boolean {
 
 // ── creatures: a model each, kept in step with the rules ──
 function syncFoes(reset = false) {
-  if (reset) { for (const f of foes.values()) scene.remove(f.root, f.bar); foes.clear(); }
+  // (a new stretch: new creatures, in new places. Where the last stretch's stood is forgotten with them: each is
+  // drawn between where it was a tick ago and where it is, and with the old places left in, the whole of a
+  // rest, when no tick comes to put it right, showed every creature part-way between some old one's place and
+  // its own: bears on the mountaintops, slimes out at sea)
+  if (reset) { for (const f of foes.values()) scene.remove(f.root, f.bar); foes.clear(); prev.clear(); }
   if (reset) mossSeen = false;
   for (const f of s!.foes) {
     if (f.kind === "troll") continue;   // (Old Mossback is drawn by himself: moss.ts)
