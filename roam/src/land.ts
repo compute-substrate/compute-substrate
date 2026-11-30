@@ -223,25 +223,97 @@ export function makeLand(scene: THREE.Scene) {
   water.position.y = 0.02; water.renderOrder = 1;
   scene.add(water);
 
-  // ── far islands on the horizon, so the sea goes somewhere ──
-  const farM: THREE.MeshBasicMaterial[] = [];
+  // ── far islands on the horizon, so the sea goes somewhere. Each is a stretch of land with a ridge of its own:
+  // a few summits of different heights with saddles between, spurs running down its flanks, shoulders that
+  // sink into the sea at either end, now and then a table-top like the ones at home. Cut in facets like the
+  // rock here and lit by the same sun, with snow on what stands highest; and all of it sunk in the haze of
+  // being so far off: the further the paler, and paler still toward the waterline. (They were cones once,
+  // a handful to an island, and from here every one of them was a pyramid.) ──
+  const FAR = { uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uNight: { value: 0 } };
+  const farU: { uSil: { value: THREE.Color }; depth: number }[] = [];
+  // (smooth noise from the island's own dice: the same far shore for everyone, every time)
+  const swell = (x: number, y: number, salt: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const p = hash2(xi + salt * 131, yi), q = hash2(xi + 1 + salt * 131, yi), r = hash2(xi + salt * 131, yi + 1), t = hash2(xi + 1 + salt * 131, yi + 1);
+    return p + (q - p) * sx + (r - p) * sy + (p - q - r + t) * sx * sy;
+  };
   for (let k = 0; k < 9; k++) {
-    const a = k / 9 * Math.PI * 2 + hash2(k, 5) * 0.5, d = 190 + hash2(k, 9) * 150, m = new THREE.MeshBasicMaterial({ fog: false });
-    const g = new THREE.Group();
-    for (let j = 0; j < 3 + Math.floor(hash2(k, 2) * 3); j++) {
-      const hgt = 14 + hash2(k, j) * 34, cone = new THREE.Mesh(new THREE.ConeGeometry(hgt * (0.9 + hash2(j, k) * 0.9), hgt, 5 + Math.floor(hash2(k * 3, j) * 3), 1), m);
-      cone.position.set((hash2(k, j * 7) - 0.5) * 70, hgt / 2 - 1.5, (hash2(j * 5, k) - 0.5) * 30); cone.rotation.y = hash2(j, k * 11) * 6; g.add(cone);
+    const a = k / 9 * Math.PI * 2 + hash2(k, 5) * 0.5, d = 190 + hash2(k, 9) * 150, depth = (d - 190) / 150;
+    // how tall its tallest summit is, and the land that carries it: never much less than four times as long as
+    // it's tall, and broad enough across that its flanks are slopes and not walls
+    const tall = 18 + hash2(k, 3) * 30, long = Math.max(tall * 3.6, 80 + hash2(k, 21) * 80), deep = Math.max(tall * 1.9, 38 + hash2(k, 22) * 22);
+    const NU = Math.max(12, Math.min(22, Math.round(long / 8))), NV = 6;
+    // its summits: where along the ridge each stands, how high, how far its slopes run to either side (a mountain's
+    // slopes, between a quarter and a half of a right angle), how they curve, and whether it's a table-top
+    const n = 2 + Math.floor(hash2(k, 2) * 3), lead = Math.floor(hash2(k, 4) * n);
+    const tops = Array.from({ length: n }, (_, i) => {
+      const h = i === lead ? tall : tall * (0.36 + hash2(k, 40 + i) * 0.4);
+      return { u: 0.22 + (i + 0.5 + (hash2(k, 30 + i) - 0.5) * 0.5) / n * 0.56, h, wl: h * (1 + hash2(k, 50 + i) * 1.3) / long, wr: h * (1 + hash2(k, 55 + i) * 1.3) / long, curve: 0.8 + hash2(k, 60 + i) * 0.5, table: hash2(k, 70 + i) < 0.2 };
+    });
+    // the line of the ridge: low land from end to end, the broad back of the mountain under its tallest summit, and
+    // each summit standing out of that
+    const ridge = (u: number) => {
+      let h = Math.max((2.5 + tall * 0.1) * Math.sin(Math.PI * u) ** 0.7 * (0.75 + 0.5 * swell(u * 5, k, 1)), tall * 0.4 * Math.exp(-(((u - tops[lead].u) / 0.3) ** 2)) * (0.85 + 0.3 * swell(u * 7, k, 5)));
+      for (const t of tops) { const x = Math.max(0, 1 - Math.abs(u - t.u) / (u < t.u ? t.wl : t.wr)); h = Math.max(h, t.h * (t.table ? Math.min(1, x * 2.2) * 0.8 : x ** t.curve)); }
+      return h * (0.94 + 0.12 * swell(u * 11, k, 2));
+    };
+    // where its facets' corners fall along it: evenly, pulled about a little, and one of them on each summit so
+    // none has its top cut off
+    const cols = Array.from({ length: NU + 1 }, (_, i) => ({ u: (i + (i === 0 || i === NU ? 0 : (hash2(i * 7 + k, 13) - 0.5) * 0.6)) / NU, pin: i === 0 || i === NU }));
+    for (const t of tops) { let best = -1; for (let i = 1; i < NU; i++) if (!cols[i].pin && (best < 0 || Math.abs(cols[i].u - t.u) < Math.abs(cols[best].u - t.u))) best = i; if (best > 0) { cols[best].u = t.u; cols[best].pin = true; } }
+    cols.sort((x, y) => x.u - y.u);
+    // (and none so close to the next that the two make a sliver)
+    for (let pass = 0; pass < 3; pass++) for (let i = 1; i < NU; i++) { const gap = 0.4 / NU; if (!cols[i].pin) cols[i].u = Math.max(cols[i - 1].u + gap, Math.min(cols[i + 1].u - gap, cols[i].u)); }
+    const us = cols.map(c => c.u);
+    const at = (i: number, j: number): [number, number, number] => {
+      const edge = i === 0 || j === 0 || i === NU || j === NV, u = us[i], side = j - NV / 2;
+      // across it: the crest wanders from side to side, and the land falls away from it to the sea on both, in
+      // ribs and gullies (the middle row of corners is the crest itself, so the skyline is the ridge's own line)
+      const mid = 0.5 + (swell(u * 3, k, 3) - 0.5) * 0.3, t = Math.min(1, Math.abs(side) / (NV / 2) + (edge || !side ? 0 : (hash2(i * 11, j * 5 + k) - 0.5) * 0.16));
+      const rib = 1 + (hash2(i * 3 + k, 77 + (side < 0 ? 0 : 1)) - 0.5) * 0.45 * 4 * t * (1 - t), fall = Math.max(0, 1 - t ** 1.15) * rib * (0.94 + 0.12 * hash2(i + k * 5, j * 9)), ends = ease(0, 0.2, u) * ease(1, 0.8, u);
+      return [(u - 0.5) * long, edge ? -2.5 : ridge(u) * fall * ends - (1 - fall * ends), ((side < 0 ? mid * (1 - t) : mid + (1 - mid) * t) - 0.5) * deep];
+    };
+    const pos: number[] = [];
+    for (let i = 0; i < NU; i++) for (let j = 0; j < NV; j++) {
+      const p00 = at(i, j), p10 = at(i + 1, j), p01 = at(i, j + 1), p11 = at(i + 1, j + 1);
+      // (the square cut one way or the other, as the dice say)
+      if (hash2(i + k * 17, j) < 0.5) pos.push(...p00, ...p01, ...p10, ...p10, ...p01, ...p11); else pos.push(...p00, ...p01, ...p11, ...p00, ...p11, ...p10);
     }
-    g.position.set(Math.cos(a) * d, 0, Math.sin(a) * d); g.userData.depth = (d - 190) / 150;
-    farM.push(m); scene.add(g); g.userData.m = m;
-    m.userData.depth = g.userData.depth;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+    const U = { ...FAR, uSil: { value: new THREE.Color() }, uHaze: { value: 0.18 + depth * 0.3 }, uSnowAt: { value: 24 + hash2(k, 90) * 5 } };
+    const far = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+      uniforms: U, fog: false,
+      vertexShader: /* glsl */`varying vec3 vN; varying float vY;
+        void main() { vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: /* glsl */`uniform vec3 uSun, uSunCol, uHorizon, uSil; uniform float uNight, uHaze, uSnowAt; varying vec3 vN; varying float vY;
+        void main() {
+          vec3 n = normalize(vN); float lit = max(dot(n, uSun), 0.0);
+          // the rock: its own dim colour, a shade darker on faces turned from the sky, and the sun's on those that face it
+          vec3 col = uSil * (0.78 + 0.1 * n.y) + uSunCol * lit * 0.14;
+          // snow, on what's high and not too steep to hold it
+          // (the line it stops at is each facet's own, a little higher or lower by the way the facet faces, so it steps
+          // from one to the next and isn't ruled straight across the mountain)
+          float snow = smoothstep(uSnowAt, uSnowAt + 3.0, vY + dot(n.xz, vec2(5.0, 4.0))) * smoothstep(0.12, 0.5, n.y);
+          col = mix(col, mix(uHorizon, vec3(1.0), 0.5) * (1.0 - uNight * 0.86) * (0.78 + 0.22 * n.y) + uSunCol * lit * 0.2, snow * 0.55);
+          // the haze of the distance, thickest where the land meets the sea
+          col = mix(col, uHorizon, clamp(uHaze + (1.0 - smoothstep(0.0, 16.0, vY)) * 0.17, 0.0, 0.94));
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }));
+    // (laid broadside to the island, more or less, so it's the ridge that's seen and not its end)
+    far.position.set(Math.cos(a) * d, 0, Math.sin(a) * d); far.rotation.y = -a - Math.PI / 2 + (hash2(k, 23) - 0.5) * 0.9;
+    far.matrixAutoUpdate = false; far.updateMatrix();
+    farU.push({ uSil: U.uSil, depth }); scene.add(far);
   }
 
   const tmp = new THREE.Color();
   function update(sky: SkyState) {
     WU.uSun.value.copy(sky.lightDir); WU.uSunCol.value.copy(sky.light).multiplyScalar(Math.min(1, sky.li / 2.4)); WU.uSky.value.copy(sky.zenith); WU.uHorizon.value.copy(sky.horizon); WU.uNight.value = sky.night;
-    // silhouettes: nearer ones darker, all sinking toward the horizon's colour
-    for (const m of farM) m.color.copy(tmp.copy(sky.horizon).lerp(sky.zenith, 0.35)).multiplyScalar(0.62 + m.userData.depth * 0.25).lerp(sky.horizon, 0.25 + m.userData.depth * 0.3);
+    // the far islands: nearer ones darker, all sinking toward the horizon's colour; and the same light on them as here
+    FAR.uSun.value.copy(sky.lightDir); FAR.uSunCol.value.copy(WU.uSunCol.value); FAR.uHorizon.value.copy(sky.horizon); FAR.uNight.value = sky.night;
+    for (const f of farU) f.uSil.value.copy(tmp.copy(sky.horizon).lerp(sky.zenith, 0.35)).multiplyScalar(0.62 + f.depth * 0.25);
   }
   return { terrain, water, update };
 }
