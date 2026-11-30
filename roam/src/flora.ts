@@ -271,7 +271,9 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     });
   }
   const q = new THREE.Quaternion(), ax = new THREE.Vector3(), mm = new THREE.Matrix4();
-  function update(t: number, s: S.Session | null) {
+  function update(t: number, s: S.Session | null, night = 0) {
+    // (the rings where fish rise are drawn without light on them: by night they're let fade to what the moon would show)
+    ringM.color.setRGB(1 - 0.74 * night, 1 - 0.68 * night, 1 - 0.56 * night);
     if (s) { treeState(s); herbState(s); veinState(s); }
     spotState(t, s);
     bloomM.emissiveIntensity = 1.5 + Math.sin(t * 2.2) * 0.5;

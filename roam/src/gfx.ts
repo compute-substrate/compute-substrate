@@ -7,6 +7,9 @@
 //   detail  a little grain in its colour, so flat ground isn't flat
 //   up      lit as if it faced the sky whichever way it's turned (thin leaves seen from both sides)
 //   snow    whitens in winter (by how much)
+//   faces   goes by which way each face is turned (for ground made of faces with corners of their own): on
+//           a steep one the grain is left off, and a cloud's shadow falls on the whole face or none of it
+//           (drawn across a cliff the way it's drawn across a meadow, both smear down it in streaks)
 import * as THREE from "three";
 
 export const G = {
@@ -21,12 +24,12 @@ export const NOISE = /* glsl */`
   float rCloud(vec2 p, float t){ p = p * 0.03 + t * vec2(0.011, 0.006);
     float n = rNoise(p) * 0.58 + rNoise(p * 2.1 + 7.0) * 0.3 + rNoise(p * 4.3) * 0.12; return smoothstep(0.5, 0.72, n); }
 `;
-export type Tricks = { wind?: number; bend?: boolean; clouds?: boolean; see?: boolean; detail?: boolean; up?: boolean; snow?: number };
+export type Tricks = { wind?: number; bend?: boolean; clouds?: boolean; see?: boolean; detail?: boolean; up?: boolean; snow?: number; faces?: boolean };
 export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
   m.customProgramCacheKey = () => `roam:${JSON.stringify(o)}`;
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, { uTime: G.time, uPlayer: G.player, uCloud: G.cloud, uSeeAt: G.seeAt, uSeeDepth: G.seeDepth, uSeeR: G.seeR, uSnow: G.snow });
-    sh.vertexShader = "uniform float uTime; uniform vec3 uPlayer; varying vec3 vWPos;\n" + sh.vertexShader.replace("#include <project_vertex>", /* glsl */`
+    sh.vertexShader = "uniform float uTime; uniform vec3 uPlayer; varying vec3 vWPos;\n" + (o.faces ? "flat varying vec3 vFaceAt;\n" : "") + sh.vertexShader.replace("#include <project_vertex>", /* glsl */`
       vec4 rW = vec4(transformed, 1.0);
       vec3 rO = vec3(0.0);
       #ifdef USE_INSTANCING
@@ -43,9 +46,10 @@ export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
         float rP = smoothstep(1.0, 0.1, rD) * rH * 2.4 * step(abs(rW.y - uPlayer.y), 1.5);
         rW.xz += rA / max(rD, 0.0001) * rP; rW.y -= rP * 0.55;` : ""}
       vWPos = rW.xyz;
+      ${o.faces ? "vFaceAt = rW.xyz;" : ""}
       vec4 mvPosition = viewMatrix * rW;
       gl_Position = projectionMatrix * mvPosition;`);
-    let f = "uniform float uTime, uCloud, uSeeDepth, uSeeR, uSnow; uniform vec2 uSeeAt; varying vec3 vWPos;\n" + NOISE + sh.fragmentShader;
+    let f = "uniform float uTime, uCloud, uSeeDepth, uSeeR, uSnow; uniform vec2 uSeeAt; varying vec3 vWPos;\n" + (o.faces ? "flat varying vec3 vFaceAt;\n" : "") + NOISE + sh.fragmentShader;
     if (o.see) f = f.replace("#include <clipping_planes_fragment>", /* glsl */`#include <clipping_planes_fragment>
       float seeD = length(gl_FragCoord.xy - uSeeAt);
       if (seeD < uSeeR && vViewPosition.z < uSeeDepth - 0.6) {
@@ -54,12 +58,15 @@ export function enhance<T extends THREE.Material>(m: T, o: Tricks = {}): T {
         if (open > 0.8 || (open > 0.3 && cell < 0.5)) discard;
       }`);
     if (o.detail) f = f.replace("#include <color_fragment>", /* glsl */`#include <color_fragment>
-      diffuseColor.rgb *= 0.9 + 0.14 * rNoise(vWPos.xz * 2.7) + 0.08 * rNoise(vWPos.xz * 0.45 + 3.0);`);
+      diffuseColor.rgb *= ${o.faces ? "mix(1.0, " : "("}0.9 + 0.14 * rNoise(vWPos.xz * 2.7) + 0.08 * rNoise(vWPos.xz * 0.45 + 3.0)${o.faces ? ", rLevel)" : ")"};`);
     if (o.snow) f = f.replace("#include <color_fragment>", /* glsl */`#include <color_fragment>
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.98) * (0.94 + 0.06 * rNoise(vWPos.xz * 1.7)), uSnow * ${o.snow.toFixed(2)});`);
     if (o.up) f = f.replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);");
-    if (o.clouds) f = f.replace("#include <opaque_fragment>", /* glsl */`outgoingLight *= mix(1.0, 0.6, rCloud(vWPos.xz, uTime) * uCloud);
+    if (o.clouds) f = f.replace("#include <opaque_fragment>", /* glsl */`outgoingLight *= mix(1.0, 0.6, ${o.faces ? "mix(rCloud(vFaceAt.xz, uTime), rCloud(vWPos.xz, uTime), rLevel)" : "rCloud(vWPos.xz, uTime)"} * uCloud);
       #include <opaque_fragment>`);
+    // (how level this face lies: 1 for ground you could stand on, 0 for a cliff. Worked out from the face itself, before anything's coloured)
+    if (o.faces) f = f.replace("#include <color_fragment>", /* glsl */`float rLevel = smoothstep(0.5, 0.85, abs(normalize(cross(dFdx(vWPos), dFdy(vWPos))).y));
+      #include <color_fragment>`);
     sh.fragmentShader = f;
   };
   return m;

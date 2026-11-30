@@ -1108,7 +1108,7 @@ function frame(now: number) {
   for (let i = later.length - 1; i >= 0; i--) if (clock >= later[i].at) { later[i].run(); later.splice(i, 1); }
   const st = sky.update(cam.at, Date.now(), forceTod);
   renderer.toneMappingExposure = st.exposure;
-  land.update(st); flora.update(clock, s); life.update(clock, st, cam.at); snowfall(clock, cam.at); ships.update(Date.now() / 1000 + shipClock, st);
+  land.update(st); flora.update(clock, s, st.night); life.update(clock, st, cam.at); snowfall(clock, cam.at); ships.update(Date.now() / 1000 + shipClock, st);
   sights.update(Date.now() / 1000 + sightClock, dt, st, camera.position, cam.at, s && !dead ? youAt(alpha) : null, !playing || loadingOn);
   const fireDist = camps.update(clock, st.night, cam.at);
   if (s) {

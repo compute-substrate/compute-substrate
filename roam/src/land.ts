@@ -1,6 +1,6 @@
 // The land and the sea. The land is shaped from the same heights and wetness the rules made the island
 // from, so shores, hills and woods are where the rules say they are; everything else is paint: sand
-// that darkens where it's wet, worn earth round the fires, banded rock, snow on the peaks, shade under
+// that darkens where it's wet, worn earth round the fires, rock in facets, snow on the peaks, shade under
 // the trees. The sea is deep or shallow by how far the land is below it, with foam rolling in.
 import * as THREE from "three";
 import * as S from "./sim";
@@ -77,8 +77,15 @@ export function makeLand(scene: THREE.Scene) {
   const w = S.theWorld();
   // ── the ground ──
   // (drawn RIM tiles past the map all round: see groundAt)
-  const SEG = 2, land = new THREE.PlaneGeometry(W + RIM * 2, H + RIM * 2, (W + RIM * 2) * SEG, (H + RIM * 2) * SEG); land.rotateX(-Math.PI / 2);
-  const pos = land.attributes.position as THREE.BufferAttribute, col = new Float32Array(pos.count * 3);
+  // Corners every half tile, as a grid; then each square of it cut in two, every triangle with corners of
+  // its own, so a face can be one flat tone. Grass, sand and earth are painted corner by corner and run
+  // softly into each other, as they always did. Rock isn't: there each corner is nudged to one side
+  // (and where nobody can ever stand, up or down a little too), each square is cut whichever way follows
+  // the stone, and each face gets a tone to itself, so a mountain is a heap of facets, no two alike,
+  // and not a net laid over a slope.
+  const SEG = 2, NXV = (W + RIM * 2) * SEG + 1, NZV = (H + RIM * 2) * SEG + 1, count = NXV * NZV;
+  const hAt = (x: number, z: number) => beyond(x, z).d > 0 ? groundAt(x, z) : heightAt(x, z);
+  const px = new Float32Array(count), py = new Float32Array(count), pz = new Float32Array(count), col = new Float32Array(count * 3), rk = new Float32Array(count);
   const C = {
     sand: new THREE.Color("#e2cb93"), wetSand: new THREE.Color("#a8946a"), bed: new THREE.Color("#3f6468"), grass: new THREE.Color("#73a747"), grassL: new THREE.Color("#a3c458"),
     forest: new THREE.Color("#3d6e3c"), earth: new THREE.Color("#8a6a45"), rock: new THREE.Color("#9a938a"), rockD: new THREE.Color("#5e5852"), rockW: new THREE.Color("#b3a48f"), snow: new THREE.Color("#f4f6fa"),
@@ -92,39 +99,65 @@ export function makeLand(scene: THREE.Scene) {
       shadeGrid[y * NX + x] = Math.max(shadeGrid[y * NX + x], Math.max(0, 1 - Math.hypot(i, j) / (r + 0.5)));
     }
   }
-  const c = new THREE.Color(), tmpC = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i), out = beyond(x, z), h = out.d > 0 ? groundAt(x, z) : heightAt(x, z);
-    pos.setY(i, h);
-    const wet = wetAt(x, z), n = hash2(Math.round(x * 4), Math.round(z * 4)), n2 = hash2(Math.round(x * 0.7), Math.round(z * 0.7));
+  // can anyone ever stand by this corner? (not if every tile round it is rock, or it's out on the rock past the map)
+  const stony = (x: number, z: number) => { const fx = x + W / 2, fz = z + H / 2; return fx < 0 || fz < 0 || fx >= W || fz >= H ? beyond(x, z).rock > 0.5 : w.tiles[Math.floor(fz) * W + Math.floor(fx)] === S.T.Rock; };
+  const c = new THREE.Color();
+  for (let iz = 0; iz < NZV; iz++) for (let ix = 0; ix < NXV; ix++) {
+    const i = iz * NXV + ix;
+    let x = ix / SEG - W / 2 - RIM, z = iz / SEG - H / 2 - RIM, h = hAt(x, z);
+    // how much this is rock: by how high it is, how steep, and (past the map's edge) by where the bare stone begins
+    const gx = (hAt(x + 0.3, z) - hAt(x - 0.3, z)) / 0.6, gz = (hAt(x, z + 0.3) - hAt(x, z - 0.3)) / 0.6, steep = 1 - 1 / Math.sqrt(1 + gx * gx + gz * gz);
+    const out0 = beyond(x, z), past = out0.d > 0 && h > -0.3 ? out0.rock * ease(fringe(out0.bx, out0.bz) - 0.3, fringe(out0.bx, out0.bz) + 0.35, out0.d) * ease(-0.3, 0.2, h) : 0;
+    const rocky = Math.max(ease(3.9, 4.7, h), h > 0.6 ? Math.min(1, Math.max(0, (steep - 0.22) * 3.2)) : 0, past), edge = ix === 0 || iz === 0 || ix === NXV - 1 || iz === NZV - 1;
+    if (rocky > 0 && !edge) {
+      x += (hash2(ix * 3 + 11, iz * 7 + 5) - 0.5) * 0.42 * rocky; z += (hash2(ix * 5 + 3, iz * 3 + 17) - 0.5) * 0.42 * rocky; h = hAt(x, z);
+      if ([-0.3, 0.3].every(dx => [-0.3, 0.3].every(dz => stony(x + dx, z + dz)))) h += (hash2(ix * 13 + 1, iz * 11 + 9) - 0.5) * 0.46 * rocky;
+    }
+    px[i] = x; py[i] = h; pz[i] = z; rk[i] = rocky;
+    const out = beyond(x, z), wet = wetAt(x, z), n = hash2(Math.round(x * 4), Math.round(z * 4)), n2 = hash2(Math.round(x * 0.7), Math.round(z * 0.7));
     if (h < -0.15) c.copy(C.bed).lerp(C.wetSand, Math.max(0, 1 + h / 1.2) * 0.7);
     else if (h < 0.42) c.copy(C.wetSand).lerp(C.sand, Math.min(1, Math.max(0, (h + 0.08) / 0.3)));
-    else if (h > 4.2) {
-      // rock in bands, then snow on the highest ground
-      c.copy(C.rockD).lerp(Math.sin(h * 3.1) > 0.2 ? C.rockW : C.rock, 0.35 + n * 0.5);
-      if (h > 9.4) c.lerp(C.snow, Math.min(1, (h - 9.4) / 1.6));
-    } else {
+    else if (h > 4.2) c.copy(C.rockD).lerp(C.rock, 0.6);
+    else {
       c.copy(C.grass).lerp(C.grassL, n2 * 0.65).lerp(C.forest, Math.max(0, Math.min(1, (wet - 122) / 36)));
       if (h < 0.75) c.lerp(C.sand, (0.75 - h) / 0.33 * 0.7);
     }
     const camp = w.camps.reduce((m, cp) => Math.min(m, Math.hypot(x - (cp.x + 0.5 - W / 2), z - (cp.y + 0.5 - H / 2))), 99);
     if (camp < 2.6 && h > 0.4) c.lerp(C.earth, Math.min(1, (2.6 - camp) / 1.3) * 0.85);
-    // past the map's edge, where it's rock: bare stone, coming in over the first half tile
-    if (out.d > 0 && h > -0.3) c.lerp(tmpC.copy(C.rockD).lerp(Math.sin(h * 3.1) > 0.2 ? C.rockW : C.rock, 0.35 + n * 0.5), out.rock * ease(fringe(out.bx, out.bz) - 0.3, fringe(out.bx, out.bz) + 0.35, out.d) * ease(-0.3, 0.2, h));
     const sx = Math.round((x + W / 2) * SEG), sz = Math.round((z + H / 2) * SEG);
-    if (out.d <= 0) c.multiplyScalar(1 - shadeGrid[sz * NX + sx] * 0.3);
+    if (out.d <= 0 && sx >= 0 && sz >= 0 && sx < NX && sz <= H * SEG) c.multiplyScalar(1 - shadeGrid[sz * NX + sx] * 0.3);
     c.offsetHSL(0, 0, (n - 0.5) * 0.05);
     col.set([c.r, c.g, c.b], i * 3);
   }
-  land.setAttribute("color", new THREE.BufferAttribute(col, 3));
-  land.computeVertexNormals();
-  // anything steep is bare rock, whatever grows around it
-  const nor = land.attributes.normal as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const steep = 1 - nor.getY(i), h = pos.getY(i);
-    if (steep > 0.22 && h > 0.6 && h < 9.4) { c.fromArray(col, i * 3).lerp(Math.sin(h * 3.1) > 0.2 ? C.rockW : C.rockD, Math.min(1, (steep - 0.22) * 3.2)); col.set([c.r, c.g, c.b], i * 3); }
+  // the faces. A stone's tone: its band (rock lies in layers, by height, and the layers aren't quite level),
+  // lighter or darker by the face, and white with snow on the highest ground, the snow line ragged
+  const tris = (NXV - 1) * (NZV - 1) * 2, P = new Float32Array(tris * 9), K = new Float32Array(tris * 9), tone = new THREE.Color();
+  let o = 0;
+  const face = (i: number, j: number, k: number, id: number) => {
+    const r = (rk[i] + rk[j] + rk[k]) / 3, t = Math.min(1, r * 1.6);
+    if (t > 0) {
+      const fh = (py[i] + py[j] + py[k]) / 3, f1 = hash2(id, 7919), f2 = hash2(id, 104729);
+      tone.copy(C.rockD).lerp(Math.sin(fh * 3.1 + (f1 - 0.5) * 0.7) > 0.2 ? C.rockW : C.rock, 0.34 + f1 * 0.4).multiplyScalar(0.92 + 0.16 * f2);
+      tone.lerp(C.snow, Math.max(0, Math.min(1, (fh - 9.2 + (f2 - 0.5) * 0.9) / 1.3)));
+    }
+    for (const v of [i, j, k]) {
+      P[o] = px[v]; P[o + 1] = py[v]; P[o + 2] = pz[v];
+      if (t > 0) { c.fromArray(col, v * 3).lerp(tone, t); K[o] = c.r; K[o + 1] = c.g; K[o + 2] = c.b; } else { K[o] = col[v * 3]; K[o + 1] = col[v * 3 + 1]; K[o + 2] = col[v * 3 + 2]; }
+      o += 3;
+    }
+  };
+  for (let iz = 0; iz < NZV - 1; iz++) for (let ix = 0; ix < NXV - 1; ix++) {
+    const a = iz * NXV + ix, b = a + NXV, cc = b + 1, d = a + 1, id = (iz * (NXV - 1) + ix) * 2;
+    // (cut along whichever of its two diagonals runs more nearly level: that's the one that follows a ledge or a ridge.
+    // Ground that isn't rock is cut the one way it always was)
+    const rockHere = rk[a] + rk[b] + rk[cc] + rk[d] > 0.05, bd = Math.abs(py[b] - py[d]), ac = Math.abs(py[a] - py[cc]);
+    if (!rockHere || bd < ac - 0.04 || (Math.abs(bd - ac) <= 0.04 && hash2(id, 31) < 0.5)) { face(a, b, d, id); face(b, cc, d, id + 1); }
+    else { face(a, b, cc, id); face(a, cc, d, id + 1); }
   }
-  const terrain = new THREE.Mesh(land, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: true }), { clouds: true, detail: true, snow: 0.86 }));
+  const land = new THREE.BufferGeometry();
+  land.setAttribute("position", new THREE.BufferAttribute(P, 3)); land.setAttribute("color", new THREE.BufferAttribute(K, 3));
+  land.computeVertexNormals();
+  const terrain = new THREE.Mesh(land, enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: true }), { clouds: true, detail: true, snow: 0.86, faces: true }));
   terrain.receiveShadow = true; terrain.name = "land";
   scene.add(terrain);
 
@@ -176,7 +209,8 @@ export function makeLand(scene: THREE.Scene) {
         float edge = smoothstep(0.22, 0.0, depth);
         float roll = smoothstep(0.75, 0.0, depth) * smoothstep(0.55, 0.95, sin(depth * 16.0 + uTime * 1.6 + rNoise(p * 0.8) * 5.0) * 0.5 + 0.5);
         float foam = clamp(edge + roll * 0.75, 0.0, 1.0) * (0.75 + 0.25 * rNoise(p * 7.0 + uTime));
-        col = mix(col, vec3(0.96, 0.98, 0.97) * (0.35 + 0.65 * day), foam * 0.85);
+        // (by night it's what the moon shows of it: a faint pale line, not a lit one)
+        col = mix(col, mix(vec3(0.96, 0.98, 0.97), vec3(0.11, 0.14, 0.2), uNight), foam * mix(0.85, 0.7, uNight));
         float a = mix(0.5, 0.94, smoothstep(0.0, 1.1, depth)) + foam * 0.35;
         // (deep water hides whatever is under it altogether: else the open sea, with nothing drawn beneath, shows paler than a bay)
         a = mix(a, 1.0, smoothstep(1.5, 2.5, depth));
