@@ -230,7 +230,7 @@ export function makeLand(scene: THREE.Scene) {
   // being so far off: the further the paler, and paler still toward the waterline. (They were cones once,
   // a handful to an island, and from here every one of them was a pyramid.) ──
   const FAR = { uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uNight: { value: 0 } };
-  const farU: { uSil: { value: THREE.Color }; depth: number }[] = [];
+  const farU: { uSil: { value: THREE.Color }; uSnowAt: { value: number }; snowAt: number; depth: number }[] = [];
   // (smooth noise from the island's own dice: the same far shore for everyone, every time)
   const swell = (x: number, y: number, salt: number) => {
     const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
@@ -305,7 +305,7 @@ export function makeLand(scene: THREE.Scene) {
     // (laid broadside to the island, more or less, so it's the ridge that's seen and not its end)
     far.position.set(Math.cos(a) * d, 0, Math.sin(a) * d); far.rotation.y = -a - Math.PI / 2 + (hash2(k, 23) - 0.5) * 0.9;
     far.matrixAutoUpdate = false; far.updateMatrix();
-    farU.push({ uSil: U.uSil, depth }); scene.add(far);
+    farU.push({ uSil: U.uSil, uSnowAt: U.uSnowAt, snowAt: U.uSnowAt.value, depth }); scene.add(far);
   }
 
   const tmp = new THREE.Color();
@@ -313,7 +313,8 @@ export function makeLand(scene: THREE.Scene) {
     WU.uSun.value.copy(sky.lightDir); WU.uSunCol.value.copy(sky.light).multiplyScalar(Math.min(1, sky.li / 2.4)); WU.uSky.value.copy(sky.zenith); WU.uHorizon.value.copy(sky.horizon); WU.uNight.value = sky.night;
     // the far islands: nearer ones darker, all sinking toward the horizon's colour; and the same light on them as here
     FAR.uSun.value.copy(sky.lightDir); FAR.uSunCol.value.copy(WU.uSunCol.value); FAR.uHorizon.value.copy(sky.horizon); FAR.uNight.value = sky.night;
-    for (const f of farU) f.uSil.value.copy(tmp.copy(sky.horizon).lerp(sky.zenith, 0.35)).multiplyScalar(0.62 + f.depth * 0.25);
+    // (and in winter the snow on them comes down to the sea, as it does here)
+    for (const f of farU) { f.uSil.value.copy(tmp.copy(sky.horizon).lerp(sky.zenith, 0.35)).multiplyScalar(0.62 + f.depth * 0.25); f.uSnowAt.value = f.snowAt + (1.5 - f.snowAt) * G.snow.value; }
   }
   return { terrain, water, update };
 }
