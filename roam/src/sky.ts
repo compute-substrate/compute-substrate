@@ -45,9 +45,13 @@ export function makeSky(scene: THREE.Scene, shadows: number) {
         // (stars and clouds are only above the horizon; below it the sums are done as if on it, since
         // further down they'd divide by nothing, and what that gives isn't a number)
         float hy = max(d.y, 0.0);
-        vec2 sp = d.xz / (hy + 0.4) * 46.0; float sr = rHash(floor(sp));
-        float star = step(0.982, sr) * smoothstep(0.42, 0.0, length(fract(sp) - 0.5)) * (0.55 + 0.45 * sin(uTime * 2.3 + sr * 60.0));
-        c += vec3(0.9, 0.95, 1.0) * star * uNight * smoothstep(0.02, 0.3, d.y) * 2.2;
+        // (each star is its own: where it sits in its patch of sky, how big and how bright, and when it
+        // twinkles. Most are small and faint, a few are not, and no two keep time)
+        vec2 sp = d.xz / (hy + 0.4) * 46.0, sc = floor(sp); float sr = rHash(sc), s1 = rHash(sc + 19.19), s2 = rHash(sc + 47.31);
+        vec2 sat = 0.25 + 0.5 * vec2(rHash(sc + 3.7), rHash(sc + 8.3));
+        float sbig = 0.085 + 0.15 * s1 * s1;
+        float star = step(0.96, sr) * smoothstep(sbig, sbig * 0.3, length(fract(sp) - sat)) * (0.4 + 1.1 * s1 * s1) * (0.74 + 0.26 * sin(uTime * (0.6 + 1.9 * s2) + s2 * 61.0));
+        c += vec3(0.9, 0.95, 1.0) * star * uNight * smoothstep(0.02, 0.3, d.y) * 2.6;
         vec2 cp = d.xz / (hy + 0.22) * 1.5 + uTime * vec2(0.007, 0.0035);
         float cover = fbm(cp);
         float cl = smoothstep(0.5, 0.78, cover) * smoothstep(0.03, 0.22, d.y);
