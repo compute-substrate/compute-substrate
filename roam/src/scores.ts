@@ -11,6 +11,7 @@ import { nameOf, chose, loadNames } from "../../games/names";
 import { friendlyName } from "../../kit/src/index";
 import { masteryOf } from "./capes";
 import { raresOf } from "./goals";
+import type { Sitter } from "./figure";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c]);
@@ -23,20 +24,35 @@ const given = (t: Traveller) => t.you.gave.reduce((a, b) => a + b, 0);
 const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined }), roam = makeNet(net, "0x" + "0".repeat(40));
 let isle: Island | null = null, whole = false;
 
+// Someone as the island draws them, stood beside what's written about them (figure.ts). It's fetched
+// when someone's page is first opened and not before; and if it can't be had, or this browser can't
+// draw it, the page is what it was without it.
+const FIGURE = () => new URL("./figure.js", import.meta.url).href;   // (beside this file, wherever that is; worked out when it's wanted, so it isn't built in)
+let stand: Promise<{ show: (who: Sitter) => void; stop: () => void } | null> | null = null, standing = "";
+function pose(t: Traveller | undefined) {
+  if (!t) { standing = ""; stand?.then(p => p?.stop()); return; }
+  const who: Sitter = { addr: t.addr, gear: t.you.gear, hat: t.you.hat, xp: t.you.xp, rare: t.you.rare ?? 0, look: t.look };
+  const key = [who.addr, who.gear.join(""), who.hat, who.xp.map(x => +(S.levelOf(x) >= 99)).join(""), who.rare, who.look ?? ""].join(" ");
+  if (key === standing) return; standing = key;
+  $("figure").setAttribute("aria-label", `${pretty(t.addr)}, as the island draws them`);
+  stand ??= (import(FIGURE()) as Promise<typeof import("./figure")>).then(m => m.portrait($("figure") as HTMLCanvasElement)).catch(() => null);
+  stand.then(p => { $("portrait").hidden = !p; if (p && standing === key) p.show(who); });
+}
+
 // someone's own page (at #p-their-name): everything about them the island knows
 // (found by the name they chose or by their two words, so a link made before they chose still works)
 const slugOf = (name: string) => `p-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 const slug = (a: string) => slugOf(pretty(a));
 function one(list: Traveller[]) {
   const h = location.hash.slice(1).toLowerCase(), t = list.find(x => slug(x.addr) === h) ?? list.find(x => slugOf(friendlyName(x.addr)) === h), el = $("one");
-  $("all").hidden = !!t; el.hidden = !t; document.title = t ? `${pretty(t.addr)} on Fathom` : "Fathom hiscores"; if (!t) return;
+  $("all").hidden = !!t; el.hidden = !t; document.title = t ? `${pretty(t.addr)} on Fathom` : "Fathom hiscores"; pose(t); if (!t) return;
   const rank = list.indexOf(t) + 1, kit = [...S.GEAR.map((g, k) => g.steps[t.you.gear[k]]), t.you.hat ? `Winter hat of ${t.you.hat}` : "", masteryOf(t.you.xp)?.name ?? "", ...raresOf(t.you.rare ?? 0, t.nth)].filter(Boolean);
   const firsts = whole ? firstsOf(t.addr, isle!.memory) : [];
   const notes = isle!.notes.filter(n => n.by === t.addr && !n.pending), gave = t.you.gave.map((n, c) => n ? `${S.CAMP_NAMES[c]} ${n.toLocaleString("en")}` : "").filter(Boolean);
-  el.innerHTML = `<a class="back" href="#">All travellers</a><h2><i style="background:${colour(t.addr)}"></i>${esc(pretty(t.addr))}</h2>
+  $("about").innerHTML = `<h2><i style="background:${colour(t.addr)}"></i>${esc(pretty(t.addr))}</h2>
     <div class="facts"><span>Rank <b>${rank}</b></span><span>Total <b>${totalLevel(t.you)}</b></span><span>Days <b>${t.days}</b></span><span>${S.CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</span></div>
-    <div class="skills">${S.SKILLS.map((name, i) => { const xp = t.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1)); return `<div class="skill"><span>${name}</span><b>${l}</b><div class="meter"><i style="width:${l >= 99 ? 100 : (xp - a) / (b - a) * 100}%"></i></div><small>${xp.toLocaleString("en")} xp${l >= 99 ? "" : `, ${(b - xp).toLocaleString("en")} to level ${l + 1}`}</small></div>`; }).join("")}</div>
     <h3>Carries</h3><p>${esc(kit.join(", "))}</p>
+    <div class="skills">${S.SKILLS.map((name, i) => { const xp = t.you.xp[i], l = S.levelOf(xp), a = S.xpFor(l), b = S.xpFor(Math.min(99, l + 1)); return `<div class="skill"><span>${name}</span><b>${l}</b><div class="meter"><i style="width:${l >= 99 ? 100 : (xp - a) / (b - a) * 100}%"></i></div><small>${xp.toLocaleString("en")} xp${l >= 99 ? "" : `, ${(b - xp).toLocaleString("en")} to level ${l + 1}`}</small></div>`; }).join("")}</div>
     ${firsts.length ? `<h3>On the standing stones</h3><p>${firsts.map(f => `First to ${esc(f.to)}<small> ${new Date(f.time * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}</small>`).join("<br>")}</p>` : ""}
     ${gave.length ? `<h3>Helped build</h3><p>${esc(gave.join(", "))}</p>` : ""}
     ${notes.length ? `<h3>Notes</h3>${notes.map(n => `<blockquote>${esc(n.text)}<small>${S.CAMP_NAMES[n.camp]}, ${ago(n.time)}</small></blockquote>`).join("")}` : ""}`;

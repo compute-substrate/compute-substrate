@@ -8,6 +8,8 @@ await build({ entryPoints: ["src/page.ts"], bundle: true, format: "esm", minify:
 await build({ entryPoints: ["src/checker.ts"], bundle: true, format: "iife", minify: true, target: "es2022", outdir: "out", entryNames: "checker", logLevel: "warning" });
 // the hiscores, as a page of their own (with their own copy of the helper)
 await build({ entryPoints: ["src/scores.ts"], bundle: true, format: "esm", minify: true, target: "es2022", outfile: "out/hiscores/page.js", nodePaths: ["./node_modules", "../app/resolver/node_modules", "../kit/node_modules"], logLevel: "warning" });
+// (and the figure that stands on someone's own page there: fetched only when one is opened)
+await build({ entryPoints: ["src/figure.ts"], bundle: true, format: "esm", minify: true, target: "es2022", outfile: "out/hiscores/figure.js", nodePaths: ["./node_modules", "../app/resolver/node_modules", "../kit/node_modules"], logLevel: "warning" });
 cpSync("hiscores.html", "out/hiscores/index.html"); cpSync("out/checker.js", "out/hiscores/checker.js");
 cpSync("index.html", "out/index.html");
 cpSync("icon.svg", "out/icon.svg"); cpSync("icon-180.png", "out/icon-180.png"); // the browser tab's picture, and a phone's home screen's
