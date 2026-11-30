@@ -6,6 +6,7 @@ import { buildAppTx, buildSplitTx, bytesToHex, concat, hexToBytes, keyFromPrivat
 import { DIRECTORY } from "./directory";
 import { nameProfile, nameCommit, nameCommitRecord, nameClaim, nameFinalize, nameRenew, nameRegFee, finalizeWinnerCheck, resolve, TREASURY_ADDR, REG_COMMIT_MAX_BLOCKS, REG_FINALIZE_GRACE_BLOCKS, FINALIZE_TIP_MARGIN, NAME_TERM_EPOCHS, DOMAIN as CAIRNX } from "@inversealtruism/cairnx-core";
 import { keepRecord, keptSites, heightToDate, monthYear } from "../../../kit/src/keep";
+import { signGrant } from "../../../kit/src/live";
 export { keptSites, heightToDate, monthYear };
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
@@ -108,6 +109,19 @@ export function prove(key: Hex, authHash: string) {
   const priv = hexToBytes(key);
   const s = secp256k1.sign(keccak_256(concat(utf8("AON CSD/USDC: I control this CSD address for trade "), h)), priv, { lowS: true });
   return { pubKey: bytesToHex(secp256k1.getPublicKey(priv, false).slice(1)), sig: bytesToHex(concat(s.toCompactRawBytes(), new Uint8Array([27 + s.recovery]))) };
+}
+
+// A site asking to speak as this key on a topic's live channel (the kit's live.ts): what's said there
+// isn't kept, costs nothing, and is passed along by the doors for a few seconds. The key stays here: the
+// page makes one for the visit, and this lets that one speak for this one, under that one topic, for a
+// day. What's signed is tagged for this alone, so it can never be a transaction's or a record's.
+export const LIVE_HOURS = 24;
+export function liveGrant(key: Hex, topic: unknown, speaker: unknown, now = Date.now()) {
+  if (typeof topic !== "string" || !/^[A-Za-z0-9._:-]{1,64}$/.test(topic)) throw new Error("That isn't a topic.");
+  if (typeof speaker !== "string" || !/^(0x)?0[23][0-9a-f]{64}$/i.test(speaker)) throw new Error("That isn't a key to speak with.");
+  const pub33 = hexToBytes(("0x" + speaker.replace(/^0x/i, "").toLowerCase()) as Hex);
+  secp256k1.ProjectivePoint.fromHex(pub33); // (throws unless it's a real one)
+  return signGrant(keyFromPrivate(hexToBytes(key)), topic, pub33, Math.floor(now / 1000) + LIVE_HOURS * 3600);
 }
 
 export async function balance(node: string, address: Hex): Promise<number> {

@@ -10,6 +10,7 @@
 // anyone with more to protect, and one identity across apps.
 
 import { EPOCH_LEN, MIN_FEE_PROPOSE, SEND_FEE, buildAppTx, buildSendTx, buildSplitTx, bytesToHex, hexToBytes, keyFromPrivate, sha256d, utf8, type CsdKey, type Hex } from "./core";
+import { signSaid, whoSaid, type Grant } from "./live";
 
 type Net = { api: { utxos: (a: Hex) => Promise<{ txid: Hex; vout: number; value: bigint }[]>; submit: (tx: any) => Promise<Hex>; tip: () => Promise<{ height: number }>; proposalsIn: (d: string, limit?: number) => Promise<{ uri?: string; height: number | bigint }[]> } };
 type Signer = { address: Hex; send: (app: any, fee: bigint, o?: { burn?: bigint }) => Promise<Hex> };
@@ -41,6 +42,13 @@ export type BrowserKey = {
   doorway?: boolean;
   // proves the key controls its address, for buying CSD with USDC (compute-substrate/topup)
   prove?: (authHash: Hex) => Promise<{ pubKey: string; sig: string }>;
+  // What to speak with on a topic's live channel (live.ts), so what's said there is from this key's
+  // address: `live(topic, { doors, ...await me.speaker(topic) })`. A key this browser keeps speaks for
+  // itself. One Doorway holds never reaches the page, so a key is made for the visit and Doorway is asked
+  // to let it speak for the person's, under this one topic, for a day (the person is asked, in Doorway,
+  // unless they've said this site needn't ask). Null when there's no way to: they declined, or it's a
+  // Doorway from before it could be asked. The channel can still be listened to.
+  speaker: (topic: string) => Promise<{ key: CsdKey; grant?: Grant } | null>;
 };
 
 // The key to write with: Doorway's, when the page was opened through Doorway (at <name>.localhost)
@@ -79,6 +87,15 @@ export async function doorwayKey(): Promise<BrowserKey | null> {
       signer: () => ({ address: address as Hex, send: async (app, fee, o = {}) => String((await post("/.doorway/write", { app, fee, burn: o.burn ?? 0n })).txid).toLowerCase() as Hex }),
       backup: held, restore: held, forget: held,
       prove: authHash => post("/.doorway/prove", { authHash }),
+      speaker: async topic => {
+        try {
+          const visit = keyFromPrivate(crypto.getRandomValues(new Uint8Array(32)));
+          const g = await post("/.doorway/live", { topic, pub: bytesToHex(visit.pub33).slice(2) });
+          const grant: Grant = { pub: String(g.pub), until: Number(g.until), sig: String(g.sig) };
+          // (taken only if it holds, and is this key's: one that doesn't would be turned away at every door)
+          return whoSaid(topic, signSaid(visit, topic, Date.now(), "-", grant)) === address ? { key: visit, grant } : null;
+        } catch { return null; }
+      },
     };
   } catch { return null; }
 }
@@ -105,6 +122,7 @@ export function browserKey(app = "csd"): BrowserKey {
       },
     }),
     backup: () => priv,
+    speaker: async () => ({ key }),
     restore(text) {
       if (!valid(text)) throw new Error("That isn't a key backup: it's 64 hex characters.");
       priv = ("0x" + text.trim().toLowerCase().replace(/^0x/, "")) as Hex;

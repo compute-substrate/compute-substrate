@@ -1,5 +1,5 @@
 // A key kept in the browser, and invites claimed onto it
-import { browserKey, claimInvite, inviteKeyFrom, makeInvites, openInvites, welcome, connect, keyFromPrivate, bytesToHex, deserializeTx, hexToBytes, signerOf, type Hex } from "../src/index";
+import { browserKey, claimInvite, inviteKeyFrom, makeInvites, openInvites, welcome, connect, keyFromPrivate, bytesToHex, deserializeTx, hexToBytes, signerOf, newKey, type Hex } from "../src/index";
 let failures = 0;
 const ok = (c: unknown, what: string) => { console.log(`${c ? "ok  " : "FAIL"} ${what}`); if (!c) failures++; };
 
@@ -66,5 +66,40 @@ ok(threw, "a taken invite says so");
   ok((await welcome(net2, newcomer, "guestbook.example.invites")) === null, "only once");
   let big = false; try { await makeInvites(net2, sponsor, { topic: "t", count: 11, each: 1 }); } catch { big = true; }
   ok(big, "at most ten per listing, so they fit in one record");
+}
+// what to speak with on a live channel: a browser's key itself; through Doorway, a key made for the
+// visit that Doorway lets speak for the person's (a stand-in Doorway here, answering as the real one does)
+{
+  const { whoSaid, signSaid, signGrant } = await import("../src/live");
+  const { doorwayKey } = await import("../src/browser");
+  const kept = browserKey("speaker-test"), sp = await kept.speaker("guestbook.here");
+  ok(!!sp && !sp.grant && whoSaid("guestbook.here", signSaid(sp.key, "guestbook.here", Date.now(), "hi")) === kept.address, "a key the browser keeps speaks for itself");
+  const held = keyFromPrivate(hexToBytes(newKey())), other = keyFromPrivate(hexToBytes(newKey()));
+  const real = { fetch: globalThis.fetch, location: (globalThis as any).location };
+  let how: "allow" | "decline" | "old" | "another" | "nonsense" = "allow", asked: any = null;
+  (globalThis as any).location = { hostname: "guestbook.localhost", search: "" };
+  (globalThis as any).fetch = async (url: string, init?: any) => {
+    const json = (status: number, v: unknown) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+    if (url === "/.doorway/key") return json(200, { address: held.addr20 });
+    if (url === "/.doorway/live") {
+      asked = JSON.parse(init.body);
+      if (how === "decline") return json(403, { error: "Declined in Doorway." });
+      if (how === "old") return json(404, { error: "Doorway answers /.doorway/key, /.doorway/write, /.doorway/prove and /.doorway/add." });
+      if (how === "nonsense") return json(200, { pub: "zz", until: "soon", sig: "" });
+      return json(200, signGrant(how === "another" ? other : held, asked.topic, hexToBytes(("0x" + asked.pub) as any), Math.floor(Date.now() / 1000) + 86_400));
+    }
+    return json(404, {});
+  };
+  try {
+    const dk = await doorwayKey();
+    ok(!!dk?.doorway && dk.address === held.addr20, "through Doorway, the key is Doorway's");
+    const v = await dk!.speaker("guestbook.here");
+    ok(!!v?.grant && asked?.topic === "guestbook.here" && /^0[23][0-9a-f]{64}$/.test(asked.pub) && whoSaid("guestbook.here", signSaid(v!.key, "guestbook.here", Date.now(), "hi", v!.grant)) === held.addr20,
+      "and what's spoken with is a key made for the visit, which Doorway lets speak for the person's: what it says is from their address");
+    ok(v!.key.addr20 !== held.addr20 && whoSaid("another.topic", signSaid(v!.key, "another.topic", Date.now(), "hi", v!.grant)) === null, "under that topic only; the person's own key never reaches the page");
+    const none: unknown[] = [];
+    for (const h of ["decline", "old", "another", "nonsense"] as const) { how = h; none.push(await dk!.speaker("guestbook.here")); }
+    ok(none.every(x => x === null), "declined, asked of a Doorway from before it could be, or answered with a grant that isn't the person's: there's nothing to speak with, and nothing's thrown");
+  } finally { globalThis.fetch = real.fetch; (globalThis as any).location = real.location; }
 }
 console.log(failures ? `\n${failures} failed` : "\nall passed"); process.exit(failures ? 1 : 0);

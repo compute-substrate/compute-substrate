@@ -50,6 +50,8 @@ sha256d(tagged("CSD_LIVE_GRANT_V1", len(topic) topic  visit's-pub  until  CHAIN_
 ```
 
 Then the message is from the granting key's address. A grant may have at most a week left to run.
+(Doorway gives one for a day, when a site asks at `/.doorway/live` and the person allows it; the kit's
+`me.speaker(topic)` does the asking.)
 
 ## Reading
 

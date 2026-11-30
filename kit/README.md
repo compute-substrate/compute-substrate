@@ -71,7 +71,7 @@ seconds and forget them (`live/`, csd-live). Nothing is written, and it costs no
 
 ```js
 import { live, liveDoors } from "compute-substrate";
-const here = live("guestbook.here", { doors: await liveDoors(net), key });   // key: keyFromPrivate(hexToBytes(me.backup()))
+const here = live("guestbook.here", { doors: await liveDoors(net), ...await me.speaker("guestbook.here") });
 const stop = here.listen(said => { for (const s of said) show(s.from, s.text); });
 await here.say("typing");
 ```
@@ -80,6 +80,11 @@ Each message is signed with the key that writes records, so `from` is the addres
 would carry, and each is checked in the page: a door can lose what's said, but can't put words in
 anyone's mouth. What's said goes to every door given and is heard from every one, so two people
 needn't be on the same door to meet.
+
+`me.speaker(topic)` is what to speak with: the key itself when the browser keeps it. Through Doorway
+the key never reaches the page, so a key is made for the visit and Doorway lets it speak for the
+person's, under that one topic, for a day (they're asked first, unless they've told Doorway that site
+needn't ask). It's null if they decline; the channel can still be listened to.
 
 Two things are yours to decide. A door takes a message from any key, a few a second, so show only
 people the network gives you a reason to (a guestbook: those who've signed it). And nothing here is
@@ -147,6 +152,7 @@ someone presses *Buy with 1 USDC*: posting with no CSD shows the three ways to g
 | `openInvites(net, topic)` | the invites listed under `topic` that still hold CSD (Commonplace's `cp.invites` too) |
 | `welcome(net, me, topic)` | once per browser: if this writing key has never held CSD, take one of those invites onto it |
 | `liveDoors(net, { most?, also? })` | the doors that have a live channel: the node you read from and those announced on the network, each asked |
+| `me.speaker(topic)` | what a writing key speaks with on a live channel, to spread into `live`'s options: `{ key }` for a key the browser keeps; through Doorway `{ key, grant }`, a key made for the visit that Doorway lets speak for the person's for a day (they're asked); `null` if they decline (async) |
 | `live(topic, { doors, key?, grant?, check? })` | a topic's live channel: `say(text)` (up to 256 bytes; resolves to how many doors took it), `listen(heard)` (returns a way to stop), `close()`. Without `key` it only listens |
 | `newKey()` | a fresh private key (hex) |
 | `keySigner(net, privateKey)` | sign with a key you hold |

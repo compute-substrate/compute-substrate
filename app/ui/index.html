@@ -1276,6 +1276,7 @@
   const DAY = 86_400_000, BUDGET = 1;
   const store = { get(k) { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
   const allowed = () => store.get("doorway.allowed") ?? {}; // site -> { since, spent: [{at, csd}] }
+  const liveOk = () => store.get("doorway.live") ?? {}; // site -> [topics]: may show the person as there without asking
   const spentToday = site => (allowed()[site]?.spent ?? []).filter(x => Date.now() - x.at < DAY).reduce((n, x) => n + x.csd, 0);
   async function loadWallet() {
     wallet = await invoke("wallet_get").catch(() => null);
@@ -1317,10 +1318,12 @@
     const b = +$("walletBal").textContent;
     $("walletPosts").textContent = Number.isFinite(b) ? postsSaid(b) : "…";
     $("walletCsd").textContent = Number.isFinite(b) ? `${b} CSD` : "";
-    const a = Object.keys(allowed());
-    $("walletAllowedRow").hidden = !a.length;
-    $("walletAllowed").innerHTML = a.map(s => `${esc(s)} <button class="link" data-unallow="${esc(s)}" style="background:none;border:0;padding:0;color:var(--muted);text-decoration:underline;cursor:pointer;font:inherit">stop</button>`).join(", ");
+    // (what's allowed without asking: writing, within a day's budget; and showing that you're there, which costs nothing)
+    const a = Object.keys(allowed()), l = Object.keys(liveOk()), stop = (k, s) => `<button class="link" data-${k}="${esc(s)}" style="background:none;border:0;padding:0;color:var(--muted);text-decoration:underline;cursor:pointer;font:inherit">stop</button>`;
+    $("walletAllowedRow").hidden = !a.length && !l.length;
+    $("walletAllowed").innerHTML = [...a.map(s => `${esc(s)} ${stop("unallow", s)}`), ...l.map(s => `${esc(s)}, to show you're there ${stop("unlive", s)}`)].join(", ");
     $("walletAllowed").querySelectorAll("[data-unallow]").forEach(b => b.onclick = () => { const m = allowed(); delete m[b.dataset.unallow]; store.set("doorway.allowed", m); showBalance(); });
+    $("walletAllowed").querySelectorAll("[data-unlive]").forEach(b => b.onclick = () => { const m = liveOk(); delete m[b.dataset.unlive]; store.set("doorway.live", m); showBalance(); });
   }
   // ── Your name: a .csd name of your own, with or without a site on it. Got the same way as from
   // Publish (startName, with no site), and shown once Doorway holds one.
@@ -2328,6 +2331,28 @@
     try {
       if (!wallet) await loadWallet();
       if (a.kind === "prove") return done(W.prove(wallet.key, a.body?.authHash), null);
+      // a site asking to show the person as there, on a live channel (nothing written, nothing spent): a
+      // key the page made for the visit is let speak for Doorway's, under the one topic, for a day. The
+      // person's asked, unless they've said this site needn't ask for this
+      if (a.kind === "live") {
+        const topic = a.body?.topic, grant = () => W.liveGrant(wallet.key, topic, a.body?.pub);
+        grant();   // (a topic or a key that isn't one is turned away before anyone's asked)
+        if ((liveOk()[a.site] ?? []).includes(topic)) return done(grant(), null);
+        const reply = await new Promise(resolve => {
+          replyTo = r => { if (r.id === a.id || r.closed) resolve(r); };
+          invoke("show_ask", { ask: {
+            id: a.id,
+            title: `${a.site} asks to show that you're there`,
+            what: "People there at the same moment would see you, and what you say to them, as you. Nothing is written and nothing is spent.",
+            balance: `Its live channel: ${topic}`, short: false,
+            always: `Don't ask again for ${a.site}`,
+          } }).catch(() => resolve({ allow: false }));
+        });
+        replyTo = null;
+        if (!reply.allow) return done(null, "Declined in Doorway.");
+        if (reply.always) { const m = liveOk(); m[a.site] = [...new Set([...(m[a.site] ?? []), topic])].slice(-8); store.set("doorway.live", m); showBalance(); }
+        return done(grant(), null);
+      }
       const talk = a.kind === "talk";
       const ask = talk
         ? PG.talkAsk(String(a.body?.url ?? ""), a.site, (store.get("doorway.names") ?? [])[0] ?? "", String(a.body?.text ?? ""), await readingNode().then(n => fetch(n + "/tip")).then(r => r.json()).then(j => j.height))

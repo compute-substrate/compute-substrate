@@ -643,6 +643,10 @@ fn route_name(app: &tauri::AppHandle, req: tiny_http::Request) {
 //   POST /.doorway/prove  {"authHash"} -> {"pubKey","sig"}: that the key controls its address, for
 //                         buying CSD with USDC (CSD can only be delivered to it)
 //   POST /.doorway/add    -> {"ok"}: Doorway's window comes forward with its way to add CSD by card
+//   POST /.doorway/live   {"topic", "pub"} -> {"pub","until","sig"}: lets a key the page made for the
+//                         visit speak for this one on that topic's live channel (the doors', where
+//                         what's said isn't kept) for a day; shown in the window, unless the person
+//                         has said this site needn't ask. Nothing is written or spent
 // A POST must come from the site's own page (its Origin is its own address, and it's JSON, which
 // another page can't send without asking first), so no site can ask in another's name. The window
 // does the signing; the key never leaves this computer, and never reaches a site.
@@ -687,7 +691,7 @@ fn doorway_request(app: &tauri::AppHandle, mut req: tiny_http::Request, name: St
                 .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/javascript; charset=utf-8"[..]).unwrap())
                 .with_header(tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-cache"[..]).unwrap()));
         }
-        (Post, "/.doorway/write") | (Post, "/.doorway/prove") | (Post, "/.doorway/talk") => {
+        (Post, "/.doorway/write") | (Post, "/.doorway/prove") | (Post, "/.doorway/talk") | (Post, "/.doorway/live") => {
             // a conversation only beside a kept copy of a page
             if path.ends_with("talk") && !sites_dir(app).map(|d| d.join(&name).join("kept.json").is_file()).unwrap_or(false) {
                 let _ = req.respond(json_response(404, serde_json::json!({ "error": "Conversations are beside kept pages." })));
@@ -712,7 +716,7 @@ fn doorway_request(app: &tauri::AppHandle, mut req: tiny_http::Request, name: St
             let id = asks.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let (tx, rx) = std::sync::mpsc::channel();
             asks.waiting.lock().unwrap().insert(id, tx);
-            let kind = if path.ends_with("prove") { "prove" } else if path.ends_with("talk") { "talk" } else { "write" };
+            let kind = if path.ends_with("prove") { "prove" } else if path.ends_with("talk") { "talk" } else if path.ends_with("live") { "live" } else { "write" };
             let _ = app.emit("site-ask", serde_json::json!({ "id": id, "site": name, "kind": kind, "body": body }));
             std::thread::spawn(move || {
                 let answer = rx.recv_timeout(Duration::from_secs(300)).unwrap_or_else(|_| Err("Nobody answered in Doorway.".into()));
@@ -761,7 +765,7 @@ fn doorway_request(app: &tauri::AppHandle, mut req: tiny_http::Request, name: St
             let _ = req.respond(tiny_http::Response::empty(204));
         }
         _ => {
-            let _ = req.respond(json_response(404, serde_json::json!({ "error": "Doorway answers /.doorway/key, /.doorway/write, /.doorway/prove and /.doorway/add." })));
+            let _ = req.respond(json_response(404, serde_json::json!({ "error": "Doorway answers /.doorway/key, /.doorway/write, /.doorway/prove, /.doorway/live and /.doorway/add." })));
         }
     }
 }

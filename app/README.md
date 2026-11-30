@@ -83,6 +83,9 @@ write without asking, up to 1 CSD a day, and stop that in Settings.
 - Sites never see the key. They ask at their own address (`/.doorway/write` on `<name>.localhost`),
   and only a site's own page can ask in its name.
 - Doorway signs records and attestations only: never a payment, and never more than 1 CSD at once.
+- A site where people are there at the same moment (a game, a shared page) can ask to show that
+  you're there too. Doorway asks you first; nothing is written or spent, it lasts a day, and you
+  can let a site do it without asking and stop that in Settings.
 - The first time, it takes one of the invites people leave for newcomers, so writing just works.
 - *Settings* shows the key's address and balance, copies the key to back it up, and takes a key to
   use instead (the one before is kept in Doorway's folder as `wallet-….json`).

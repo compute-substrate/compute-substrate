@@ -4,6 +4,7 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { hexToBytes, bytesToHex, concat, utf8, keyFromPrivate, buildAppTx, serializeTx, txid } from "../../../kit/src/core";
 import { resolve } from "@inversealtruism/cairnx-core";
+import { signSaid, whoSaid, grantDigest } from "../../../kit/src/live";
 
 let failures = 0;
 const ok = (c: unknown, what: string) => { console.log(`${c ? "ok  " : "FAIL"} ${what}`); if (!c) failures++; };
@@ -43,6 +44,22 @@ const sig = hexToBytes(p.sig as any);
 const pub = secp256k1.Signature.fromCompact(sig.slice(0, 64)).addRecoveryBit(sig[64] - 27).recoverPublicKey(digest).toRawBytes(false).slice(1);
 ok(Buffer.from(pub).toString("hex") === p.pubKey.slice(2), "the market's ownership proof recovers to the key");
 ok(keyFromPrivate(hexToBytes(key as any)).addr20 === address, "and it's this address's key");
+// a site asking to speak as Doorway's key on a live channel: a key made for the visit is let speak for it
+{
+  const visit = keyFromPrivate(hexToBytes(wallet.newKey().key as any)), speaker = bytesToHex(visit.pub33).slice(2), now = 1_764_450_000_000;
+  const g = wallet.liveGrant(key as any, "roam.here", speaker, now);
+  const m = signSaid(visit, "roam.here", now + 5000, "hello", g);
+  ok(whoSaid("roam.here", m) === address.toLowerCase(), "what a visit's key says with Doorway's grant is from Doorway's address, as doors and listeners check it");
+  ok(g.until === now / 1000 + wallet.LIVE_HOURS * 3600 && whoSaid("roam.here", signSaid(visit, "roam.here", g.until * 1000 + 1, "late", g)) === null, "for a day, and no longer");
+  ok(whoSaid("another.topic", signSaid(visit, "another.topic", now + 5000, "hello", g)) === null && whoSaid("roam.here", signSaid(keyFromPrivate(hexToBytes(wallet.newKey().key as any)), "roam.here", now + 5000, "hello", g)) === null,
+    "under the one topic, for the one key, and no other");
+  const no = (topic: any, pub: any) => { try { wallet.liveGrant(key as any, topic, pub, now); return false; } catch { return true; } };
+  ok(no("", speaker) && no("a topic", speaker) && no("x".repeat(65), speaker) && no(7, speaker) && no("roam.here", "02" + "zz".repeat(32)) && no("roam.here", speaker.slice(2)) && no("roam.here", "04" + speaker.slice(2)) && no("roam.here", "02" + "ff".repeat(32)) && no("roam.here", null),
+    "a topic that isn't one, or a key that isn't one: refused");
+  // (what's signed can't be mistaken for a transaction's hash to sign, or the market's proof: it's tagged its own way)
+  const tx = buildAppTx([{ txid: ("0x" + "11".repeat(32)) as any, vout: 0, value: 100_000_000n }], keyFromPrivate(hexToBytes(key as any)), { kind: "propose", domain: "guestbook.example", payloadHash: hexToBytes(("0x" + "11".repeat(32)) as any), uri: "hi", expiresEpoch: 10_004_900n } as any, 25_000_000n);
+  ok(bytesToHex(grantDigest("roam.here", visit.pub33, g.until)) !== txid(tx) && !bytesToHex(serializeTx(tx)).includes(g.sig), "and a grant is nothing a transaction could use");
+}
 // getting a name with Doorway's key: commit, reveal, finalize, replayed by cairnx-core's own resolver
 {
   const me = address.toLowerCase(), other = "0x" + "33".repeat(20);
