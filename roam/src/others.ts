@@ -9,7 +9,8 @@
 //
 // And when someone is here at the same moment, they're shown where they say they are (here.ts): a
 // solid figure, walking as they walk, a second or so behind. While they are, their resting figure and
-// their echo step aside: nobody is in two places.
+// their echo step aside: nobody is in two places. What they say aloud (a line, to whoever's near) is
+// shown over their head for a few seconds, and what you say over yours.
 import * as THREE from "three";
 import * as S from "./sim";
 import { person, type Doing } from "./actors";
@@ -25,26 +26,36 @@ const PAUSE = 40;                       // seconds an echo is gone between round
 const LONGEST = 6 * 60 * S.TPS;         // of a long journey, only its last six minutes are walked again
 const SAT = 14, ECHOES = 6, NEAR = 24, FAR = 48;
 const CATCH = 400;                      // ticks a frame, between all the echoes, spent catching one up to where it should be
-type Fig = { fig: ReturnType<typeof person>; d: Doing; label: HTMLElement; shown: number; at: THREE.Vector3; named: boolean; sx: number; sy: number; sz: number; dim: number };
+type Fig = { fig: ReturnType<typeof person>; d: Doing; label: HTMLElement; shown: number; at: THREE.Vector3; named: boolean; sx: number; sy: number; sz: number; dim: number; ly: number };
+// a line said aloud, over a head: until when it's shown, and how big it turned out
+type Said = { el: HTMLElement; till: number; w: number; h: number };
 type Other = {
   t: Traveller; rest: Fig; echo: Fig | null; seat: [number, number, number] | null;
   s: S.Session | null; ev: number; tag: string; first: number; span: number; round: number; off: number;
 };
 // someone here now: where they've said they were, lately; how far their clock is from this one; when they were last heard
 type Sample = { at: number; x: number; z: number; h: number; st: Stance };   // (at: when, by their clock)
-type Live = { f: Fig; samples: Sample[]; lead: number; heard: number; known: boolean; was: Stance; turn: number; ox: number; oz: number };
+type Live = { f: Fig; samples: Sample[]; lead: number; heard: number; known: boolean; was: Stance; turn: number; ox: number; oz: number; said: Said | null; saidAt: number; wave: boolean };
 const HOLD = 1200;    // ms: they're drawn where they were this long ago, so there's always a next place to be moving toward
 const GONE = 7500;    // ms with nothing heard from them, and they're taken to have left
+const STALE = 9000;   // ms: a line or a wave older than this when it gets here isn't shown (a door holds what's said a little while, for whoever comes next)
 const hashOf = (a: string) => { let h = 7; for (const c of a) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const still = (): Doing => ({ moving: false, action: "idle", beat: 1, swings: 0, pickAt: -10, hurtAt: -10, cheerAt: -10, resting: false, heading: 0 });
 
 export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (addr: string) => string; tap: (addr: string, echo: boolean) => void }) {
-  const all = new Map<string, Other>(), live = new Map<string, Live>(), w = S.theWorld(), v = new THREE.Vector3(), seen: Fig[] = [], placed: [number, number, number][] = [];
+  const all = new Map<string, Other>(), live = new Map<string, Live>(), w = S.theWorld(), v = new THREE.Vector3(), seen: Fig[] = [], placed: [number, number, number][] = [], rects: [number, number, number, number][] = [];
+  let own: Said | null = null;
+  // a line over a head: a few seconds, and a little longer the longer it is
+  const line = (text: string, nowMs: number, was: Said | null): Said => {
+    was?.el.remove();
+    const el = document.createElement("div"); el.className = "said"; el.textContent = text; el.hidden = true; o.layer.appendChild(el);
+    return { el, till: nowMs + 3400 + [...text].length * 75, w: 0, h: 0 };
+  };
   function figure(addr: string, ghost: boolean): Fig {
     const fig = person(addr, { ghost }), label = document.createElement("button");
     label.className = ghost ? "name echo" : "name"; label.type = "button"; label.hidden = true; label.onclick = () => o.tap(addr, ghost); o.layer.appendChild(label);
     fig.root.userData.other = addr; fig.root.userData.echo = ghost; fig.fade(0); scene.add(fig.root);
-    return { fig, label, d: still(), shown: 0, at: new THREE.Vector3(), named: false, sx: 0, sy: 0, sz: 0, dim: 1 };
+    return { fig, label, d: still(), shown: 0, at: new THREE.Vector3(), named: false, sx: 0, sy: 0, sz: 0, dim: 1, ly: 0 };
   }
   const drop = (f: Fig | null) => { if (!f) return; scene.remove(f.fig.root); f.fig.dispose(); f.label.remove(); };
   const journey = (x: Other) => {
@@ -77,7 +88,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
     if (!l) {
       if (live.size >= 60 || (!known && [...live.values()].filter(x => !x.known).length >= 12)) return false;
       const f = figure(addr, false); f.fig.root.userData.live = true; f.label.textContent = o.name(addr);
-      l = { f, samples: [], lead: nowMs - at, heard: 0, known, was: "i", turn: h.h, ox: 0, oz: 0 }; live.set(addr, l); came = true;
+      l = { f, samples: [], lead: nowMs - at, heard: 0, known, was: "i", turn: h.h, ox: 0, oz: 0, said: null, saidAt: 0, wave: false }; live.set(addr, l); came = true;
     } else if (nowMs - l.heard > GONE) { came = true; l.samples.length = 0; l.lead = nowMs - at; }
     // (their clock against this one: the quickest anything of theirs has got here is how far apart the two are)
     l.lead = Math.min(l.lead, nowMs - at);
@@ -89,8 +100,26 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
     return came;
   }
   const isHere = (addr: string, nowMs = Date.now()) => { const l = live.get(addr); return !!l && nowMs - l.heard < GONE; };
+  const fresh = (l: Live | undefined, at: number, nowMs: number): l is Live => !!l && l.samples.length > 0 && nowMs - l.heard < GONE && nowMs - at - l.lead < STALE;
+  // Someone who's here has said a line: it's put over their head. True if they're in view just now, false
+  // if they're not (behind you, say); null if it isn't shown at all (nobody's there, it's old, or it comes too fast).
+  function speak(addr: string, at: number, text: string, nowMs: number): boolean | null {
+    const l = live.get(addr);
+    if (!fresh(l, at, nowMs) || nowMs - l.saidAt < 1200) return null;
+    l.saidAt = nowMs; l.said = line(text, nowMs, l.said);
+    return !l.f.label.hidden;
+  }
+  // ... or waved. True if there was someone there to do it
+  function wave(addr: string, at: number, nowMs: number): boolean { const l = live.get(addr); if (!fresh(l, at, nowMs)) return false; l.wave = true; return true; }
+  // where someone here last said they were
+  const where = (addr: string, nowMs = Date.now()) => { const l = live.get(addr), p = l?.samples[l.samples.length - 1]; return l && p && nowMs - l.heard < GONE ? { x: p.x, z: p.z } : null; };
+  // how many of them are within reach of a place
+  const near = (x: number, z: number, r: number, nowMs = Date.now()) => { let n = 0; for (const l of live.values()) { const p = l.samples[l.samples.length - 1]; if (p && nowMs - l.heard < GONE && Math.hypot(p.x - x, p.z - z) <= r) n++; } return n; };
+  const hush = (addr: string) => { const l = live.get(addr); if (l?.said) { l.said.el.remove(); l.said = null; } };
+  // what you've said yourself, over your own head
+  const mine = (text: string, nowMs: number) => { own = line(text, nowMs, own); };
 
-  function update(nowMs: number, clock: number, dt: number, camera: THREE.Camera, focus: THREE.Vector3, cw: number, ch: number) {
+  function update(nowMs: number, clock: number, dt: number, camera: THREE.Camera, focus: THREE.Vector3, cw: number, ch: number, me: THREE.Vector3 | null = null, sat = false) {
     let spare = CATCH; seen.length = 0;
     for (const x of all.values()) {
       // by the fire (unless they're up and about this very moment)
@@ -160,17 +189,35 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
         if (st === "d" && l.was !== "d") { d.downAt = clock; d.upAt = undefined; } else if (st !== "d" && l.was === "d") { d.downAt = undefined; d.upAt = clock; }
         l.was = st;
       }
+      if (l.wave) { l.wave = false; d.waveAt = clock; }
       show(l.f, s.length && nowMs - l.heard < GONE ? 1 : 0, true, clock, dt, camera, focus, cw, ch);
-      if (!l.f.shown && nowMs - l.heard > 20_000) { drop(l.f); live.delete(a); }
+      if (!l.f.shown && nowMs - l.heard > 20_000) { drop(l.f); l.said?.el.remove(); live.delete(a); }
     }
     // names, nearest first; one that would sit on another is lifted clear of it
     seen.sort((a, b) => a.sz - b.sz); placed.length = 0;
     for (const f of seen) {
       const half = (f.label.textContent ?? "").length * 4.4 + 12; let y = f.sy;
       for (let k = 0; k < 4 && placed.some(p => Math.abs(p[0] - f.sx) < p[2] + half && Math.abs(p[1] - y) < 22); k++) y -= 22;
-      placed.push([f.sx, y, half]);
+      placed.push([f.sx, y, half]); f.ly = y;
       f.label.style.transform = `translate(${f.sx.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`; f.label.style.opacity = f.dim.toFixed(2);
     }
+    // what's being said: yours over you, theirs right over their names, so it's plain whose it is (a line may
+    // lie across somebody else's name for its few seconds; two lines that would lie across each other don't:
+    // the further one is lifted clear)
+    rects.length = 0;
+    const put = (b: Said, x: number, y: number, dim: number) => {
+      if (b.el.hidden) b.el.hidden = false;
+      if (!b.w) { b.w = b.el.offsetWidth; b.h = b.el.offsetHeight; }
+      const half = b.w / 2; let top = y - b.h; x = Math.max(half + 6, Math.min(cw - half - 6, x));
+      for (let k = 0; k < 9 && rects.some(r => Math.abs(r[0] - x) < r[3] + half + 4 && top < r[2] && top + b.h > r[1]); k++) top -= 20;
+      rects.push([x, top, top + b.h, half]);
+      b.el.style.transform = `translate(${x.toFixed(1)}px, ${Math.max(b.h + 4, top + b.h).toFixed(1)}px) translate(-50%, -100%)`; b.el.style.opacity = (dim * Math.min(1, (b.till - nowMs) / 450)).toFixed(2);
+    };
+    if (own && nowMs >= own.till) { own.el.remove(); own = null; }
+    if (own && me) { v.copy(me).setY(me.y + (sat ? 1.85 : 2.2)).project(camera); if (v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2) put(own, (v.x * 0.5 + 0.5) * cw, (-v.y * 0.5 + 0.5) * ch, 1); else own.el.hidden = true; }
+    for (const l of live.values()) if (l.said && nowMs >= l.said.till) { l.said.el.remove(); l.said = null; }
+    for (const f of seen) { if (!f.fig.root.userData.live) continue; const b = live.get(f.fig.root.userData.other)?.said; if (b) put(b, f.sx, f.ly - 27, Math.max(0.35, f.dim)); }
+    for (const l of live.values()) if (l.said && l.f.label.hidden && !l.said.el.hidden) l.said.el.hidden = true;
   }
   // someone, where they are: faded in and out, moved, and named when you're near
   function show(f: Fig, want: number, name: boolean, clock: number, dt: number, camera: THREE.Camera, focus: THREE.Vector3, cw: number, ch: number) {
@@ -182,7 +229,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
     if (f.shown) {
       f.fig.root.position.copy(f.at); f.fig.animate(f.d, clock, dt);
       if (name && far < NEAR && f.shown > 0.2) {
-        v.copy(f.at).setY(f.at.y + (f.d.perch !== undefined ? 1.62 : 2.3)).project(camera);
+        v.copy(f.at).setY(f.at.y + (f.d.perch !== undefined ? 1.62 : f.d.settle && !f.d.moving ? 1.95 : 2.3)).project(camera);
         if (v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1) { named = true; f.sx = (v.x * 0.5 + 0.5) * cw; f.sy = (-v.y * 0.5 + 0.5) * ch; f.sz = v.z; f.dim = Math.min(1, f.shown * 2.5) * Math.min(1, (NEAR - far) / 6); seen.push(f); }
       }
     }
@@ -203,7 +250,7 @@ export function makeOthers(scene: THREE.Scene, o: { layer: HTMLElement; name: (a
     return n > 4 ? n : 0;
   }
   return {
-    set, rename, update, all, hear, isHere,
+    set, rename, update, all, hear, isHere, speak, wave, where, near, hush, mine,
     // how many are here now
     get here() { const now = Date.now(); let n = 0; for (const l of live.values()) if (now - l.heard < GONE) n++; return n; },
     get roots() { const out: THREE.Object3D[] = []; for (const x of all.values()) { if (x.rest.shown > 0.2) out.push(x.rest.fig.root); if (x.echo && x.echo.shown > 0.2) out.push(x.echo.fig.root); } for (const l of live.values()) if (l.f.shown > 0.2) out.push(l.f.fig.root); return out; },

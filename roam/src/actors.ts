@@ -27,7 +27,7 @@ const WHITE = new THREE.Color("#ffffff");
 //   perch: sat down already, on the ground (0) or on something as high as a log (1)
 //   settle: sit down now (resting, and not waiting to see whether you'll stay)
 //   downAt: when you were struck down (you go over and lie there). upAt: when you began getting up again
-export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick" | "mine" | "fish"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean; downAt?: number; upAt?: number };
+export type Doing = { moving: boolean; action: "idle" | "chop" | "fight" | "pick" | "mine" | "fish"; beat: number; swings: number; pickAt: number; hurtAt: number; cheerAt: number; resting: boolean; heading: number; perch?: number; settle?: boolean; downAt?: number; upAt?: number; waveAt?: number };
 // the colour someone wears: their cape, their hat band, their feather
 export const capeOf = (key: string) => hsl((hue(key, 7) % 360) / 360, 0.58, 0.44);
 // `ghost`: see-through, so it can be faded in and out, and casting no shadow (someone's echo)
@@ -205,7 +205,7 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
   const J = { legL: 0, legR: 0, aLx: 0, aLz: 0.08, aRx: 0, aRy: 0, aRz: -0.08, tx: 0, ty: 0, hx: 0, hy: 0, by: 0, bx: 0, bz: 0, cape: 0.12 };
   const T = { ...J };
   let phase = 0, face = 0, lastStep = 0, sit = 0, idleFor = 0;
-  const JIG = 1.95;   // seconds of it
+  const JIG = 1.95, WAVE = 1.7;   // seconds of each
   function animate(d: Doing, now: number, dt: number, onStep?: () => void) {
     face = turn(face, d.heading, Math.min(1, dt * 13));
     const busy = d.action === "chop" || d.action === "fight" || d.action === "mine" || d.action === "fish";
@@ -269,6 +269,12 @@ export function person(key: string, o: { ghost?: boolean } = {}) {
         T.legL = 0; T.legR = 0; T.aRx = -2.6; T.aRz = 0.6; T.aRy = 0; T.aLx = 0.1; T.aLz = -0.5;
         T.tx = -0.06; T.hx = -0.22; T.by = Math.sin(Math.min(1, u * 1.7) * Math.PI) * 0.07; T.cape = 0.5;
       }
+    }
+    // a wave: the right hand up and to and fro, whatever the rest of them is doing (unless it's busy, or they're down)
+    const waved = d.waveAt === undefined ? -1 : now - d.waveAt;
+    if (waved >= 0 && waved < WAVE && !busy && !jig && flat <= 0.01) {
+      const up = Math.min(1, waved / 0.22) * Math.min(1, (WAVE - waved) / 0.3);
+      T.aRx += (-2.72 - T.aRx) * up; T.aRz += (0.42 + Math.sin(waved * 12.5) * 0.4 - T.aRz) * up; T.aRy = 0; T.hx -= 0.07 * up;
     }
     root.rotation.y = face + spin;
     T.bx -= hurt * 0.3; T.bz -= hurt * 0.1;

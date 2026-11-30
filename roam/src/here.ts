@@ -34,3 +34,30 @@ export function readHere(text: string): Here | null {
 // which skills are mastered, a bit each; and back to something a cape can be chosen from
 export const mastered = (xp: number[]) => xp.reduce((m, v, i) => m | (S.levelOf(v) >= 99 ? 1 << i : 0), 0);
 export const xpOf = (mast: number) => S.SKILLS.map((_, i) => mast >> i & 1 ? S.xpFor(99) : 0);
+
+// ── said aloud ──
+// Besides where they stand, a traveller can say a line to whoever's near, or wave. Both go the way the
+// rest goes (the same topic, the same key) and are kept no longer. A line is short, and only shown to
+// someone standing within earshot of whoever said it, over their head, for a few seconds: nothing is
+// said to the whole island, and there's nowhere it's written down. (Every listener's page is handed
+// it all the same, near or far: it's the page that doesn't show what's out of earshot. So it's talk in
+// the open, not a whisper.)
+export const SAID_MAX = 80;     // characters in a line
+export const EARSHOT = 13;      // tiles a voice carries
+const enc = new TextEncoder();
+// a line as it's said: one line, nothing unprintable or that turns the writing round, no towers of accents
+// (the joiners some writing needs between its letters, and some pictures between their parts, are left be)
+export function tidySaid(t: string): string {
+  const s = [...t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/[\u200b\u202a-\u202e\u2060-\u206f\ufeff]+/g, "").replace(/(\p{M}{2})\p{M}+/gu, "$1").replace(/\s+/g, " ").trim()].slice(0, SAID_MAX);
+  // (and short enough to send, whatever it's written in)
+  while (enc.encode(s.join("")).length > 240) s.pop();
+  return s.join("").trim();
+}
+export const tellSaid = (text: string) => `s1,${tidySaid(text)}`;
+export const WAVE = "w1";
+export function readAloud(text: string): { say: string } | { wave: true } | null {
+  if (text === WAVE) return { wave: true };
+  if (!text.startsWith("s1,")) return null;
+  const say = tidySaid(text.slice(3));
+  return say ? { say } : null;
+}

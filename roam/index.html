@@ -85,6 +85,17 @@
   #names { position: absolute; inset: 0; overflow: hidden; }
   .name { position: absolute; left: 0; top: 0; pointer-events: auto; background: none; border: 0; padding: 5px 9px; color: #fff4e2; font: 500 italic 18px var(--serif); letter-spacing: .01em; text-shadow: 0 1px 7px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.9); white-space: nowrap; cursor: pointer; will-change: transform; }
   .name[hidden] { display: none; } .name.echo { color: rgba(255,244,226,.72); font-size: 16px; }
+  .said { position: absolute; left: 0; top: 0; max-width: min(250px, 64vw); max-height: 5.1em; overflow: hidden; padding: 5px 12px 6px; border-radius: 14px; background: rgba(22,18,14,.5); color: #fff8ec; font: 500 18px/1.22 var(--serif); letter-spacing: .005em; text-align: center; overflow-wrap: anywhere; text-shadow: 0 1px 3px rgba(0,0,0,.6); pointer-events: none; will-change: transform; z-index: 1; animation: said .22s ease-out both; }
+  .said[hidden] { display: none; }
+  @keyframes said { from { scale: .86; } to { scale: 1; } }
+  #talk { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(24px, calc(env(safe-area-inset-bottom) + 14px)); display: flex; gap: 9px; pointer-events: auto; }
+  #talk button { width: 42px; height: 42px; display: grid; place-items: center; background: var(--glass); color: var(--ink); border: 1px solid var(--edge); border-radius: 50%; cursor: pointer; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  #talk svg { width: 20px; height: 20px; } #talk[hidden], #saybar[hidden] { display: none; }
+  #saybar { position: absolute; left: 50%; bottom: max(92px, calc(env(safe-area-inset-bottom) + 82px)); transform: translateX(-50%); width: min(420px, calc(100vw - 32px)); display: flex; align-items: center; gap: 6px; padding: 5px 5px 5px 18px; margin: 0; pointer-events: auto; background: rgba(16,20,24,.72); border: 1px solid rgba(255,244,225,.22); border-radius: 999px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  #saybar input { flex: 1; min-width: 0; padding: 6px 0 7px; background: none; border: 0; outline: 0; color: var(--ink); font: 500 19px/1.2 var(--serif); user-select: text; -webkit-user-select: text; }
+  #saybar input::placeholder { color: rgba(207,198,182,.6); font-style: italic; }
+  #saybar button { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--ink); color: #14181c; cursor: pointer; } #saybar button svg { width: 17px; height: 17px; }
+  @media (pointer: coarse) { #saybar { bottom: auto; top: max(190px, calc(env(safe-area-inset-top) + 180px)); } }
   /* what's just happened elsewhere on the island */
   #news { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px)); display: grid; gap: 5px; justify-items: start; max-width: min(72vw, 440px); }
   #news button { pointer-events: auto; background: none; border: 0; padding: 0; text-align: left; color: #fff1da; font: 500 italic 19px/1.25 var(--serif); text-shadow: 0 1px 8px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.8); cursor: pointer; animation: news 9s ease both; }
@@ -188,6 +199,7 @@
   #wholv { display: flex; align-items: center; gap: 14px; margin: 0 0 12px; color: #e6dfd2; font: 600 15px Inter, sans-serif; } #wholv b { font: 700 32px/1 var(--serif); color: var(--gold); margin-right: 4px; } #wholv span { display: inline-flex; align-items: center; gap: 4px; } #wholv svg { width: 16px; height: 16px; opacity: .8; }
   #whowhere { padding: 0; margin: 0 0 14px; }
   #whonote { margin: 0 0 16px; padding: 12px 14px; border-radius: 13px; background: rgba(255,244,225,.06); font: 500 italic 20px/1.3 var(--serif); overflow-wrap: anywhere; } #whonote[hidden] { display: none; }
+  .plain { display: block; margin: 2px auto 12px; padding: 6px 10px; background: none; border: 0; color: var(--muted); font: 500 13.5px Inter, sans-serif; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .plain:hover { color: var(--ink); } .plain[hidden] { display: none; }
   .done { width: 100%; padding: 13px; border: 0; border-radius: 999px; background: var(--ink); color: #14181c; font: 700 15px Inter, sans-serif; cursor: pointer; }
   #notetext { display: block; width: 100%; min-height: 96px; resize: none; margin: 0 0 8px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--edge); background: rgba(255,244,225,.07); color: var(--ink); font: 500 italic 21px/1.3 var(--serif); outline: none; user-select: text; -webkit-user-select: text; }
   #notetext:focus { border-color: rgba(242,200,108,.6); } #notetext::placeholder { color: rgba(207,198,182,.55); }
@@ -225,7 +237,7 @@
   #cardclose { width: 100%; padding: 13px; border: 0; border-radius: 999px; background: var(--ink); color: #14181c; font: 700 15px Inter, sans-serif; cursor: pointer; }
   @media (max-width: 560px) { .ltop p::before, .ltop p::after { display: none; } .ltop p { letter-spacing: .26em; } }
   @media (max-width: 560px) { .trav { grid-template-columns: 20px 12px minmax(0, 1fr) 34px; row-gap: 3px; } .trav .rank, .trav .cape, .trav .tot { grid-row: 1 / span 2; } .trav .nm { grid-column: 3; } .trav .nm small { display: none; } .trav .lv { grid-column: 3; grid-row: 2; } }
-  @media (max-width: 700px) { #place { top: 20%; } #toast { top: 27%; } #news { bottom: max(96px, calc(env(safe-area-inset-bottom) + 86px)); } .lv { gap: 7px; } .trav { gap: 8px; padding: 9px 8px; } #stats { padding: 9px 11px 10px; gap: 8px; border-radius: 16px; } .sk { width: 38px; height: 38px; } #skills { gap: 8px; } #bag { gap: 9px; } .mk { grid-template-columns: 34px minmax(0, 1fr) auto; } .mk .cost { grid-column: 2; grid-row: 2; } .mk button { grid-column: 3; grid-row: 1 / span 2; } .mkic { width: 34px; height: 34px; } .tabs button { font-size: 21px; padding: 4px 8px 6px; } .corner button { width: 40px; height: 40px; } .float { font-size: 20px; } }
+  @media (max-width: 700px) { #place { top: 20%; } #toast { top: 27%; } #news { bottom: max(96px, calc(env(safe-area-inset-bottom) + 86px)); max-width: 66vw; } .lv { gap: 7px; } .trav { gap: 8px; padding: 9px 8px; } #stats { padding: 9px 11px 10px; gap: 8px; border-radius: 16px; } .sk { width: 38px; height: 38px; } #skills { gap: 8px; } #bag { gap: 9px; } .mk { grid-template-columns: 34px minmax(0, 1fr) auto; } .mk .cost { grid-column: 2; grid-row: 2; } .mk button { grid-column: 3; grid-row: 1 / span 2; } .mkic { width: 34px; height: 34px; } .tabs button { font-size: 21px; padding: 4px 8px 6px; } .corner button { width: 40px; height: 40px; } .float { font-size: 20px; } #talk { bottom: max(94px, calc(env(safe-area-inset-bottom) + 84px)); } #talk button { width: 40px; height: 40px; } }
 </style>
 </head>
 <body>
@@ -248,6 +260,14 @@
   <div id="toast"></div>
   <div id="place"></div>
   <div id="news"><div id="saving" hidden><i></i><span>Saving</span></div></div>
+  <div id="talk" hidden>
+    <button id="wave" type="button" aria-label="Wave"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.200 11.400V5.300a1.100 1.100 0 0 1 2.200 0v3.900-5a1.100 1.100 0 0 1 2.200 0v5-4.300a1.100 1.100 0 0 1 2.200 0v4.800-2.900a1.100 1.100 0 0 1 2.200 0v5.300c0 3.100-2.100 5.400-5.200 5.400-2.400 0-3.800-1.100-4.900-3.100l-1.800-3.300a1.150 1.150 0 0 1 1.900-1.300z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg></button>
+    <button id="sayb" type="button" aria-label="Say something to those nearby"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.200c4.100 0 7.300 2.700 7.300 6.100s-3.200 6.100-7.300 6.100c-.8 0-1.600-.1-2.300-.3l-3.700 1.700.9-3.200C3.500 12.500 2.700 11 2.700 9.300c0-3.400 3.200-6.100 7.300-6.100z" fill="currentColor"/></svg></button>
+  </div>
+  <form id="saybar" hidden autocomplete="off">
+    <input id="saytext" type="text" maxlength="80" placeholder="Say to those nearby" aria-label="Say to those nearby" autocomplete="off" autocapitalize="sentences" enterkeyhint="send">
+    <button type="submit" aria-label="Say it"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M10.500 5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </form>
   <div id="atfire">
     <button id="campb" type="button" aria-label="The camp: make things, build, notes" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l7.5 13h-15z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 9.5l2.800 6.500H7.200z" fill="currentColor"/></svg></button>
     <button id="save" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2c.5 3-3.500 4.500-3.500 8.500 0 1.200.4 2.200 1 3-.2-1.600.5-2.800 1.500-3.500.2 1.500 1.500 2 1.500 3.800 0 .8-.3 1.500-.8 2 2.600-.5 4.300-2.600 4.300-5.300C14 6.500 11 5 10 2z" fill="currentColor"/></svg>Rest and save</button>
@@ -276,6 +296,7 @@
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 3l7.500 13h-15z" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/><path d="M10 9.500l2.800 6.500H7.200z" fill="currentColor"/></svg></span>At a fire: make a better blade, tools and armour, brew tonics, cook your catch, and bring what you have gathered to build the camp up.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 17.500S2.500 13 2.500 7.600C2.500 5 4.500 3 7 3c1.300 0 2.400.6 3 1.600C10.600 3.600 11.700 3 13 3c2.500 0 4.500 2 4.500 4.600C17.500 13 10 17.500 10 17.500z" fill="currentColor"/></svg></span>If something goes for you, you fight back by yourself.</li>
       <li><span class="dot"><svg viewBox="0 0 20 20"><circle cx="7.3" cy="6.8" r="2.7" fill="currentColor"/><path d="M2.2 16.2c0-3 2.2-5 5.1-5s5.1 2 5.1 5z" fill="currentColor"/><circle cx="13.9" cy="7.5" r="2.1" fill="currentColor" opacity=".65"/><path d="M12.4 11.3c3-.6 5.4 1.3 5.4 4.9h-4.100c0-1.900-.5-3.600-1.300-4.900z" fill="currentColor" opacity=".65"/></svg></span>The others by the fires are travellers, resting. Tap one to see who they are, or a fire's board for notes.</li>
+      <li><span class="dot"><svg viewBox="0 0 20 20"><path d="M10 3.200c4.100 0 7.300 2.700 7.300 6.100s-3.200 6.100-7.300 6.100c-.8 0-1.600-.1-2.300-.3l-3.700 1.700.9-3.200C3.500 12.500 2.700 11 2.700 9.300c0-3.400 3.200-6.100 7.300-6.100z" fill="currentColor"/></svg></span>When someone else is here at the same moment, you can wave to them, or say a line to whoever is near.</li>
     </ul>
     <div class="toggles"><label><input type="checkbox" id="tsound"> Sound</label><label><input type="checkbox" id="tmusic"> Music</label></div>
     <div id="keep" hidden></div>
@@ -313,6 +334,7 @@
     <p id="whodays" class="quiet"></p>
     <p id="whokit" class="quiet" hidden></p>
     <blockquote id="whonote" hidden></blockquote>
+    <button id="whomute" class="plain" type="button" hidden></button>
     <button class="done" type="button" data-close>Close</button>
   </div>
 </div>

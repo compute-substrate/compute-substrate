@@ -594,6 +594,21 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(Hr.mastered(xp) === 0b100001 && Hr.mastered(Hr.xpOf(0b100001)) === 0b100001 && Hr.mastered(S.NEW_PLAYER.xp) === 0 && masteryOf(Hr.xpOf(0b100001))?.id === masteryOf(xp)?.id, "the skills someone has mastered are said as a bit each, and the cape drawn from that is the one they wear");
 }
 
+// ── said aloud (here.ts): a line to whoever's near, and a wave ──
+{
+  const Hr = await import("./src/here"), bytes = (t: string) => new TextEncoder().encode(t).length;
+  const a = Hr.readAloud(Hr.tellSaid("  Anyone seen the whale?\n It was off the east shore.  "));
+  ok(!!a && "say" in a && a.say === "Anyone seen the whale? It was off the east shore.", "a line said aloud comes back as it was said, tidied to one line");
+  const w = Hr.readAloud(Hr.WAVE);
+  ok(!!w && "wave" in w, "and a wave as a wave");
+  const long = Hr.tidySaid("x".repeat(300)), wide = Hr.tidySaid("\u{1F33F}".repeat(300)), told = Hr.tellSaid("\u{1F33F}".repeat(300));
+  ok([...long].length === Hr.SAID_MAX && [...wide].length <= Hr.SAID_MAX && bytes(told) <= 256 && Hr.readAloud(told) !== null, `a line is ${Hr.SAID_MAX} characters at most, and never more than a door takes (${bytes(told)} bytes at its longest)`);
+  ok(Hr.tidySaid("left\u202Eright\u2066 \u200B\uFEFFhere") === "leftright here" && Hr.tidySaid("a\u0301\u0301\u0301\u0301\u0301\u0301b") === "a\u0301\u0301b" && Hr.tidySaid("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645") === "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645",
+    "what would turn the writing round, hide in it or pile up over it is taken out; what some writing needs between its letters is left");
+  ok([" ", "s1,", "s1, \n ", "s2,hello", "w2", "w1 ", "hello", "f1"].every(t => Hr.readAloud(t) === null) && Hr.readHere(Hr.tellSaid("hello")) === null && Hr.readHere(Hr.WAVE) === null,
+    "nothing said, or said some other way, isn't a line; and neither a line nor a wave is taken for where someone is");
+}
+
 // ── things to be seen (sights.ts): by the clock, the same for everyone, and each of them where it can be ──
 {
   const G = await import("./src/sights"), { DAY, timeOfDay } = await import("./src/sky"), w = S.theWorld();

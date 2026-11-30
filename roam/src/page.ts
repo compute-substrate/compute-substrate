@@ -9,7 +9,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { connect, writingKey, keyFromPrivate, hexToBytes, live, liveDoors, type Live } from "../../kit/src/index";
-import { HERE, tellHere, readHere, mastered, type Stance } from "./here";
+import { HERE, EARSHOT, WAVE, tellHere, readHere, tellSaid, tidySaid, readAloud, mastered, type Stance } from "./here";
 import { saveCopy } from "../../games/keepsafe";
 import { makeWriter, welcomeNew, HANDLED, FREE_STARTS } from "../../games/writing";
 import * as S from "./sim";
@@ -702,24 +702,37 @@ let wasAt = -2;
 // Each traveller says where they stand about once a second while they're walking and every few seconds
 // while they're not; what's heard from others is handed to the figures (others.ts). It's tried once the
 // island is open, and again now and then if no door answers. Nothing here is waited for by anything.
-const rested = new Set<string>();   // who's rested on the island before, as its saves say
-let hereCh: Live | null = null, hereAt = 0, hereWas = "", hereBegan = 0, hereTold = false;
+const rested = new Set<string>();   // who's rested on the island before: whoever has a save here
+// (one channel to listen with, open to anyone; one to speak with, once there's a key to: your own, or
+// through Doorway one made for the visit that Doorway lets speak for yours, if the person says it may)
+let hereEar: Live | null = null, hereCh: Live | null = null, hereAt = 0, hereWas = "", hereBegan = 0, hereTold = false;
 const arrived: string[] = [], toldHere = new Map<string, number>();
+let strangerAt = 0;
 async function goLive() {
-  if (hereCh) return;
+  if (hereEar) return;
   try {
     // (?live=<address>: a live channel to use besides those the network knows of, for trying things out)
     const doors = await liveDoors(net, { also: param.get("live") ? [param.get("live")!] : [] });
-    if (!doors.length) { setTimeout(goLive, 10 * 60_000); return; }
-    // (a key Doorway holds can't sign here yet: through Doorway you see who's about, and aren't seen)
-    hereCh = live(HERE, { doors, key: me.doorway ? undefined : keyFromPrivate(hexToBytes(me.backup())) });
+    if (!doors.length || hereEar) { if (!hereEar) setTimeout(goLive, 10 * 60_000); return; }
+    // what to speak with. Through Doorway the person's asked first (nothing waits on their answer), it
+    // lasts a day, and so it's asked for again before the day is out if the island's still open
+    const voice = () => me.speaker(HERE).then(sp => { if (!sp) return; hereCh?.close(); hereCh = live(HERE, { doors, ...sp }); if (sp.grant) setTimeout(voice, Math.max(60_000, sp.grant.until * 1000 - Date.now() - 4 * 3600_000)); }).catch(() => {});
+    voice();
+    hereEar = live(HERE, { doors });
     hereBegan = performance.now();
-    hereCh.listen(said => {
+    hereEar.listen(said => {
       const now = Date.now();
       for (const m of said) {
         if (m.from === mine) continue;
         const h = readHere(m.text);
-        if (h && others.hear(m.from, m.at, h, now, rested.has(m.from)) && now - (toldHere.get(m.from) ?? 0) > 600_000) { toldHere.set(m.from, now); arrived.push(m.from); }
+        if (h) {
+          const known = rested.has(m.from);
+          // (a line for each who comes; of those the island doesn't know yet, who cost nothing to be, no more than one a minute)
+          if (others.hear(m.from, m.at, h, now, known) && now - (toldHere.get(m.from) ?? 0) > 600_000 && (known || !hereTold || now - strangerAt > 60_000)) { toldHere.set(m.from, now); if (!known) strangerAt = now; arrived.push(m.from); }
+          continue;
+        }
+        const a = readAloud(m.text);
+        if (a) hearAloud(m.from, m.at, a, now);
       }
     });
   } catch (e) { console.error(e); }
@@ -740,12 +753,80 @@ function sayHere(ss: S.Session, p: THREE.Vector3, moving: boolean, camp: number,
   hereCh.say(tellHere({ x: p.x, z: p.z, h, st, gear: ss.you.gear, hat: ss.you.hat, rare: ss.you.rare ?? 0, mast: mastered(ss.you.xp), look: lookCode() })).catch(() => {});
 }
 
+// ── talking (here.ts): a line to whoever's near, or a wave ──
+// What you say is shown over your own head at once and sent the way your whereabouts are. What someone
+// else says is shown over theirs if they're within earshot, the island knows them (they've rested here:
+// that's what a voice costs) and you haven't stopped hearing them. A wave needs none of that to be seen.
+const muted = new Set<string>(get<string[]>("roam.muted", []));
+const wavedBy = new Map<string, number>();
+let saidLast = 0, wavedLast = 0, toldFar = 0, toldRest = 0;
+const inEarshot = (addr: string) => { const q = others.where(addr); return !!q && !!s && Math.hypot(q.x - youAt().x, q.z - youAt().z) <= EARSHOT; };
+// (you can speak whenever there's a way to; the buttons and Enter are there while there's someone to speak to)
+const canSpeak = () => playing && !dead && !!hereCh?.speaks;
+const canTalk = () => canSpeak() && others.here > 0;
+function hearAloud(from: string, at: number, a: { say: string } | { wave: true }, now: number) {
+  const voiced = rested.has(from) && !muted.has(from) && inEarshot(from);
+  if ("wave" in a) {
+    if (others.wave(from, at, now) && voiced && now - (wavedBy.get(from) ?? 0) > 20_000) { wavedBy.set(from, now); heard.push([`${pretty(from)} waves`, null]); }
+    return;
+  }
+  if (!voiced) return;
+  const seen = others.speak(from, at, a.say, now);
+  if (seen === null) return;
+  audio.said();
+  // (someone behind you, or off the edge of what you can see: what they said is put where the news is)
+  if (!seen) heard.push([`${pretty(from)}: ${a.say}`, null]);
+}
+function sayAloud(raw: string): boolean {
+  const text = tidySaid(raw), now = Date.now();
+  if (!text || !canSpeak() || now - saidLast < 2000) return false;
+  saidLast = now; others.mine(text, now); hereCh!.say(tellSaid(text)).catch(() => {});
+  const p = youAt();
+  if (!others.near(p.x, p.z, EARSHOT) && now - toldFar > 45_000) { toldFar = now; heard.push(["Nobody's near enough to hear you", null]); }
+  return true;
+}
+function waveNow() {
+  const now = Date.now();
+  if (!canSpeak() || now - wavedLast < 3000) return;
+  wavedLast = now; doing.waveAt = clock; hereCh!.say(WAVE).catch(() => {});
+}
+const sayText = $("saytext") as HTMLInputElement;
+function openSay() {
+  if (!canTalk()) return;
+  // (nobody's shown the words of someone the island doesn't know yet: said plainly, not left to be found out)
+  if (firstJourney) { if (Date.now() - toldRest > 20_000) { toldRest = Date.now(); heard.push(["Once you've rested at a fire, those nearby can hear you", null]); } return; }
+  $("saybar").hidden = false; sayText.focus();
+}
+function shutSay() { if ($("saybar").hidden) return; $("saybar").hidden = true; sayText.blur(); }
+$("sayb").onclick = openSay; $("wave").onclick = waveNow;
+($("saybar") as HTMLFormElement).onsubmit = e => { e.preventDefault(); if (!sayText.value.trim()) return shutSay(); if (sayAloud(sayText.value)) { sayText.value = ""; shutSay(); } };
+// (the arrow doesn't take the typing's place as it's pressed, so pressing it isn't leaving)
+$("saybar").querySelector("button")!.addEventListener("mousedown", e => e.preventDefault());
+sayText.addEventListener("keydown", e => { if (e.key === "Escape") shutSay(); });
+sayText.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== sayText) $("saybar").hidden = true; }, 150));
+// (a button pressed with the mouse or a finger doesn't keep hold of the keyboard afterwards: Enter is for talking, not for pressing it again)
+$("hud").addEventListener("click", e => { const a = document.activeElement; if (e.detail > 0 && a instanceof HTMLButtonElement && $("hud").contains(a)) a.blur(); });
+// Enter: say something, when there's someone to say it to and nothing else is open
+addEventListener("keydown", e => {
+  if (e.key !== "Enter" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !canTalk()) return;
+  const t = e.target as HTMLElement | null;
+  if (t && /^(INPUT|TEXTAREA|BUTTON|SELECT|A)$/.test(t.tagName)) return;
+  if (document.querySelector(".veil:not([hidden])") || !$("card").hidden || !$("looks").hidden) return;
+  e.preventDefault(); openSay();
+});
+// the two buttons are there while there's anyone to wave or talk to
+// (a line being typed isn't taken away because the last of them has just walked off)
+function talkShown() { const on = canTalk() && !dressing; if ($("talk").hidden === on) $("talk").hidden = !on; if (!canSpeak() || dressing) shutSay(); }
+// the camp nearest a place, for saying roughly where someone is
+function campNear(x: number, z: number) { let best = 0, d = Infinity; S.theWorld().camps.forEach((c, i) => { const q = toWorld(c.x, c.y), far = Math.hypot(q.x - x, q.y - z); if (far < d) { d = far; best = i; } }); return best; }
+
 // ── everyone else: who's rested here, how far they've come, what they've pinned up ──
 let isle: Island | null = null, isleWhole = false, isleBusy = false, isleAt = 0, noteNext = "", tab: "people" | "notes" = "people";
 function takeIsland(next: Island, whole: boolean) {
   if (whole && isle && isleWhole) tell(isle, next);
   isle = next; isleWhole ||= whole;
-  rested.clear(); for (const t of next.travellers) if (t.sure) rested.add(t.addr);
+  // (whoever has a save here, checked through yet or not: writing one is what it costs to be known)
+  rested.clear(); for (const t of next.travellers) rested.add(t.addr);
   if (isleWhole) flora.setNamed(flora.keeps.map(k => cutOn(k, next.memory)?.addr ?? null));
   const them = next.travellers.filter(t => t.addr !== mine);
   others.set(them); camps.setNotes(CAMP_NAMES.map((_, i) => next.notes.filter(n => n.camp === i).length)); syncCamps();
@@ -860,13 +941,14 @@ $("campbody").onclick = e => {
   else if (b.dataset.make) pending.push({ t: 0, k: "make", what: +b.dataset.make });
   else pending.push({ t: 0, k: "give", what: +b.dataset.give!, n: +b.dataset.n! });
 };
+const hereNear = (addr: string) => { const q = others.where(addr); return q ? `, near ${CAMP_NAMES[campNear(q.x, q.z)]}` : ""; };
 const lv = (p: S.Player) => SKILL_IX.map(i => `<span>${SKILL_ICON[i]}${S.levelOf(p.xp[i])}</span>`).join("");
 function drawIsland() {
   $("tab-people").classList.toggle("on", tab === "people"); $("tab-notes").classList.toggle("on", tab === "notes");
   const el = $("isle"), here = !!s && playing && S.atCamp(s) >= 0;
   if (!isle) { el.innerHTML = `<p class="quiet">Looking over the island</p>`; return; }
   if (tab === "people") {
-    el.innerHTML = isle.travellers.map((t, i) => `<button type="button" class="trav${t.addr === mine ? " me" : ""}" data-who="${t.addr}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(t.addr).getStyle()}"></i><span class="nm"><b>${esc(pretty(t.addr))}${t.addr === mine ? " <em>you</em>" : others.isHere(t.addr) ? " <em>here now</em>" : ""}</b><small>${t.days === 1 ? "1 day" : `${t.days} days`}. ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></span><span class="lv">${lv(t.you)}</span><b class="tot">${totalLevel(t.you)}</b></button>`).join("")
+    el.innerHTML = isle.travellers.map((t, i) => `<button type="button" class="trav${t.addr === mine ? " me" : ""}" data-who="${t.addr}"><i class="rank">${i + 1}</i><i class="cape" style="background:${capeOf(t.addr).getStyle()}"></i><span class="nm"><b>${esc(pretty(t.addr))}${t.addr === mine ? " <em>you</em>" : others.isHere(t.addr) ? ` <em>here now${hereNear(t.addr)}</em>` : ""}</b><small>${t.days === 1 ? "1 day" : `${t.days} days`}. ${CAMP_NAMES[t.you.camp]}, ${ago(t.time)}</small></span><span class="lv">${lv(t.you)}</span><b class="tot">${totalLevel(t.you)}</b></button>`).join("")
       + (isle.travellers.some(t => t.addr === mine) ? "" : `<p class="quiet">${isle.travellers.length ? "Rest at a fire and you'll be here too." : "Nobody has rested here yet. Rest at a fire and you'll be the first."}</p>`);
   } else {
     el.innerHTML = `<button type="button" class="leave" id="leave"${here ? "" : " disabled"}>${IC.pen}${here ? "Leave a note here" : "Leave a note at any fire"}</button>`
@@ -888,6 +970,9 @@ function showWho(addr: string, echo = false) {
   const stones = isleWhole ? firstsOf(addr, isle!.memory).length : 0;
   setText($("whodays"), `${addr === mine ? "You've" : "Has"} rested on the island on ${t.days === 1 ? "one day" : `${t.days} different days`}.${stones ? ` ${addr === mine ? "Your name is" : "Named"} on ${stones === 1 ? "a standing stone" : `${["", "", "two", "three", "four", "five", "six", "seven"][stones]} standing stones`}.` : ""}`);
   $("whonote").hidden = !note; if (note) setText($("whonote"), note.text);
+  // (someone here now can be stopped being heard, and heard again: kept in this browser, and nobody's told)
+  const mb = $("whomute"); mb.hidden = addr === mine || !(about || muted.has(addr)); setText(mb, muted.has(addr) ? "Hear them again" : "Stop hearing them");
+  mb.onclick = () => { if (muted.has(addr)) muted.delete(addr); else { muted.add(addr); others.hush(addr); } put("roam.muted", [...muted].slice(-500)); showWho(addr, echo); };
   $("island").hidden = true; $("camp").hidden = true; $("who").hidden = false;
 }
 function openNote() { if (!s || !playing || S.atCamp(s) < 0) return; $("island").hidden = true; $("camp").hidden = true; ($("notetext") as HTMLTextAreaElement).value = noteNext; $("note").hidden = false; setTimeout(() => $("notetext").focus(), 50); }
@@ -1030,7 +1115,7 @@ function frame(now: number) {
     if (dressing && !moving) doing.heading = dressFace;
     // fishing: a float out on the rings, nodding
     const out = ss.task?.kind === "fish" && doing.action === "fish"; bobber.visible = out; if (out) { const q = flora.spotAt(ss.task!.id); bobber.position.set(q.x, 0.06 + Math.sin(clock * 2.3) * 0.025 - (doing.beat > 0.9 ? 0.06 : 0), q.z); }
-    sayHere(ss, p, moving, camp, now); sayArrived(now);
+    sayHere(ss, p, moving, camp, now); sayArrived(now); talkShown();
     you.animate(doing, clock, dt, () => { if (!playing) return; const sand = kindAt(p.x, p.z) === S.T.Sand; audio.step(sand); fx.bits(p.clone().setY(p.y + 0.05), { n: 2, colors: sand ? ["#e2cb93", "#cdb680"] : ["#9db86a", "#8a7a55"], speed: 0.5, up: 0.5, size: 0.1, life: 0.45, gravity: 1.5 }); });
     // them
     const safe = doing.resting; let fighting = 0;
@@ -1062,7 +1147,7 @@ function frame(now: number) {
   if (canvas.width !== Math.round(cw * pr) || canvas.height !== Math.round(ch * pr)) { renderer.setSize(cw, ch, false); composer.setPixelRatio(pr); composer.setSize(cw, ch); camera.aspect = cw / ch; camera.fov = cw < ch ? 48 : 40; camera.updateProjectionMatrix(); }
   placeCamera(dt);
   camera.updateMatrixWorld();
-  others.update(Date.now(), clock, dt, camera, cam.at, cw, ch);
+  others.update(Date.now(), clock, dt, camera, cam.at, cw, ch, s && playing ? you.root.position : null, doing.resting && !doing.moving && doing.action === "idle");
   if (playing && now - isleAt > 75_000 && isleAt) loadIsland();
   say(now);
   fx.update(dt, clock, camera, ch * pr);
@@ -1101,6 +1186,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); } };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); }, sayAloud, waveNow, openSay, muted, rested, canTalk, get playing() { return playing; }, get first() { return firstJourney; } };
 requestAnimationFrame(frame);
 open();

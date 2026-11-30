@@ -242,6 +242,8 @@ export const audio = {
   whale(near: number) { if (near > 0.02) { tone("sine", 196, 131, 2.6, 0.085 * near, { attack: 0.6, wet: 0.9 }); tone("sine", 262, 175, 2.0, 0.05 * near, { at: 1.1, attack: 0.5, wet: 0.9 }); } },
   splash(near: number, big: boolean) { if (near > 0.02) { hiss("lowpass", 2200, 260, 0.5, big ? 1.8 : 0.9, (big ? 0.42 : 0.2) * near, { attack: 0.02, wet: 0.45 }); if (big) tone("sine", 82, 38, 0.7, 0.32 * near); } },
   // a sign that something's about: three soft notes
+  // someone near has said something: a small soft knock, twice
+  said() { tone("sine", 700, 620, 0.07, 0.03, { wet: 0.5, attack: 0.01 }); tone("sine", 880, 800, 0.08, 0.026, { at: 0.085, wet: 0.5, attack: 0.01 }); },
   sight() { [659, 880, 1175].forEach((f, i) => tone("sine", f, f, 1.6, 0.04, { at: i * 0.22, wet: 0.95, attack: 0.2 })); },
   begin() { [294, 440, 587, 740].forEach((f, i) => tone("sine", f, f, 2.6, 0.06, { at: i * 0.12, wet: 1, attack: 0.4, bus: musicBus })); hiss("bandpass", 300, 1400, 0.6, 1.6, 0.05, { wet: 0.5, attack: 0.6 }); },
 };
