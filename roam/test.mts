@@ -609,6 +609,18 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     "nothing said, or said some other way, isn't a line; and neither a line nor a wave is taken for where someone is");
 }
 
+// ── one traveller, one place (here.ts): of two pages of the same traveller, the one opened last is the one that's seen ──
+{
+  const Hr = await import("./src/here");
+  const a = { since: 1_764_500_000_000, word: "k3f9a2" }, b = { since: 1_764_500_060_000, word: "b7q1zz" }, twin = { since: a.since, word: "z0000" };
+  const back = Hr.readSince(Hr.tellSince(a.since, a.word));
+  ok(!!back && back.since === a.since && back.word === a.word, "when a page was opened comes back as it was said");
+  ok(Hr.isLater(a, b) && !Hr.isLater(b, a) && Hr.isLater(a, twin) !== Hr.isLater(twin, a) && !Hr.isLater(a, a), "of two pages, each works out the same one to be the later: by when they were opened, or by their words if that was the same instant");
+  ok(["h1", "h1,12,abcd", "h1,1764500000000", "h1,1764500000000,AB CD", "h1,1764500000000,abc", "h2,1764500000000,abcd", "h1,-1764500000000,abcd"].every(t => Hr.readSince(t) === null)
+    && Hr.readHere(Hr.tellSince(a.since, a.word)) === null && Hr.readAloud(Hr.tellSince(a.since, a.word)) === null && Hr.readSince(Hr.WAVE) === null,
+    "nothing else is taken for it, and it's taken for nothing else (a page from before this was thought of just passes it over)");
+}
+
 // ── things to be seen (sights.ts): by the clock, the same for everyone, and each of them where it can be ──
 {
   const G = await import("./src/sights"), { DAY, timeOfDay } = await import("./src/sky"), w = S.theWorld();

@@ -61,3 +61,18 @@ export function readAloud(text: string): { say: string } | { wave: true } | null
   const say = tidySaid(text.slice(3));
   return say ? { say } : null;
 }
+
+// ── one traveller, one place ──
+// The same traveller open twice (two windows, a phone and a computer) is two pages each saying where
+// they stand, and whoever's watching would see one figure thrown back and forth between the two. So
+// each page says once, as it comes, when it was opened (`h1`, with a word of its own to tell it from
+// the other); a page that hears one opened after it steps aside and says nothing while that one's
+// about, and one that hears an older one says its own again so the older hears it. The one opened last
+// is the one that's seen.
+export const tellSince = (since: number, word: string) => `h1,${Math.floor(since)},${word}`;
+export function readSince(text: string): { since: number; word: string } | null {
+  const m = /^h1,(\d{10,16}),([0-9a-z]{4,12})$/.exec(text);
+  return m ? { since: +m[1], word: m[2] } : null;
+}
+// of two pages of the same traveller, is the other the later? (opened later; or, opened in the same instant, by its word)
+export const isLater = (mine: { since: number; word: string }, theirs: { since: number; word: string }) => theirs.since > mine.since || (theirs.since === mine.since && theirs.word > mine.word);

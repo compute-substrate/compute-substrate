@@ -9,7 +9,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { connect, writingKey, keyFromPrivate, hexToBytes, live, liveDoors, type Live } from "../../kit/src/index";
-import { HERE, EARSHOT, WAVE, tellHere, readHere, tellSaid, tidySaid, readAloud, mastered, type Stance } from "./here";
+import { HERE, EARSHOT, WAVE, tellHere, readHere, tellSaid, tidySaid, readAloud, tellSince, readSince, isLater, mastered, type Stance } from "./here";
 import { saveCopy } from "../../games/keepsafe";
 import { makeWriter, welcomeNew, HANDLED, FREE_STARTS } from "../../games/writing";
 import * as S from "./sim";
@@ -714,14 +714,14 @@ async function goLive() {
     if (!doors.length || hereEar) { if (!hereEar) setTimeout(goLive, 10 * 60_000); return; }
     // what to speak with. Through Doorway the person's asked first (nothing waits on their answer), it
     // lasts a day, and so it's asked for again before the day is out if the island's still open
-    const voice = () => me.speaker(HERE).then(sp => { if (!sp) return; hereCh?.close(); hereCh = live(HERE, { doors, ...sp }); if (sp.grant) setTimeout(voice, Math.max(60_000, sp.grant.until * 1000 - Date.now() - 4 * 3600_000)); }).catch(() => {});
+    const voice = () => me.speaker(HERE).then(sp => { if (!sp) return; hereCh?.close(); hereCh = live(HERE, { doors, ...sp }); saySince(Date.now(), true); if (sp.grant) setTimeout(voice, Math.max(60_000, sp.grant.until * 1000 - Date.now() - 4 * 3600_000)); }).catch(() => {});
     voice();
     hereEar = live(HERE, { doors });
     hereBegan = performance.now();
     hereEar.listen(said => {
       const now = Date.now();
       for (const m of said) {
-        if (m.from === mine) continue;
+        if (m.from === mine) { hearSelf(m.text, now); continue; }
         const h = readHere(m.text);
         if (h) {
           const known = rested.has(m.from);
@@ -741,14 +741,36 @@ function sayArrived(now: number) {
   if (!hereTold) { hereTold = true; const n = arrived.length; heard.push([n === 1 ? `${pretty(arrived[0])} is on the island right now` : `${n} others are on the island right now`, "people"]); arrived.length = 0; return; }
   heard.push([`${pretty(arrived.shift()!)} has come onto the island`, "people"]); arrived.length = Math.min(arrived.length, 3);
 }
+// One traveller, one place (here.ts): this island open twice is two pages, and only the one opened last
+// says where it stands. This one steps aside while it hears a later one about, and comes back when it
+// hasn't for a while (that one was closed, or put away behind this).
+const opened = { since: Date.now(), word: Math.random().toString(36).slice(2, 10).padEnd(4, "0") }, saidHere: string[] = [];
+let aside = false, selfAt = 0, sinceAt = 0, asideTold = 0;
+const saySince = (now: number, first = false) => { if (!hereCh?.speaks || (!first && now - sinceAt < 5000)) return; sinceAt = now; hereCh.say(tellSince(opened.since, opened.word)).catch(() => {}); };
+function hearSelf(text: string, now: number) {
+  const o = readSince(text);
+  if (o) {
+    if (o.word === opened.word) return;
+    selfAt = now;
+    if (!isLater(opened, o)) return saySince(now);   // (an older page of yours: told again when this one was opened, so it hears it and steps aside)
+    if (!aside) { aside = true; if (now - asideTold > 300_000) { asideTold = now; heard.push(["You're on the island in another window too. That's the one others see", null]); } }
+    return;
+  }
+  // (where you stand, said by a page that isn't this one: whichever of the two was opened first hasn't heard so yet)
+  if (text.startsWith("f1,") && !saidHere.includes(text)) { selfAt = now; if (!aside) saySince(now); }
+}
 // where you are, for whoever else is here
 function sayHere(ss: S.Session, p: THREE.Vector3, moving: boolean, camp: number, now: number) {
-  if (!hereCh?.speaks || !(playing || saving)) return;
+  // (by the clock on the wall, as what's heard is timed; `now`, below, is the picture's own clock)
+  if (aside && Date.now() - selfAt > 20_000) { aside = false; saySince(Date.now()); }
+  if (!hereCh?.speaks || aside || !(playing || saving)) return;
   const st: Stance = dead ? "d" : moving ? "w" : clock - doing.pickAt < 0.6 ? "p" : doing.action === "chop" ? "c" : doing.action === "mine" ? "m" : doing.action === "fish" ? "f" : doing.action === "fight" ? "x" : camp >= 0 && !dressing && !ss.task ? "s" : "i";
   if (now - hereAt < 350 || (st === hereWas && now - hereAt < (st === "w" ? 900 : 3000))) return;
   hereAt = now; hereWas = st;
   const h = Math.atan2(Math.sin(doing.heading), Math.cos(doing.heading));
-  hereCh.say(tellHere({ x: p.x, z: p.z, h, st, gear: ss.you.gear, hat: ss.you.hat, rare: ss.you.rare ?? 0, mast: mastered(ss.you.xp), look: lookCode() })).catch(() => {});
+  const said = tellHere({ x: p.x, z: p.z, h, st, gear: ss.you.gear, hat: ss.you.hat, rare: ss.you.rare ?? 0, mast: mastered(ss.you.xp), look: lookCode() });
+  saidHere.push(said); if (saidHere.length > 12) saidHere.shift();
+  hereCh.say(said).catch(() => {});
 }
 
 // ── talking (here.ts): a line to whoever's near, or a wave ──
@@ -760,7 +782,7 @@ const wavedBy = new Map<string, number>();
 let saidLast = 0, wavedLast = 0, toldFar = 0, toldRest = 0;
 const inEarshot = (addr: string) => { const q = others.where(addr); return !!q && !!s && Math.hypot(q.x - youAt().x, q.z - youAt().z) <= EARSHOT; };
 // (you can speak whenever there's a way to; the buttons and Enter are there while there's someone to speak to)
-const canSpeak = () => playing && !dead && !!hereCh?.speaks;
+const canSpeak = () => playing && !dead && !aside && !!hereCh?.speaks;
 const canTalk = () => canSpeak() && others.here > 0;
 function hearAloud(from: string, at: number, a: { say: string } | { wave: true }, now: number) {
   const voiced = rested.has(from) && !muted.has(from) && inEarshot(from);
@@ -1184,6 +1206,6 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); }, sayAloud, waveNow, openSay, muted, rested, canTalk, get playing() { return playing; }, get first() { return firstJourney; } };
+if (param.has("debug")) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); }, sayAloud, waveNow, openSay, muted, rested, canTalk, get aside() { return aside; }, get playing() { return playing; }, get first() { return firstJourney; } };
 requestAnimationFrame(frame);
 open();
