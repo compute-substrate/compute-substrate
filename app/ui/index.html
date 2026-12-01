@@ -816,8 +816,11 @@
     return doorsCache;
   }
   const onDoors = new Map(); // cid -> how many doors have it
+  // why no door would take a site, when every door that answered gave a reason other than "no name
+  // points to it yet" (which only means waiting): too big, the door is full, not intact
+  const refused = new Map(); // cid -> the reason
   async function seed(cid) {
-    let n = 0, car = null;
+    let n = 0, car = null, waiting = 0, why = null;
     for (const d of await doorList()) {
       try {
         const head = await fetch(`${d}/sites/${cid}.car`, { method: "HEAD", signal: AbortSignal.timeout(15_000) });
@@ -826,9 +829,12 @@
         car ??= await invoke("site_car", { cid });
         const r = await fetch(`${d}/sites/${cid}.car`, { method: "POST", headers: { "content-type": "application/vnd.ipld.car" }, body: car, signal: AbortSignal.timeout(300_000) });
         if (r.ok) n++;
+        else if (r.status === 403) waiting++;
+        else why = String((await r.json().catch(() => ({}))).message ?? "") || `${new URL(d).host} answered ${r.status}.`;
       } catch {}
     }
     onDoors.set(cid, n);
+    if (!n && !waiting && why) refused.set(cid, why); else refused.delete(cid);
     return n;
   }
   // Your sites: each one opened by name, and the Commonplace the app carries, with whether it's
@@ -928,7 +934,7 @@
   // Publish a site: pick a folder; it's packed here into one site with one address (the same one
   // `npx ipfs-car pack` gives), kept, and helped up. You point one of your names at it on that name's
   // page (approving once in Cairn), and the moment that record is in a block, the doors take it.
-  let pending = null; // { cid, name, until }
+  let pending = null; // { cid, name, until, by }: by "here" once Doorway's own key has pointed the name, "wallet" while it's to be approved on commonplace.place
   let pointing = null; // { name, profile }: a name Doorway's key holds, waiting for the second press
   let getting = null;  // { name, fee }: a free name, waiting for the second press to get it
   $("publishCopy").onclick = () => navigator.clipboard.writeText($("publishCid").textContent).then(() => { $("publishCopy").textContent = "Copied"; setTimeout(() => $("publishCopy").textContent = "Copy", 1500); }).catch(() => {});
@@ -947,7 +953,7 @@
   $("publishFolder").onchange = () => { const list = [...$("publishFolder").files]; $("publishFolder").value = ""; publish(list); };
   async function publish(list) {
     if (!list.length) return;
-    $("publishBox").hidden = false; $("publishForm").hidden = true; $("publishBox").classList.remove("done");
+    $("publishBox").hidden = false; $("publishForm").hidden = true; $("publishBox").classList.remove("done"); publishWaiting(false);
     $("publishSaid").textContent = `Packing ${list.length === 1 ? "it" : list.length + " files"}…`; $("publishStatus").textContent = ""; $("publishAddr").hidden = true;
     try {
       // a folder holding just a .car: that's the site, already packed
@@ -975,10 +981,15 @@
       renderSites();
     } catch (err) { $("publishSaid").textContent = String(err && err.message || err); }
   }
+  // Once Doorway's own key has pointed a name at the site, there is nothing more to press: the name's
+  // box and button are put away until the site is up, so a second press can't send (and pay for)
+  // the same record again.
+  const publishWaiting = on => { $("publishForm").hidden = on; $("publishForm").querySelector("button").disabled = false; };
   $("publishForm").onsubmit = async e => {
     e.preventDefault();
+    if (!pending || (pending.name && pending.by === "here")) return;
     const name = $("publishName").value.trim().toLowerCase().replace(/\.csd$/, "");
-    if (!pending || !/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(name)) { $("publishStatus").textContent = "Names are letters, digits and dashes."; return; }
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(name)) { $("publishStatus").textContent = "Names are letters, digits and dashes."; return; }
     const st = $("publishStatus"), btn = $("publishForm").querySelector("button");
     // a name Doorway's key holds: pointed right here, signed by that key
     if (wallet && pointing?.name !== name) {
@@ -1016,17 +1027,17 @@
         const tip = (await (await fetch(`${node}/tip`)).json()).height;
         await send(node, wallet.key, W.pointAsk(name, pointing.profile, pending.cid, tip));
         pointing = null; btn.textContent = "Point it here";
-        pending.name = name; pending.until = Date.now() + 60 * 60_000;
-        st.textContent = `Putting your site up at ${name}…`;
+        pending.name = name; pending.by = "here"; pending.until = Date.now() + 60 * 60_000;
+        publishWaiting(true);
         publishTick();
       } catch (err) {
         const m = String(err && err.message || err);
         if (/Not enough CSD/.test(m)) needMore(st, "Pointing a name costs 0.25 CSD, and your key has too little."); else st.textContent = m;
+        btn.disabled = false;
       }
-      btn.disabled = false;
       return;
     }
-    pending.name = name; pending.until = Date.now() + 60 * 60_000;
+    pending.name = name; pending.by = "wallet"; pending.until = Date.now() + 60 * 60_000;
     $("publishStatus").textContent = "Opening your name's page on commonplace.place. Sign in with the wallet that holds the name (Cairn), and approve the change there.";
     await openName("commonplace", false).catch(() => {}); // the newest Commonplace, for its name page
     // on commonplace.place (https), where wallet extensions like Cairn work: a name is signed for
@@ -1106,7 +1117,7 @@
           if (r.cid) {
             regSay(`✓ ${r.name} is yours. Putting your site there…`);
             await send(node, wallet.key, W.pointAsk(r.name, o.profile ?? {}, r.cid, tip));
-            pending = { cid: r.cid, name: r.name, until: Date.now() + 60 * 60_000 };
+            pending = { cid: r.cid, name: r.name, by: "here", until: Date.now() + 60 * 60_000 };
             regSay(`✓ ${r.name} is yours, for a year. Putting your site up there…`);
             publishTick();
           } else regSay(`✓ ${r.name} is yours, for a year.`);
@@ -1152,20 +1163,34 @@
   setTimeout(namesDue, 20_000);
   setInterval(namesDue, 12 * 3600_000);
 
-  // until the doors take it: they do once the name's record is in a block, about two minutes
+  // until the doors take it: they do once the name's record is in a block, a few minutes. One wait at
+  // a time, however often it's asked for, and it says what is being waited on: when Doorway's own key
+  // pointed the name there is nothing left to approve; when the name is held in a wallet, there is.
+  let publishTimer = null, publishTicking = false;
+  const publishSaid = p => p.by === "wallet"
+    ? `Waiting for you to approve it on commonplace.place, with the wallet that holds ${p.name}. Your site goes up a few minutes after you do.`
+    : `Putting your site up at ${p.name}. That takes a few minutes, and there's nothing more to do: it opens here when it's up.`;
   async function publishTick() {
-    if (!pending || !pending.name) return;
-    if (Date.now() > pending.until) { $("publishStatus").textContent = "It didn't go up within an hour. Check that the name points to it, then use Publish again."; pending = null; return; }
-    const n = await seed(pending.cid);
+    clearTimeout(publishTimer); publishTimer = null;
+    if (!pending || !pending.name || publishTicking) return;
+    const st = $("publishStatus");
+    if (Date.now() > pending.until) { st.textContent = "It didn't go up within an hour. Check that the name points to it, then use Publish again."; pending = null; publishWaiting(false); return; }
+    const p = pending;
+    if (p.by !== "wallet") st.textContent = publishSaid(p);
+    publishTicking = true;
+    let n = 0; try { n = await seed(p.cid); } finally { publishTicking = false; }
+    if (pending !== p) return publishTick(); // another site was chosen meanwhile: that one is waited for now
     if (n > 0) {
-      const name = pending.name; pending = null;
-      $("publishStatus").textContent = `✓ It's up. Opening ${name}…`;
+      const name = p.name; pending = null; publishWaiting(true);
+      st.textContent = `✓ It's up. Opening ${name}…`;
       await openName(name);
       renderSites();
       return;
     }
-    $("publishStatus").textContent = `Putting your site up at ${pending.name}, as soon as you've approved it…`;
-    setTimeout(publishTick, 30_000);
+    const why = refused.get(p.cid);
+    if (why) { st.textContent = `The doors didn't take your site: ${why}`; pending = null; publishWaiting(false); return; }
+    st.textContent = publishSaid(p);
+    publishTimer = setTimeout(publishTick, 30_000);
   }
 
   // An author's own site: a .car they made (npx ipfs-car pack <folder>, or their build's), checked
