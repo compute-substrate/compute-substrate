@@ -212,7 +212,9 @@ export async function reservation(node: string, name: string, commitHeight: numb
   const j = r.ok ? await r.json() : null;
   if (!j?.ok) throw new Error("NODE_EVENTS_UNAVAILABLE");
   const events = (j.events as any[]).map(e => { try { return eventOf(e.txid, parseTx(hex(e.tx_raw)), e.height, e.pos); } catch { return null; } }).filter(Boolean);
-  return resolve(events as any, tip).names[name];
+  // (the name's own record, or none: see readName)
+  const names = resolve(events as any, tip).names as Record<string, any>;
+  return Object.prototype.hasOwnProperty.call(names, name) ? names[name] : undefined;
 }
 
 // the block a transaction of this key's landed in, once it has

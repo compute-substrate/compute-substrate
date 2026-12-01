@@ -10,7 +10,7 @@
 // A site's title and icon come from the site itself: its index.html and the icon it names, fetched
 // from a door one file at a time (/sites/<cid>.car?path=…) and checked against the site's address,
 // so a door can't dress a site up as something else.
-import { resolve } from "@inversealtruism/cairnx-core";
+import { resolve, nameView } from "@inversealtruism/cairnx-core";
 import { allEvents, getJson, hex, parseTx, signer } from "./main";
 import { fileFromCar } from "./site";
 import { connect } from "../../../kit/src/index";
@@ -53,11 +53,13 @@ export async function listSites(node: string): Promise<{ tip: number; sites: Lis
   }
   const sites: Listed[] = [];
   for (const [name, st] of Object.entries(state)) {
-    if (!st || st.expired || st.pending) continue;
-    const cid = /^ipfs:\/\/(b[a-z2-7]{50,100})$/.exec(st.profile?.["contenthash"] ?? "")?.[1];
+    // held names only, by the names' own reading of the replay (a pending or lapsed name points nowhere)
+    const v = nameView(state, name);
+    if (v?.state !== "held") continue;
+    const cid = /^ipfs:\/\/(b[a-z2-7]{50,100})$/.exec(v.profile["contenthash"] ?? "")?.[1];
     if (!cid) continue;
     const r = recs.get(name);
-    sites.push({ key: name, name, cid, owner: String(st.owner ?? ""), recommenders: r ? [...r.who] : [], listing: r?.listing ?? null, since: setAt.get(name) ?? Number(st.height ?? 0), keptUntil: until(cid) });
+    sites.push({ key: name, name, cid, owner: String(v.owner ?? ""), recommenders: r ? [...r.who] : [], listing: r?.listing ?? null, since: setAt.get(name) ?? Number(st.height ?? 0), keptUntil: until(cid) });
   }
   // sites someone keeps up that no name points to (any more): listed by their address
   const named = new Set(sites.map(x => x.cid));

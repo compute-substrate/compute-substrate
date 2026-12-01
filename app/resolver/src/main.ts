@@ -14,10 +14,11 @@
 //      the network's heaviest chain, by the anchors this release carries and the proof-of-work of
 //      every header since. Its author is the owner of the coin it spends. So a door can't invent
 //      or alter a record; to keep it from leaving one out, the history is asked of two doors.
-//   3. The events are replayed through cairnx-core's own resolver.
+//   3. The events are replayed through cairnx-core's own resolver, and the result is read by its
+//      own rule too (`nameView`): held, pending, lapsed or free, who holds it and where it points.
 // What a name points to: its profile's `contenthash` (ipfs://<CIDv1>, a site), `url` (a link), else
 // its address's page.
-import { resolve, paidToFromOutputs, RESERVED_NAMES, ACTIVATION_HEIGHT } from "@inversealtruism/cairnx-core";
+import { resolve, nameView, paidToFromOutputs, RESERVED_NAMES, ACTIVATION_HEIGHT } from "@inversealtruism/cairnx-core";
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { ripemd160 } from "@noble/hashes/legacy";
@@ -190,8 +191,9 @@ export type Opened = { name: string; open?: string; why?: string; owner?: string
 
 // `doors`: where to read while this computer's node is still catching up
 // `web`: from a web page rather than Doorway, so through the doors alone, never a node on this computer
-// A name's state as the network's records say, checked: null when nobody has ever registered it
-export type NameRead = { name: string; why?: string; st?: any; free?: boolean; tip: number; via: string };
+// A name's state as the network's records say, checked: `names` is the whole replay it was read from
+// (absent when the lookup stopped before one), `st` the name's own record in it, if it has one
+export type NameRead = { name: string; why?: string; st?: any; names?: Record<string, any>; free?: boolean; tip: number; via: string };
 export async function readName(input: string, opts: { doors?: string[]; web?: boolean } = {}): Promise<NameRead> {
   const name = input.trim().toLowerCase().replace(/^web\+csd:(\/\/)?/, "").replace(/\.csd$/, "").replace(/\/+$/, "");
   if (!NAME_RE.test(name) || RESERVED_NAMES.has(name)) return { name, why: "Names are letters, digits and dashes.", tip: 0, via: "" };
@@ -227,24 +229,34 @@ export async function readName(input: string, opts: { doors?: string[]; web?: bo
     // from this computer's own node
     events = l ? await allEventsThrough(doors, l, tip) : await allEvents(tip);
   }
-  const st = resolve(events, tip).names[name];
-  return { name, st, free: !st, tip, via };
+  const names = resolve(events, tip).names as Record<string, any>;
+  // (the name's own record: a name that is also a word every object answers to, like "constructor", has none until someone holds it)
+  const st = Object.prototype.hasOwnProperty.call(names, name) ? names[name] : undefined;
+  return { name, st, names, free: !st, tip, via };
+}
+
+// What a name opens, from a replay of the names' records. Whether it is held, pending, lapsed or free,
+// who holds it and its address are Cairn's own reading of the replay (cairnx-core's nameView: a held
+// name's address is the one its owner set, else its owner; only a held name has a profile), not a rule
+// written again here. Where a held name points is ours: its site, its link, else its holder's page.
+export function opened(name: string, names: Record<string, any>, via: string): Opened {
+  const v = nameView(names, name);
+  if (!v || v.state === "free" || v.state === "reserved") return { name, via, why: `Nobody holds ${name}.`, free: true };
+  if (v.state === "pending") return { name, via, why: `${name} is being registered, and isn't ready yet.` };
+  if (v.state === "lapsed") return { name, via, why: `Nobody holds ${name} now: its year ran out.`, free: false };
+  const p = v.profile, owner = v.owner ?? undefined, until = v.paidThroughEpoch ?? undefined;
+  const ipfs = /^ipfs:\/\/(b[a-z2-7]{50,100})$/.exec(p["contenthash"] ?? "")?.[1];
+  if (ipfs) return { name, via, owner, profile: p, until, open: `ipfs://${ipfs}` };
+  if (/^https:\/\/\S+$/.test(p["url"] ?? "")) return { name, via, owner, profile: p, until, open: p["url"] };
+  // no site or link: its holder's page, in the Commonplace this app carries, read where this was
+  const addr = String(v.addr ?? v.owner).toLowerCase();
+  return { name, via, owner, profile: p, until, page: addr, node: via, open: `${COMMONPLACE}/?node=${encodeURIComponent(via)}#/p/${addr}` };
 }
 
 export async function lookup(input: string, opts: { doors?: string[]; web?: boolean } = {}): Promise<Opened> {
   const r = await readName(input, opts);
-  const { name, st, via } = r;
-  if (r.why) return { name, why: r.why, ...(r.free ? { free: true } : {}) };
-  if (st?.pending) return { name, via, why: `${name} is being registered, and isn't ready yet.` };
-  if (!st || st.expired) return { name, via, why: `Nobody holds ${name}${st?.expired ? " now: its year ran out" : ""}.`, free: !st };
-  const p = st.profile ?? {};
-  const until = typeof st.paidThroughEpoch === "number" ? st.paidThroughEpoch : undefined;
-  const ipfs = /^ipfs:\/\/(b[a-z2-7]{50,100})$/.exec(p["contenthash"] ?? "")?.[1];
-  if (ipfs) return { name, via, owner: st.owner, profile: p, until, open: `ipfs://${ipfs}` };
-  if (/^https:\/\/\S+$/.test(p["url"] ?? "")) return { name, via, owner: st.owner, profile: p, until, open: p["url"] };
-  // no site or link: its holder's page, in the Commonplace this app carries, read where this was
-  const addr = (st.addr ?? st.owner).toLowerCase();
-  return { name, via, owner: st.owner, profile: p, until, page: addr, node: via, open: `${COMMONPLACE}/?node=${encodeURIComponent(via)}#/p/${addr}` };
+  if (r.why || !r.names) return { name: r.name, why: r.why ?? `Nobody holds ${r.name}.`, ...(r.free ? { free: true } : {}) };
+  return opened(r.name, r.names, r.via);
 }
 
 export { fetchSite, carRoot, filesFromCar, fileFromCar } from "./site";
