@@ -197,6 +197,11 @@
   .lme { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; margin-right: 4px; }
   .lme b { color: var(--ink); font-weight: 600; }
   .lme .lav { width: 24px; height: 24px; font-size: 11px; }
+  .mepanel { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .mepanel .hint, .mepanel p { margin: 0; font-size: 13px; }
+  .mepanel .chips { margin-top: 0; }
+  .mepanel .chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+  .mepanel .chips button:disabled { opacity: .55; cursor: default; }
   .noname { font-style: italic; font-weight: 450; color: var(--muted); }
   .noname::after { content: "no name"; font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 6px; margin-left: 7px; vertical-align: 1px; }
   .lrow.new .who .noname { font-weight: 650; }
@@ -422,6 +427,12 @@
       <span class="grow"></span>
       <span class="lme" id="lme" hidden></span>
       <button class="primary" id="letterNew" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Write a letter</button>
+    </div>
+    <div class="mepanel" id="mePanel" hidden>
+      <p class="hint">The name people see you by, in Doorway and in every app you open with it.</p>
+      <div class="chips" id="meNames"></div>
+      <p class="hint" id="meSaid"></p>
+      <p><button type="button" class="link" id="meAnother">Get another name</button></p>
     </div>
     <div id="letterView"></div>
   </div>
@@ -1121,7 +1132,8 @@
             regSay(`✓ ${r.name} is yours, for a year. Putting your site up there…`);
             publishTick();
           } else regSay(`✓ ${r.name} is yours, for a year.`);
-          renderMyName();
+          wantAnother = false;
+          renderMyName(); loadMine();
           setTimeout(showBalance, 3000);
           return;
         }
@@ -1353,14 +1365,91 @@
   // ── Your name: a .csd name of your own, with or without a site on it. Got the same way as from
   // Publish (startName, with no site), and shown once Doorway holds one.
   let wanting = null;
+  // ── Who you're shown as: the one name people see you by, in Doorway and in every app opened with
+  // it (kit/src/shown.ts): a name this key has pointed at itself, else the first it holds. Read from
+  // the network (resolver/src/me.ts); the first of `doorway.names` is always that name. Choosing
+  // another writes the record that says "this one is me" (wallet.ts, showAsAsks), and while that is
+  // on its way there's nothing to press, so it can't be sent twice.
+  let mine = null, mineFailed = false, meOpen = false, meWant = null, meBusy = false, wantAnother = false;
+  const shownPending = () => { const p = store.get("doorway.shownAs"); return p && Date.now() - p.at < 60 * 60_000 ? p : null; };
+  async function loadMine() {
+    if (!wallet) return;
+    try {
+      const m = await CsdResolver.namesOf(await readingNode(), wallet.address);
+      mine = m;
+      const p = shownPending();
+      // the choice has arrived (or an hour has passed): the network's word from here on
+      if (store.get("doorway.shownAs") && (!p || (m.shown === p.name && m.names.find(n => n.name === p.name)?.own))) store.set("doorway.shownAs", null);
+      const first = shownPending()?.name ?? m.shown, held = m.names.map(n => n.name), had = store.get("doorway.names") ?? [];
+      const list = [...new Set([...(first ? [first] : []), ...held, ...had])];
+      if (list.length) store.set("doorway.names", list);
+      mineFailed = false;
+    } catch { mineFailed = !mine; }
+    renderMyName();
+  }
+  function renderMe() {
+    $("mePanel").hidden = !meOpen;
+    if (!meOpen) return;
+    const p = shownPending(), you = (store.get("doorway.names") ?? [])[0];
+    const names = mine?.names ?? [];
+    $("meNames").innerHTML = names.length
+      ? names.map(n => `<button type="button" data-me="${esc(n.name)}" aria-pressed="${n.name === you}"${p || meBusy || (n.name === you && n.own) ? " disabled" : ""}>${esc(n.name)}</button>`).join("")
+      : "";
+    $("meNames").querySelectorAll("[data-me]").forEach(b => b.onclick = () => { meWant = b.dataset.me; renderMe(); });
+    const said = $("meSaid");
+    if (p) said.textContent = `You're ${p.name} now. Other people see it in a few minutes.`;
+    else if (!mine) said.textContent = mineFailed ? "Couldn't read your names just now. Try again in a minute." : "Looking up your names…";
+    else if (!names.length) said.textContent = "You don't hold a name yet.";
+    else if (meWant && names.some(n => n.name === meWant)) {
+      let asks = [];
+      try { asks = W.showAsAsks(meWant, wallet.address, names, 0); } catch {}
+      const cost = asks.length === 1 ? "one post's worth" : `${asks.length} posts' worth`;
+      said.innerHTML = `Be ${esc(meWant)} everywhere? It's ${cost}. <button type="button" class="add" id="meYes">Show me as ${esc(meWant)}</button>`;
+      $("meYes").disabled = meBusy;
+      $("meYes").onclick = () => showAs(meWant);
+    } else said.textContent = names.length > 1 ? "Pick the one you'd like to be." : "";
+  }
+  async function showAs(name) {
+    if (meBusy || shownPending() || !mine) return;
+    meBusy = true; renderMe();
+    const said = $("meSaid");
+    try {
+      const node = await readingNode();
+      const tip = (await (await fetch(`${node}/tip`)).json()).height;
+      // read again just before writing, so nothing is sent that's already so
+      const now = await CsdResolver.namesOf(node, wallet.address).catch(() => mine);
+      const asks = W.showAsAsks(name, wallet.address, now.names, tip);
+      for (const ask of asks) await send(node, wallet.key, ask);
+      store.set("doorway.shownAs", { name, at: Date.now() });
+      store.set("doorway.names", [...new Set([name, ...(store.get("doorway.names") ?? [])])]);
+      meWant = null;
+      setTimeout(showBalance, 3000); setTimeout(loadMine, 180_000); setTimeout(loadMine, 420_000);
+    } catch (err) {
+      const m = String(err && err.message || err);
+      meBusy = false; renderMyName();
+      if (/Not enough CSD/.test(m)) needMore(said, "You don't have enough left for that."); else said.textContent = m;
+      return;
+    }
+    meBusy = false; renderMyName();
+  }
+  $("meAnother").onclick = () => {
+    wantAnother = true;
+    if (!store.get("doorway.reg")) { wanting = null; $("myNameGo").textContent = "Check"; $("myNameSaid").textContent = "So people can find you and write to you. You can put a site on it too, whenever you like."; }
+    renderMyName();
+    $("nameCard").scrollIntoView({ behavior: "smooth", block: "center" }); $("myName").focus({ preventScroll: true });
+  };
   function renderMyName() {
     const names = store.get("doorway.names") ?? [], r = store.get("doorway.reg");
-    // with a name, it's simply shown where letters are; without one, a card to get one
-    $("nameCard").hidden = !!names.length;
+    // with a name, it's simply shown where letters are; without one (or to get another), a card to get one
+    $("nameCard").hidden = !!names.length && !wantAnother && !r;
     $("myNameForm").hidden = !!r;
     $("lme").hidden = !names.length;
-    if (names.length) $("lme").innerHTML = `<span class="lav" style="background:${tint(wallet?.address?.toLowerCase() ?? names[0])}">${esc(names[0][0].toUpperCase())}</span><span>You're <b>${esc(names[0])}</b></span>`;
-    else if (r) $("myNameSaid").textContent = `Getting ${r.name}. It takes about 25 minutes while Doorway is open; you can keep using it meanwhile.`;
+    if (names.length) {
+      $("lme").innerHTML = `<span class="lav" style="background:${tint(wallet?.address?.toLowerCase() ?? names[0])}">${esc(names[0][0].toUpperCase())}</span><span>You're <b>${esc(names[0])}</b></span><button type="button" class="link" id="meChange">${meOpen ? "Done" : "Change"}</button>`;
+      $("meChange").onclick = () => { meOpen = !meOpen; meWant = null; renderMyName(); if (meOpen) loadMine(); };
+    } else meOpen = false;
+    if (r) $("myNameSaid").textContent = `Getting ${r.name}. It takes about 25 minutes while Doorway is open; you can keep using it meanwhile.`;
+    renderMe();
   }
   $("myName").oninput = () => { wanting = null; $("myNameGo").textContent = "Check"; };
   $("myNameForm").onsubmit = async e => {
@@ -2471,6 +2560,7 @@
     try {
       discovered = (await CsdResolver.listSites(await readingNode())).sites;
       await renderDiscover();
+      loadMine();
       const doors = await doorList();
       for (const s of discovered.filter(s => !faceOf.has(s.cid)).slice(0, 40)) {
         faceOf.set(s.cid, await CsdResolver.siteFace(s.cid, doors).catch(() => ({})));

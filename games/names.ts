@@ -2,8 +2,8 @@
 // Fathom, instead of the two words their key makes. Read the same way as everything else here: the
 // network's own name records, from the node, replayed by the names' own rules (Cairn's), each address
 // shown by the one name those rules make its own. Nothing to set up in Fathom: get a name, and it
-// shows. A name that reads like someone's two words ("amber-heron") is left out, so nobody can take
-// another player's.
+// shows; choose one in Doorway ("Show me as this"), and that's the one. A name that reads like
+// someone's two words ("amber-heron") is left out, so nobody can take another player's.
 import { resolve, primaryRankBefore, ACTIVATION_HEIGHT } from "@inversealtruism/cairnx-core";
 import { eventOf, parseTx, hex } from "../app/resolver/src/main";
 import { friendlyName } from "../kit/src/index";
@@ -43,8 +43,8 @@ async function load(node: string, tip: number): Promise<boolean> {
   const all = [...kept.events, ...fresh];
   const settled = tip - SETTLED;
   try { localStorage.setItem(KEY(node), JSON.stringify({ to: Math.max(kept.to, settled), events: all.filter(e => e.height <= settled) })); } catch {}
-  // (not the names' own "primary name" pick: that wants a name pointed at its owner by a record of its
-  // own, which getting a name in Doorway doesn't write, so nobody's name ever showed)
+  // (the name each address is shown by, as every app reads it: one it has pointed at itself, which is
+  // the names' own "this one is me", else one it simply holds, since getting a name points it nowhere)
   const next = chosenNames(Object.values(resolve(all, tip).names) as any[], primaryRankBefore);
   const changed = next.size !== named.size || [...next].some(([a, n]) => named.get(a) !== n);
   named = next;

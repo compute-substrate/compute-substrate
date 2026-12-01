@@ -47,6 +47,15 @@ ok(talk.length <= 60, "just the newest, when that's all that's wanted");
   const got = chosenNames(names, before);
   ok(got.get(A) === "ada", "a name got in Doorway (owned, pointed nowhere) is the one its owner is shown by, the earliest if there are several");
   ok(got.get(B) === "bee" && !got.has(C), "a name pointed at someone else isn't theirs; lapsed, unfinished and look-alike names aren't shown");
+  // choosing: a name pointed at yourself is the one you're shown by, whichever you got first
+  const chose = chosenNames([...names.slice(0, 1), { ...names[1], addr: A }], before);
+  ok(chose.get(A) === "ada2", "a name its holder has pointed at themselves wins over an earlier one they only hold");
+  const two = chosenNames([{ ...names[0], addr: A }, { ...names[1], addr: A }], before);
+  ok(two.get(A) === "ada", "of two pointed at their holder, the earlier");
+  const sold = chosenNames([names[0], { ...names[1], addr: A, locked: true }], before);
+  ok(sold.get(A) === "ada", "one that's up for sale isn't shown, pointed or not");
+  const alike = chosenNames([names[0], { name: "amber-heron", owner: A, claimId: "09", effectiveHeight: 1, locked: false, addr: A }], before);
+  ok(alike.get(A) === "ada", "and pointing a look-alike of someone's two words at yourself doesn't make it show");
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all games checks passed");

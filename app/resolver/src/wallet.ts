@@ -4,7 +4,7 @@
 import { connect, claimInvite, openInvites } from "../../../kit/src/index";
 import { buildAppTx, buildSplitTx, bytesToHex, concat, hexToBytes, keyFromPrivate, sha256d, utf8, EPOCH_LEN, MIN_FEE_ATTEST, MIN_FEE_PROPOSE, type AppPayload, type Hex } from "../../../kit/src/core";
 import { DIRECTORY } from "./directory";
-import { nameProfile, nameCommit, nameCommitRecord, nameClaim, nameFinalize, nameRenew, nameRegFee, finalizeWinnerCheck, resolve, TREASURY_ADDR, REG_COMMIT_MAX_BLOCKS, REG_FINALIZE_GRACE_BLOCKS, FINALIZE_TIP_MARGIN, NAME_TERM_EPOCHS, DOMAIN as CAIRNX } from "@inversealtruism/cairnx-core";
+import { nameProfile, nameSet, ZERO_ADDR, nameCommit, nameCommitRecord, nameClaim, nameFinalize, nameRenew, nameRegFee, finalizeWinnerCheck, resolve, TREASURY_ADDR, REG_COMMIT_MAX_BLOCKS, REG_FINALIZE_GRACE_BLOCKS, FINALIZE_TIP_MARGIN, NAME_TERM_EPOCHS, DOMAIN as CAIRNX } from "@inversealtruism/cairnx-core";
 import { keepRecord, keptSites, heightToDate, monthYear } from "../../../kit/src/keep";
 import { signGrant } from "../../../kit/src/live";
 export { keptSites, heightToDate, monthYear };
@@ -201,6 +201,17 @@ export function renewAsk(name: string, tip: number): Ask {
   return { app: cx(nameRenew({ name }), tip), fee: MIN_FEE_PROPOSE, burn: 0n, pay: { to: TREASURY_ADDR as Hex, value: nameRegFee(name, tip + 30) } };
 }
 export const NAME_YEAR_EPOCHS = NAME_TERM_EPOCHS;
+// Being shown by one of your names, in every app (kit/src/shown.ts): the name is pointed at your
+// own address (Cairn's nset), the names' own way of saying "this one is me". An earlier name of
+// yours that already says so would still come first, so each of those is cleared (an nset to the
+// zero address, the names' way of switching), a record apiece. `mine`: the names this key could be
+// shown by, first by the names' order (me.ts). The one that matters is sent first.
+export function showAsAsks(name: string, me: Hex, mine: { name: string; own: boolean }[], tip: number): Ask[] {
+  const i = mine.findIndex(n => n.name === name);
+  if (i < 0) throw new Error("That isn't a name this key holds.");
+  const set = (n: string, addr: string): Ask => ({ app: cx(nameSet({ name: n, addr }), tip), fee: MIN_FEE_PROPOSE, burn: 0n });
+  return [...(mine[i].own ? [] : [set(name, me.toLowerCase())]), ...mine.slice(0, i).filter(n => n.own).map(n => set(n.name, ZERO_ADDR))];
+}
 // A reservation, as the network's own records say: read straight from `node` (every CairnX record
 // from a little before the commit up to now, replayed by cairnx-core), not from a name server,
 // which may not list a name until its registration is finished. Enough for a name that was free:

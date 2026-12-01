@@ -1,8 +1,8 @@
 // What a name opens (src/main.ts, `opened`). Whether a name is held, pending, lapsed or free, who
 // holds it and its address are Cairn's own reading of a replay (cairnx-core's nameView); where a
 // held name points (its site, its link, else its holder's page) is Doorway's.
-import { opened, wallet } from "../src/main";
-import { resolve, nameClaim, nameSet, nameProfile, nameRegFee, paidToFromOutputs, TREASURY_ADDR, NAME_RE, RESERVED_NAMES } from "@inversealtruism/cairnx-core";
+import { opened, wallet, heldBy } from "../src/main";
+import { resolve, nameClaim, nameSet, nameProfile, nameRegFee, paidToFromOutputs, pickPrimaryName, TREASURY_ADDR, NAME_RE, RESERVED_NAMES } from "@inversealtruism/cairnx-core";
 
 let failures = 0;
 const ok = (c: unknown, what: string) => { console.log(`${c ? "ok  " : "FAIL"} ${what}`); if (!c) failures++; };
@@ -58,5 +58,39 @@ ok(gone.why === "Nobody holds shop now: its year ran out." && gone.free === fals
   const pending = resolve([of(wallet.commitAsk("soon", salt, me as any, H), H), of(wallet.revealAsk("soon", salt, H + 1), H + 1)] as any, H + 3).names as Record<string, any>;
   const soon = opened("soon", pending, VIA);
   ok(pending["soon"]?.pending === true && soon.why === "soon is being registered, and isn't ready yet." && !soon.open && soon.free === undefined, "a name being registered opens nothing yet");
+}
+// Who a key is shown as, and choosing it ("Show me as this"): real records, replayed
+{
+  const K = "0x" + "c3".repeat(20), H = 150_000;
+  const mine = [
+    ev(K, nameClaim({ name: "guestbook" }), H0 + 30, fee("guestbook", H0 + 30)),
+    ev(K, nameClaim({ name: "fathom" }), H0 + 31, fee("fathom", H0 + 31)),
+    ev(K, nameClaim({ name: "mats" }), H0 + 32, fee("mats", H0 + 32)),
+    ev(K, nameClaim({ name: "lent" }), H0 + 33, fee("lent", H0 + 33)),
+    ev(K, nameSet({ name: "lent", addr: A }), H0 + 34),
+  ];
+  let h = H;
+  const all: any[] = [...events, ...mine];
+  const state = () => resolve(all as any, h + 10).names as Record<string, any>;
+  const send = (asks: any[]) => { for (const a of asks) all.push(ev(K, { uri: a.app.uri, payloadHash: "0x" + Array.from(a.app.payloadHash as Uint8Array, x => x.toString(16).padStart(2, "0")).join("") }, ++h)); };
+  const agree = () => { const m = heldBy(state(), K), p = pickPrimaryName(Object.values(state()) as any, K); return p === null || p === m.shown; };
+
+  let m = heldBy(state(), K);
+  ok(m.shown === "guestbook" && m.names.map(n => n.name).join() === "guestbook,fathom,mats" && m.names.every(n => !n.own), "with nothing chosen, a key is shown by the first name it holds; one it pointed at someone else isn't among them");
+  let asks = wallet.showAsAsks("mats", K as any, m.names, h);
+  ok(asks.length === 1 && JSON.parse((asks[0].app as any).uri).t === "nset" && JSON.parse((asks[0].app as any).uri).addr === K, "choosing a name is one record: the name, pointed at its holder");
+  send(asks); m = heldBy(state(), K);
+  ok(m.shown === "mats" && m.names.find(n => n.name === "mats")!.own && agree(), "and from then on that's the name, by this rule and by the names' own");
+  ok(wallet.showAsAsks("mats", K as any, m.names, h).length === 0, "choosing it again writes nothing");
+  // an earlier name, chosen next: it comes first by the names' order, so one record does it
+  asks = wallet.showAsAsks("fathom", K as any, m.names, h); send(asks); m = heldBy(state(), K);
+  ok(asks.length === 1 && m.shown === "fathom" && agree(), "an earlier name is chosen with one record too");
+  // back to the later one: the earlier one has to stop saying "this one is me"
+  asks = wallet.showAsAsks("mats", K as any, m.names, h); send(asks); m = heldBy(state(), K);
+  ok(asks.length === 1 && JSON.parse((asks[0].app as any).uri).name === "fathom" && m.shown === "mats" && agree() && !m.names.find(n => n.name === "fathom")!.own, "going back to a later name clears the earlier one, and nothing else");
+  ok(opened("fathom", state(), VIA).page === K, "a name that was cleared still opens its holder's page");
+  let refusedName = false; try { wallet.showAsAsks("alice", K as any, m.names, h); } catch { refusedName = true; }
+  ok(refusedName, "a name the key doesn't hold can't be chosen");
+  ok(heldBy(state(), A).shown === "alice" || heldBy(state(), A).shown === "shop", "someone else's names are theirs alone");
 }
 console.log(failures ? `\n${failures} failed` : "\nall passed"); process.exit(failures ? 1 : 0);
