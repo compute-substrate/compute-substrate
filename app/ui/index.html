@@ -82,6 +82,7 @@
   .lseg { display: inline-flex; background: var(--bg); border-radius: 10px; padding: 3px; gap: 2px; }
   .lseg .tab { border: 0; background: transparent; color: var(--muted); padding: 5px 14px; border-radius: 8px; font-weight: 550; }
   .lseg .tab[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .lseg .tab .lpill { margin-left: 6px; padding: 3px 7px; vertical-align: 1px; }
   .lbar .grow { flex: 1; }
   .lbar .primary, .lc .primary, .lread .primary, .lempty .primary { display: inline-flex; align-items: center; gap: 7px; }
   .lbar svg, .lc svg, .lread svg, .lempty svg.i { width: 15px; height: 15px; flex: none; }
@@ -415,7 +416,7 @@
     <form id="myNameForm"><input id="myName" placeholder="Pick a name, like guestbook" spellcheck="false" autocomplete="off"><button class="primary" id="myNameGo">Check</button></form>
   </div>
 
-  <h2 style="margin-top:22px">Letters<span id="lettersNew" class="lpill"></span></h2>
+  <h2 style="margin-top:22px">Letters</h2>
   <p class="lintro">Write to anyone with a name, like guestbook. A letter is sealed on your computer and can only be opened on theirs. There's no company in the middle, so nobody else can read it, delete it or shut it down, and it's still there years from now.</p>
   <div class="letters" id="letters">
     <div class="lbar">
@@ -1791,9 +1792,15 @@
   }
 
   function renderLetters() {
-    document.querySelectorAll("[data-ltab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.ltab === ltab)));
-    const unread = lettersOf("in").filter(l => !lseen().has(l.id)).length + groupNew().length;
-    $("lettersNew").textContent = unread ? `${unread} new` : "";
+    // what's new is counted on the tab it's under: letters on Inbox, what's said in a group on Groups
+    const fresh = { in: lettersOf("in").filter(l => !lseen().has(l.id)).length, groups: groupNew().length };
+    const tabs = { in: "Inbox", out: "Sent", groups: "Groups" };
+    document.querySelectorAll("[data-ltab]").forEach(b => {
+      const n = fresh[b.dataset.ltab] ?? 0;
+      b.setAttribute("aria-pressed", String(b.dataset.ltab === ltab));
+      b.innerHTML = `${tabs[b.dataset.ltab]}${n ? `<span class="lpill">${n}</span>` : ""}`;
+      if (n) b.setAttribute("aria-label", `${tabs[b.dataset.ltab]}, ${n} new`); else b.removeAttribute("aria-label");
+    });
     const v = $("letterView");
     if (lview === "write") return; // the form is drawn once, when it opens
     if (ltab === "groups") return renderGroups(v);
