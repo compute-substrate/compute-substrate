@@ -21,6 +21,13 @@ export async function market(): Promise<{ price: number | null; most: number }> 
   return { price, most };
 }
 
+// Is a top-up to this key still settling? Another can't be traded until it has (the market's contract
+// takes one at a time for an address), so someone about to pay can be told before they do
+export async function busy(key: Hex): Promise<boolean> {
+  return csdAddressBusy(rpcProvider(), keyFromPrivate(hexToBytes(key)).addr20);
+}
+
+// (`busy`: the payment is here, and waits for the top-up before it to settle)
 export type Bought = { state: "nothing" } | { state: "busy" } | { state: "bought"; csd: number; left: number };
 
 // Trades the USDC the key holds for CSD: one trade, as much as a maker takes at once. A key can

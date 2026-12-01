@@ -458,6 +458,7 @@
       <p style="font-size:14px">This is a web with no ads, and nobody selling your data. Reading is always free; posting, recommending and keeping sites up cost a tiny amount, which pays the people who keep the network running.</p>
       <div class="years" id="addAmounts"></div>
       <p class="hint" style="margin:0" id="addSaid"></p>
+      <p class="hint" style="margin:0" id="addWait" hidden></p>
       <div class="btns"><button id="addNo">Close</button><button id="addYes">Pay by card</button></div>
       <p class="hint" style="margin:0">You pay by card on Stripe's page (the first time, it asks you to sign up with Link), and Doorway does the rest by itself. Stripe's page calls it USDC: that's just how the payment travels, and Doorway turns it into posts for you. Stripe's fee comes on top. Stripe will know this payment went to your key, so for writing under another name, use a separate key.</p>
     </div>
@@ -2343,6 +2344,7 @@
       $("addSaid").textContent = csd ? `Enough for about ${postsSaid(csd)}.` : "";
     };
     show();
+    $("addWait").hidden = true;
     $("addDlg").hidden = false;
     $("addYes").disabled = false;
     $("addNo").onclick = () => { $("addDlg").hidden = true; };
@@ -2351,6 +2353,12 @@
       // one trade takes at most what a market maker allows (the rest would wait about 40 minutes)
       if (m.most > 0) { const fit = [5, 10, 20].filter(a => a * (cur === "eur" ? 1.1 : 1) <= m.most); if (fit.length) { amounts = fit; if (!fit.includes(amount)) amount = fit[fit.length - 1]; } }
       show();
+    }).catch(() => {});
+    // one top-up at a time: with the last still settling, a new payment waits for it, and they're told before they pay
+    loadBuy().then(B => B.busy(wallet.key)).then(b => {
+      if (!b) return;
+      $("addWait").textContent = `Your last top-up is still settling. A new one is added when that's done, ${settlesIn()}.`;
+      $("addWait").hidden = false;
     }).catch(() => {});
     $("addYes").onclick = async () => {
       $("addYes").disabled = true;
@@ -2377,12 +2385,23 @@
   // The top-up, as a moment rather than a status line: waiting for the payment (a slow ring), the
   // trade under way (a quick one), then the posts arriving (a check, a small burst, the number
   // counting up). Shown while Doorway's window is open; with it closed, it all happens anyway.
+  // How long until the top-up before this one has settled, in words. A trade settles about forty
+  // minutes after it's placed; the time of the last one placed here is kept for that.
+  const SETTLES = 40 * 60_000;
+  function settlesIn() {
+    const at = store.get("doorway.toppedUp"), left = at ? SETTLES - (Date.now() - at) : 0;
+    return left > 90_000 ? `in about ${Math.round(left / 60_000)} minutes` : at && left > -10 * 60_000 ? "in a few minutes" : "within the hour";
+  }
+  let tuState = "";
   function topup(state, n) {
     const d = $("tuDlg"), done = state === "done";
+    tuState = state;
     d.classList.toggle("done", done);
-    $("tuRing").classList.toggle("slow", state === "waiting" || state === "later");
+    $("tuRing").classList.toggle("slow", state === "waiting" || state === "later" || state === "queued");
     const said = {
       waiting: ["Waiting for your payment", "Pay on Stripe's page in your browser. You can close this: your top-up comes in by itself, even with Doorway's window closed."],
+      // (the payment is here; the top-up before it hasn't settled, and the market takes one at a time)
+      queued: ["Payment received", `Your last top-up is still settling, so this one waits its turn: it's added by itself, ${settlesIn()}. You can close this.`],
       trading: ["Payment received", "Topping up…"],
       later: ["Almost there", "It's taking a little longer than usual. Doorway keeps trying by itself, and nothing is lost."],
       done: ["You're topped up", "Ready to use in a minute or two. Every post you write pays the people who keep the network running."],
@@ -2419,7 +2438,10 @@
         if (!wallet) await loadWallet();
         // the steps of the trade stay out of sight: someone topping up only needs to know it's happening
         const r = await B.buy(await readingNode(), wallet.key, () => { if (!$("tuDlg").hidden) topup("trading"); });
+        // the payment has come, and waits for the top-up before it: say that, not that it's still awaited
+        if (r.state === "busy" && !$("tuDlg").hidden && tuState !== "done" && tuState !== "trading") topup("queued");
         if (r.state === "bought") {
+          store.set("doorway.toppedUp", Date.now());
           $("walletStatus").textContent = `Topped up: enough for about ${postsSaid(r.csd)} more.`;
           topup("done", r.csd);
           setTimeout(showBalance, 180_000);
