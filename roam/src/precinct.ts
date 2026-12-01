@@ -33,9 +33,11 @@ export function wallAt(tx: number, ty: number): boolean {
   const i = tx - SITE.x, j = ty - SITE.y;
   return (i >= 0 && i < LONG && j >= -HALF && j <= HALF && walls[(j + HALF) * LONG + i] === 1) || lodgeAt(tx, ty);
 }
-// the ground given over to it: the building and two tiles round it. No tree or herb grows there, and
-// nothing wild is at home on it
-export const GROUND = { x0: SITE.x - 2, x1: SITE.x + LONG + 1, y0: SITE.y - HALF - 2, y1: SITE.y + HALF + 2 };
+// the ground given over to it: the building and two tiles round it, and a forecourt before the west
+// front, six tiles deep, so the towers and the door can be stood back from (the wood came up to
+// within three). No tree or herb grows there, and nothing wild is at home on it
+export const COURT = 6;
+export const GROUND = { x0: SITE.x - COURT, x1: SITE.x + LONG + 1, y0: SITE.y - HALF - 2, y1: SITE.y + HALF + 2 };
 export const onGround = (tx: number, ty: number) => tx >= GROUND.x0 && tx <= GROUND.x1 && ty >= GROUND.y0 && ty <= GROUND.y1;
 // is this tile within its walls? (a tile with floor of its own: the nave, the bays off it, the arms, the
 // round end, and the porch between the towers)
