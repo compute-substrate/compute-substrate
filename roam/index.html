@@ -204,6 +204,10 @@
   #notetext { display: block; width: 100%; min-height: 96px; resize: none; margin: 0 0 8px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--edge); background: rgba(255,244,225,.07); color: var(--ink); font: 500 italic 21px/1.3 var(--serif); outline: none; user-select: text; -webkit-user-select: text; }
   #notetext:focus { border-color: rgba(242,200,108,.6); } #notetext::placeholder { color: rgba(207,198,182,.55); }
   #note .quiet { padding: 0 2px 14px; font-size: 16px; }
+  #lay .quiet { padding: 0 2px 16px; font-size: 17px; line-height: 1.35; }
+  #layfor { display: block; width: 100%; margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--edge); background: rgba(255,244,225,.07); color: var(--ink); font: 500 italic 20px/1.3 var(--serif); outline: none; user-select: text; -webkit-user-select: text; }
+  #layfor:focus { border-color: rgba(242,200,108,.6); } #layfor::placeholder { color: rgba(207,198,182,.55); }
+  #lay .pair:has(#laygo[hidden]) { grid-template-columns: 1fr; }
   .pair { display: grid; grid-template-columns: auto 1fr; gap: 10px; } .ghost { padding: 13px 18px; border: 1px solid var(--edge); border-radius: 999px; background: none; color: var(--ink); font: 600 15px Inter, sans-serif; cursor: pointer; }
   .sheet { width: min(400px, 100%); padding: 24px 24px 20px; border-radius: 22px; background: rgba(18,23,28,.92); border: 1px solid var(--edge); box-shadow: 0 30px 80px rgba(0,0,0,.5); }
   .sheet h2 { margin: 0 0 14px; font: 700 30px var(--serif); letter-spacing: .02em; }
@@ -344,6 +348,14 @@
     <textarea id="notetext" rows="3" placeholder="Something for whoever comes by" aria-label="Your note"></textarea>
     <p class="quiet">It goes up on this fire's board when you rest.</p>
     <div class="pair"><button class="ghost" type="button" data-close>Not now</button><button class="done" id="notepin" type="button">Pin it and rest</button></div>
+  </div>
+</div>
+<div id="lay" class="veil high" hidden>
+  <div class="sheet">
+    <h2>Lay a stone</h2>
+    <p class="quiet" id="laysaid"></p>
+    <input id="layfor" type="text" maxlength="40" placeholder="For someone, if you like" aria-label="Who it's for" autocomplete="off" spellcheck="false">
+    <div class="pair"><button class="ghost" type="button" data-close>Not now</button><button class="done" id="laygo" type="button">Lay it</button></div>
   </div>
 </div>
 <script type="module" src="page.js"></script>

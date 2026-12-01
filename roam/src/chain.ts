@@ -42,6 +42,9 @@ export const markOf = (rules: number, time: number) => rules >= 4 ? time : winte
 // before then to meet him on a day he hadn't yet come. The fifth came hours after it, to put right the
 // pace of the skills, and begins the same day; and with it the third and the fourth, under which
 // mining went eight times as fast as it was ever meant to, are given the same few days and no more.
+// The sixth (the cathedral's walls) begins the first of December 2026, the day it came. Nothing is got by it or lost,
+// so the fifth isn't closed for it: a page opened before it goes on playing under the fifth, and what
+// it saves goes on counting.
 //
 // `land`: the first moment (by the clock of the block a save lands in) at which a save under those
 // rules no longer counts, whatever block it says its dice came from. Without it, rules that had
@@ -54,6 +57,7 @@ export const WHEN: Record<number, { from: number; until: number; land: number }>
   3: { from: 0, until: Date.UTC(2026, 11, 4) / 1000, land: Date.UTC(2026, 11, 7) / 1000 },
   4: { from: Date.UTC(2026, 10, 30) / 1000, until: Date.UTC(2026, 11, 4) / 1000, land: Date.UTC(2026, 11, 7) / 1000 },
   5: { from: Date.UTC(2026, 10, 30) / 1000, until: Infinity, land: Infinity },
+  6: { from: Date.UTC(2026, 11, 1) / 1000, until: Infinity, land: Infinity },
 };
 // (`landed`: the clock of the block the save landed in. Left out, only the dice's block is asked about: which rules a stretch beginning now is played under)
 export const allowed = (rules: number, time: number, landed = 0) => !!WHEN[rules] && time >= WHEN[rules].from && time < WHEN[rules].until && landed < WHEN[rules].land;

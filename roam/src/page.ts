@@ -33,6 +33,11 @@ import { nextAt, newAt, raresOf, rareShown } from "./goals";
 import { nameOf, chose, loadNames } from "../../games/names";
 import { tidyNote, NOTE_MAX } from "./log";
 import { audio } from "./audio";
+import { makeCathedral } from "./cathedral";
+import { LODGE, onGround, insideAt } from "./precinct";
+import * as R from "../../cathedral/src/rules";
+import { TOTAL, FLOOR } from "../../cathedral/src/plan";
+import { readAll } from "../../games/history";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const get = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -76,7 +81,7 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.2, 900);
 const sky = makeSky(scene, Q.level >= 2 ? 2048 : 1024), land = makeLand(scene), flora = makeFlora(scene, { grass: Q.level >= 2 ? 85000 : Q.level === 1 ? 38000 : 16000 });
-const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene), ships = makeShips(scene);
+const camps = makeCamps(scene), life = makeLife(scene), fx = makeFx(scene), ships = makeShips(scene), minster = makeCathedral(scene);
 // (?ship: the clock the ships sail by is set on to when the next one is part of the way across, for a look)
 const shipClock = param.has("ship") ? shipIn(Date.now() / 1000, +(param.get("ship") || 0.5)) : 0;
 // (?sight=whale, stag or stars: the clock the island's sights go by is set on to when the next of that kind is part of the way through, for a look)
@@ -319,7 +324,8 @@ const comeIn = () => { cam.yaw = cam.orbit + 0.8; cam.wideTo = 0; };
 
 // ── tapping ──
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; live?: boolean; board?: number; sign?: number; stone?: number; sight?: string; moss?: boolean };
+// (`rock`: one of the cathedral's stones, by its place in the order they were laid. `lodge`: the masons' lodge. `footing`: a wall's footing, nothing on it yet)
+type Thing = { id: number | null; tx: number; ty: number; who?: string; echo?: boolean; live?: boolean; board?: number; sign?: number; stone?: number; sight?: string; moss?: boolean; rock?: number; lodge?: boolean; footing?: boolean };
 // Everything under the pointer, nearest first: whatever a line from the eye through that spot passes
 // through, down to the ground. A creature within a finger's width of the spot comes before anything
 // else, so one standing among the trees can always be got at (`reach`: how near, on the screen).
@@ -327,11 +333,11 @@ function pickAll(cx: number, cy: number, reach = 22): Thing[] {
   if (!s) return [];
   const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.stone ?? ""}|${t.sight ?? ""}|${t.moss ? "m" : ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
+  const out: Thing[] = [], seen = new Set<string>(), add = (t: Thing) => { const k = `${t.id}|${t.who ?? ""}|${t.board ?? ""}|${t.sign ?? ""}|${t.stone ?? ""}|${t.sight ?? ""}|${t.moss ? "m" : ""}|${t.rock ?? ""}|${t.lodge ? "l" : ""}|${t.footing ? "f" : ""}|${t.id === null ? `${t.tx},${t.ty}` : ""}`; if (!seen.has(k)) { seen.add(k); out.push(t); } };
   const v = new THREE.Vector3(), near: [number, number][] = [];
   for (const [i, f] of foes) { if (!f.root.visible || s.foes[i].dead) continue; v.copy(f.root.position).setY(f.root.position.y + 0.45).project(camera); if (v.z > 1) continue; const d = Math.hypot((v.x + 1) / 2 * r.width + r.left - cx, (1 - v.y) / 2 * r.height + r.top - cy); if (d < reach) near.push([d, i]); }
   for (const [, i] of near.sort((a, b) => a[0] - b[0])) add({ id: S.idOf.foe(i), tx: 0, ty: 0 });
-  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...sights.roots.filter(x => x.visible), ...(moss.root.visible ? [moss.root] : []), ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, land.terrain], true);
+  const hits = ray.intersectObjects([...[...foes.values()].filter(f => f.root.visible).map(f => f.root), ...others.roots, ...sights.roots.filter(x => x.visible), ...(moss.root.visible ? [moss.root] : []), ...camps.boards, ...camps.signs, ...flora.stones, ...flora.pick, minster.built, minster.footing, minster.touch, land.terrain], true);
   for (const h of hits) {
     const one = thingAt(h); if (one) add(one);
     if (h.object.name === "land") break;
@@ -346,6 +352,17 @@ function thingAt(h: THREE.Intersection): Thing | null {
     if (h.object.userData.sign !== undefined) return { id: null, tx: -1, ty: -1, sign: h.object.userData.sign };
     if (h.object.userData.stone !== undefined) return { id: null, tx: -1, ty: -1, stone: h.object.userData.stone };
     if (h.object.userData.camp !== undefined) return { id: null, tx: -1, ty: -1, board: h.object.userData.camp };
+    if (h.object.userData.lodge) return { id: null, tx: -1, ty: -1, lodge: true };
+    // the cathedral's stones: one in a wall is something to read; one underfoot is ground to walk on, that can be read too.
+    // (and what isn't being drawn, so that you can be seen, isn't in a tap's way either)
+    if (h.object === minster.footing) return { id: null, tx: -1, ty: -1, footing: true };
+    if (h.object === minster.built) {
+      const st = h.instanceId !== undefined ? minster.stoneOf(h.instanceId) : undefined; if (!st) return null;
+      if (minster.unseen(h.instanceId!, h.point, camera, v => [(v.x * 0.5 + 0.5) * canvas.width, (v.y * 0.5 + 0.5) * canvas.height])) return null;
+      if (!st.paved && st.course !== FLOOR) return { id: null, tx: -1, ty: -1, rock: h.instanceId };
+      const tx = Math.floor(h.point.x + S.W / 2), ty = Math.floor(h.point.z + S.H / 2);
+      return tx < 0 || ty < 0 || tx >= S.W || ty >= S.H ? null : { id: null, tx, ty, rock: h.instanceId };
+    }
     let o: THREE.Object3D | null = h.object;
     while (o && o.userData.foe === undefined && o.userData.other === undefined && !o.userData.moss && o.parent) o = o.parent;
     // (Old Mossback: up, he's someone to fight; asleep, or already seen off, a hill to look at)
@@ -377,7 +394,7 @@ canvas.addEventListener("pointerdown", e => {
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId);
   if (!p && e.pointerType === "mouse" && (!playing || dead)) { point(""); return; }
-  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined || a.sight !== undefined || a.moss) ? what(a) : null; point(w ? w.verb : ""); hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
+  if (!p) { if (e.pointerType === "mouse" && playing && !dead && performance.now() - hoverAt > 70) { hoverAt = performance.now(); const a = pick(e.clientX, e.clientY), w = a && (a.id !== null || a.who || a.board !== undefined || a.sign !== undefined || a.stone !== undefined || a.sight !== undefined || a.moss || a.lodge || a.footing || (a.rock !== undefined && a.tx < 0)) ? what(a) : null; point(w ? w.verb : ""); hover(w ? `<b>${w.verb}</b> ${esc(w.name)}` : "", e.clientX, e.clientY); } return; }
   hover("", 0, 0);
   if (pointers.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pointers.values()]; cam.dist = Math.max(6, Math.min(22, dist0 * pinch0 / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)))); return; }
   // (tilted as far down as it goes, the camera looks out level across the island: the sea to the horizon, and the sky over it)
@@ -412,9 +429,10 @@ function point(verb: string) {
 }
 type Picked = Thing;
 function act(a: Picked, x = innerWidth / 2, y = innerHeight / 2) {
-  audio.tap();
+  audio.tap(); lodgeWanted = false;
   if (a.who) showWho(a.who, !!a.echo);
-  else if (a.sign !== undefined || a.stone !== undefined || a.sight !== undefined || a.moss) say1(what(a).look, x, y);
+  else if (a.lodge) goLodge();
+  else if (a.sign !== undefined || a.stone !== undefined || a.sight !== undefined || a.moss || a.footing || (a.rock !== undefined && a.tx < 0)) say1(what(a).look, x, y);
   else if (a.board !== undefined) openCamp("notes", a.board);
   else if (a.id !== null) pending.push({ t: 0, k: "on", id: a.id });
   else if (a.tx >= 0 && a.ty >= 0 && a.tx < S.W && a.ty < S.H) { pending.push({ t: 0, k: "to", x: a.tx, y: a.ty }); const c = tileCentre(a.tx, a.ty); fx.tap(new THREE.Vector3(c.x, heightAt(c.x, c.y), c.y), clock); }
@@ -429,6 +447,9 @@ function what(a: Picked): { verb: string; name: string; look: string } {
   if (a.sight === "whale") return { verb: "Look at", name: "the whale", look: "A whale, out past the shallows. It blows, rolls, and goes under again." };
   if (a.stone !== undefined) return { verb: "Read", name: "the standing stone", look: stoneSays(flora.keeps[a.stone]) };
   if (a.moss) return { verb: "Look at", name: mossMet() ? "Old Mossback" : "the hillock", look: mossSays() };
+  if (a.lodge) return { verb: "Go to", name: "the masons' lodge", look: lodgeSays() };
+  if (a.footing) return { verb: "Look at", name: "the footing", look: "The footing of a wall. Nothing stands on it here yet." };
+  if (a.rock !== undefined && a.tx < 0) { const st = minster.stoneOf(a.rock); return { verb: "Read", name: "the stone", look: st ? rockSays(st) : "A stone." }; }
   if (a.sign !== undefined) return { verb: "Read", name: "the sign", look: `${CAMP_NAMES[a.sign]} camp.${built[a.sign] > 0 ? ` It has ${HAS[built[a.sign]]}.` : ""} The board under it points to the nearest water${a.sign === 0 ? ", and the way there from here is a quiet one" : ""}.` };
   if (a.board !== undefined) { const n = (isle?.notes ?? []).filter(x => x.camp === a.board).length; return { verb: "Read", name: `the board at ${CAMP_NAMES[a.board]}`, look: n ? `${n === 1 ? "One note is" : `${n} notes are`} pinned to it.` : "Nothing's pinned to it yet." }; }
   if (a.id !== null) {
@@ -442,6 +463,7 @@ function what(a: Picked): { verb: string; name: string; look: string } {
     return { verb: "Mine", name: v.rich ? "the rich ore" : "the ore", look: v.rich ? `A rich vein. A good deal of ore before it's worked out.${ss.rules >= 3 && S.levelOf(ss.you.xp[2]) < S.NEEDS ? ` It wants Mining ${S.NEEDS}.` : ""}` : "Ore, showing in the rock." };
   }
   const camp = w.camps.findIndex(c => c.x === a.tx && c.y + 1 === a.ty), t = w.tiles[a.ty * S.W + a.tx];
+  if (a.rock !== undefined) { const st = minster.stoneOf(a.rock); return { verb: "Walk", name: "here", look: st ? rockSays(st) : "A flagstone." }; }
   if (camp >= 0) return { verb: "Go to", name: CAMP_NAMES[camp], look: `The fire at ${CAMP_NAMES[camp]}. Nothing follows you into its light.` };
   return { verb: "Walk", name: "here", look: t === S.T.Sand ? "Sand. The sea's just there." : t === S.T.Forest ? "The woods." : t === S.T.Rock ? "Rock. There's no way up." : t === S.T.Water ? "The sea." : "Open grass." };
 }
@@ -701,6 +723,76 @@ function mossNow(ss: S.Session, p: THREE.Vector3, dt: number): boolean {
   if (!moss.standing && far < 7 && playing && !saving && clock > snoreAt) { snoreAt = clock + 5.4; audio.moss("snore", 1 - far / 7.5); }
   return roused && far < 9;
 }
+
+// ── the cathedral (cathedral.ts draws it; cathedral/src says how it's built from what's been written) ──
+// Its stones are read when the island is, and again every minute or so. One is laid at the masons' lodge:
+// walked to, like everything here. A stone is a record of its own, apart from your rests: it asks nothing
+// of the rules and they give nothing for it.
+let stoneNext = 0, stoneTip = 0, stonesBusy = false, stonesAt = 0, laying = false, layWait = false, layAt = 0, laySaid = "", lodgeWanted = false, lodgeTick = 0, wasOnGround = false;
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+const many = (n: number) => n.toLocaleString("en-US");
+const rockPut = (st: R.Stone) => st.paved ? "in the square" : st.course === FLOOR ? "in the floor" : `in the ${ordinal(st.course + 1)} course`;
+const rockSays = (st: R.Stone) => `${st.by === mine ? "Yours" : `Laid by ${pretty(st.by)}`}, ${ago(st.time)}, ${rockPut(st)}.${st.for ? ` \u201c${st.for}\u201d` : ""}`;
+function lodgeSays(): string {
+  const p = R.progress(minster.stones);
+  return `The masons' lodge. The model on the bench is the cathedral as it will be: ${many(TOTAL)} stones, each laid by someone. ${p.done ? "All of them are." : p.laid ? `${many(p.laid)} ${p.laid === 1 ? "is" : "are"}, so far.` : "None is, yet."}`;
+}
+async function loadStones() {
+  if (stonesBusy) return; stonesBusy = true; stonesAt = performance.now();
+  try {
+    stoneTip = (await net.api.tip()).height;
+    const rows = await readAll(net as any, R.TOPIC, stoneTip) as R.Row[], next = R.build(rows);
+    const fresh = minster.set(next, mine);
+    stoneNext = R.nextFor(next, mine, stoneTip);
+    // (yours is on its way while it's still to land in a block; or for a couple of minutes after it was sent, if the network hasn't said so yet)
+    if (fresh.some(st => st.by === mine)) layAt = 0;
+    layWait = rows.some(r => r.pending && r.author?.toLowerCase() === mine) || (layAt > 0 && performance.now() - layAt < 120_000);
+    // a stone set while you're about: dust where it went in, and a word if it's yours
+    for (const st of fresh.slice(-6)) {
+      const at = minster.where(st);
+      if (st.by === mine) { toast("Your stone is laid", "", rockPut(st).replace(/^in /, "In ")); if (playing) audio.made(); }
+      if (playing && s && Math.hypot(at.x - youAt().x, at.z - youAt().z) < 26) fx.bits(at, { n: 14, colors: ["#e8dcc4", "#cfc3a8", "#b9ad92"], speed: 0.7, up: 0.9, size: 0.09, life: 1.1, gravity: 1.6, spread: 0.2 });
+    }
+    drawLay();
+  } catch (e) { if (param.has("debug")) console.warn("stones", e); }
+  stonesBusy = false;
+}
+setInterval(() => { if (!document.hidden && playing && performance.now() - stonesAt > (layWait ? 14_000 : 70_000)) loadStones(); }, 5000);
+// the lodge: tapped from afar, you walk to it; once there, what there is to do at it opens
+const lodgeNear = () => { if (!s) return false; const p = youAt(); return Math.hypot(p.x - minster.lodgeAt.x, p.z - minster.lodgeAt.z) < 2.3; };
+function goLodge() {
+  if (!s || !playing || dead) return;
+  if (lodgeNear()) { openLay(); return; }
+  lodgeWanted = true; lodgeTick = s.tick; pending.push({ t: 0, k: "to", x: LODGE.bench[0], y: LODGE.bench[1] + 1 });
+}
+function drawLay() {
+  if ($("lay").hidden) return;
+  const p = R.progress(minster.stones), mineN = minster.stones.filter(x => x.by === mine).length, can = !laying && !layWait && !stoneNext;
+  const hrs = stoneNext ? Math.max(1, Math.round((stoneNext - stoneTip) * 2 / 60)) : 0;
+  setText($("laysaid"), laySaid || (layWait ? "Your stone is on its way up. It's set in place in a minute or two." : laying ? "Lifting it\u2026"
+    : stoneNext ? `You've laid today's stone${mineN > 1 ? `, your ${ordinal(mineN)}` : ""}. The next is in about ${hrs} ${hrs === 1 ? "hour" : "hours"}.`
+    : `${p.done ? "The cathedral stands, and the square round it is being paved." : p.laid ? `${many(p.laid)} of ${many(TOTAL)} stones are laid.` : `It will take ${many(TOTAL)} stones. None is laid yet.`} One a day from each of us. Where yours goes is the dice's to say, and it's there for good.`));
+  $("layfor").hidden = !can; ($("laygo") as HTMLButtonElement).hidden = !can;
+  setText($("lay").querySelector("[data-close]"), can ? "Not now" : "Close");
+}
+function openLay() { if (!s || !playing) return; laySaid = ""; $("island").hidden = true; $("who").hidden = true; $("camp").hidden = true; $("lay").hidden = false; drawLay(); if (performance.now() - stonesAt > 20_000) loadStones(); }
+async function layStone() {
+  if (laying || layWait || stoneNext) return;
+  laying = true; laySaid = ""; drawLay();
+  try {
+    // (never while a rest is being written: one thing at a time goes out from this key)
+    for (let i = 0; i < 80 && (pumping || roam.unsent()); i++) await wait(250);
+    await write(R.TOPIC, R.write(($("layfor") as HTMLInputElement).value));
+    ($("layfor") as HTMLInputElement).value = ""; layWait = true; layAt = performance.now(); laying = false; drawLay();
+    await wait(6000); loadStones();
+  } catch {
+    // (nothing left to write with: the panel that says so has come up, and this one gets out of its way)
+    laying = false; if (write.usedUp) $("lay").hidden = true; else { laySaid = "It couldn't be laid just now, and nothing was spent. Try again in a moment."; drawLay(); }
+  }
+}
+$("laygo").onclick = () => { layStone(); };
+$("lay").addEventListener("click", e => { if (e.target === $("lay") || (e.target as HTMLElement).closest("[data-close]")) $("lay").hidden = true; });
+$("layfor").addEventListener("keydown", e => { e.stopPropagation(); if ((e as KeyboardEvent).key === "Enter") layStone(); });
 
 // ── creatures: a model each, kept in step with the rules ──
 function syncFoes(reset = false) {
@@ -1195,6 +1287,16 @@ function frame(now: number) {
   land.update(st); flora.update(clock, s, st.night); life.update(clock, st, cam.at); snowfall(clock, cam.at); ships.update(Date.now() / 1000 + shipClock, st);
   sights.update(Date.now() / 1000 + sightClock, dt, st, camera.position, cam.at, s && !dead ? youAt(alpha) : null, !playing || loadingOn);
   const fireDist = camps.update(clock, st.night, cam.at);
+  // the cathedral: within its walls, what stands between the eye and you isn't drawn; and the lodge, once walked to, opens
+  {
+    const p = s && !dead ? youAt(alpha) : null, tx = p ? Math.floor(p.x + S.W / 2) : -1, ty = p ? Math.floor(p.z + S.H / 2) : -1;
+    minster.update(dt, !!p && cam.wide < 0.5 && insideAt(tx, ty));
+    if (p && playing && s) {
+      const on = onGround(tx, ty); if (on && !wasOnGround) place("The Cathedral"); wasOnGround = on;
+      // (a few ticks after the tap, so the walk has begun; then, when it's over, if it ended at the lodge)
+      if (lodgeWanted && (s.tick < lodgeTick || s.tick > lodgeTick + 4) && !s.path.length) { lodgeWanted = false; if (lodgeNear()) openLay(); }
+    }
+  }
   if (s) {
     syncFoes();
     // (while a save is on its way the world is held still: you're not walking, you've sat down by the fire)
@@ -1292,6 +1394,7 @@ function lighten() {
   else if (step === 4) { Q.pr = 0.75; renderer.setPixelRatio(Q.pr); }
 }
 // for looking closely while building it (?debug)
-if (param.has("debug") || (globalThis as any).fathomShow?.debug) (window as any).roam = { get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); }, sayAloud, waveNow, openSay, muted, rested, canTalk, get aside() { return aside; }, get playing() { return playing; }, get first() { return firstJourney; }, moss, hud, mossSays };
+if (param.has("debug") || (globalThis as any).fathomShow?.debug) (window as any).roam = { minster, loadStones, get s() { return s; }, S, cam, camera, THREE, renderer, scene, composer, toWorld, heightAt, canvas, foes, fallen, toast, fx, others, camps, flora, what, news, pick, doing, get isle() { return isle; }, net: roam, toolCursors, passage, shipClock, get wroteIn() { return wroteIn; }, loadIsland, openIsland, showWho, get clock() { return clock; }, watch: (id: number | null) => { spy = id; }, gaze: (v: THREE.Vector3 | null) => { gaze = v; }, push: (e: S.Ev) => pending.push(e), you, openLooks, sights, sightsOf, whaleOf, stagOf, sightClock, get look() { return lookCode(); }, sayAloud, waveNow, openSay, muted, rested, canTalk, get aside() { return aside; }, get playing() { return playing; }, get first() { return firstJourney; }, moss, hud, mossSays };
 requestAnimationFrame(frame);
+loadStones();
 open();

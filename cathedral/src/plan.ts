@@ -1,8 +1,10 @@
 // The cathedral's design: every stone it will ever have, and the course (the level) each lies in.
 // Fixed, and the same for everyone: a cross-shaped church with side aisles, a round east end, two
 // west towers with spires and a slender spire over the crossing. One unit is one stone. Stones are
-// laid a course at a time from the ground up, so it rises the way a real one did; where in the open
-// course a stone goes is the dice's to say (rules.ts), never its giver's.
+// laid a course at a time from the ground up, so it rises the way a real one did: first the foot of
+// every wall, which draws the plan on the ground; then the walls, the roofs and the spires; and last
+// of all, as it was in real ones, the floor. Where in the open course a stone goes is the dice's to
+// say (rules.ts), never its giver's.
 export type At = [x: number, y: number, z: number];
 
 const NAVE = 5, AISLE = 9, WALL = 22, AISLE_WALL = 9;           // half-widths of nave and aisles (their walls), and wall heights
@@ -74,16 +76,19 @@ function buttress(ax: number, y: number, z: number): boolean {
   return false;
 }
 
-// every stone, a course at a time from the ground up; within a course, in a fixed order
+// every stone, a course at a time; within a course, in a fixed order. The ground's stones are two
+// courses: those a wall stands on come first of all, and the rest (the floor) last of all
 export const COURSES: At[][] = (() => {
-  const out: At[][] = [];
+  const out: At[][] = [], floor: At[] = [];
   for (let y = 0; y <= 48; y++) {
     const c: At[] = [];
-    for (let z = 0; z <= 52; z++) for (let x = -TX - 2; x <= TX + 2; x++) if (solid(x, y, z)) c.push([x, y, z]);
+    for (let z = 0; z <= 52; z++) for (let x = -TX - 2; x <= TX + 2; x++) if (solid(x, y, z)) (y === 0 && !solid(x, 1, z) ? floor : c).push([x, y, z]);
     if (c.length) out.push(c);
   }
+  out.push(floor);
   return out;
 })();
+export const FLOOR = COURSES.length - 1;   // which course the floor is: the last
 export const TOTAL = COURSES.reduce((n, c) => n + c.length, 0);
 // where the n-th stone past the last one goes: the square around it, paved outward ring by ring, for good
 export function paving(n: number): At {

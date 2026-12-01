@@ -1,6 +1,7 @@
 // Roam's checks: the sim plays the same every time, inputs survive being written down, and a save
 // checks out (or doesn't) by playing it again
 import * as S from "./src/sim";
+import { SITE, LONG, HALF, GROUND, LODGE, wallAt, onGround, insideAt } from "./src/precinct";
 import { encode, decode, saveText, saveDense, toRecords, fromRecords, tidyNote } from "./src/log";
 import * as D from "./src/dense";
 import * as H from "../games/history";
@@ -39,7 +40,8 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
 // tapping something: you find your way round whatever's between, and get on with it
 {
   const s0 = S.start(S.NEW_PLAYER, seed), px = s0.x / S.U, py = s0.y / S.U;
-  const nearest = w.trees.map((t, i) => ({ i, d: (t.x - px) ** 2 + (t.y - py) ** 2 })).sort((a, b) => a.d - b.d).slice(0, 40);
+  // (not the ones that stood where the cathedral's ground is now: those are gone)
+  const nearest = w.trees.map((t, i) => ({ i, d: (t.x - px) ** 2 + (t.y - py) ** 2 })).filter(({ i }) => !onGround(w.trees[i].x, w.trees[i].y)).sort((a, b) => a.d - b.d).slice(0, 40);
   let got = 0, held = 0;
   for (const { i } of nearest) {
     // (someone who can chop anything: old trees ask for some skill)
@@ -120,8 +122,10 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(JSON.stringify(decode(encode(evs))) === JSON.stringify(evs) && JSON.stringify(S.unpackPlayer(S.packPlayer(s.you))) === JSON.stringify(s.you), "making, giving and all you carry survive being written down");
   // a better blade and armour tell in a fight: a wolf that sees off a newcomer falls to someone kitted out
   const duel = (gear: [number, number, number], sd: string) => { const d = S.start({ ...S.NEW_PLAYER, gear, xp: [0, 0, 0, 0, 0, 0], gave: [0, 0, 0, 0, 0] }, sd), wolf = d.foes.find(f => f.kind === "wolf" && !d.foes.some(g => g !== f && Math.abs(g.x - f.x) + Math.abs(g.y - f.y) < 10 * S.U))!; d.you.hp = S.maxHp(d.you); d.x = d.px = wolf.x + 300; d.y = d.py = wolf.y; S.step(d, [{ t: 0, k: "on", id: wolf.id }]); for (let k = 0; k < 1500 && !wolf.dead && !d.deaths; k++) S.step(d, []); return !!wolf.dead && !d.deaths ? 1 : 0; };
-  const seeds = ["11", "22", "33", "44", "55", "66", "77", "88"].map(x => x.repeat(32)), bare = seeds.reduce((n, sd) => n + duel([0, 0, 0], sd), 0), kitted = seeds.reduce((n, sd) => n + duel([2, 0, 2], sd), 0);
-  ok(bare <= 3 && kitted === seeds.length, `a wolf mostly sees off a newcomer (${bare} of ${seeds.length} won); with an iron blade and a hide coat it loses every time`);
+  // (over enough islands that the dice even out: eight were too few to tell a third from a half)
+  const seeds = Array.from({ length: 40 }, (_, i) => (i * 7919 + 13).toString(16).padStart(4, "0").repeat(16)).filter(sd => S.start(S.NEW_PLAYER, sd).foes.some((f, _i, all) => f.kind === "wolf" && !all.some(g => g !== f && Math.abs(g.x - f.x) + Math.abs(g.y - f.y) < 10 * S.U)));
+  const bare = seeds.reduce((n, sd) => n + duel([0, 0, 0], sd), 0), kitted = seeds.reduce((n, sd) => n + duel([2, 0, 2], sd), 0);
+  ok(seeds.length > 30 && bare * 5 < seeds.length * 2 && kitted === seeds.length, `a wolf mostly sees off a newcomer (${bare} of ${seeds.length} won); with an iron blade and a hide coat it loses every time`);
 }
 
 // fishing from the sand, where nothing hunts you; the catch cooked at a fire; a meal eaten as you go
@@ -251,7 +255,10 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   const a = await one(1, 1, early), b = await one(1, 1, late), c = await one(2, 2, early), d = await one(2, 2, late), e = await one(2, 1, early), f3 = await one(3, 9, late), g = await one(3, 3, early), h = await one(3, 3, late), g4 = await one(4, 4, DEC(1)), h4 = await one(4, 4, late);
   ok(a.good && !b.good && c.good && !d.good && g.good && !h.good && g4.good && !h4.good, "a stretch under rules that have closed (the first four) counts while their time lasts, and not once it's up");
   const n0 = await one(NEW, NEW, early), n1 = await one(NEW, NEW, DEC(1)), n2 = await one(NEW, NEW, late), n3 = await one(NEW, NEW, late + 400 * 86400);
-  ok(NEW === 5 && !n0.good && n1.good && n2.good && n3.good, "a stretch under the newest rules counts from the day they came, and for good");
+  ok(NEW === 6 && !n0.good && n1.good && n2.good && n3.good, "a stretch under the newest rules counts from the day they came, and for good");
+  // (the sixth changed nothing anyone could gain by, so the fifth wasn't closed for it)
+  const f5 = await one(5, 5, DEC(1)), l5 = await one(5, 5, late + 400 * 86400);
+  ok(f5.good && l5.good, "and one under the fifth goes on counting beside it: a page opened before the cathedral came loses nothing");
   ok(!e.good && !f3.good, "a stretch played under one set of rules and saved as another doesn't count; nor does one naming rules there aren't");
   // closed rules can't be played on under by going on naming a block from before they closed: the save has to have landed within a few days of it
   const soon = await one(3, 3, DEC(1), DEC(6)), never = await one(3, 3, DEC(1), DEC(8)), old4 = await one(4, 4, DEC(1), DEC(40)), new5 = await one(NEW, NEW, DEC(1), DEC(40));
@@ -719,7 +726,7 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
     `someone strong enough who steps out of the way of his fists sends him back to sleep (in ${(won.s.tick / 20).toFixed(0)} seconds), and carries his rune from then on`);
   ok(won.s.you.xp[0] === kit.xp[0] + S.KINDS.troll.xp && won.s.you.kills === 0 && won.s.you.hides === 0,
     "blows landed on him teach nothing by themselves: what's learned is learned once, on seeing him off");
-  ok(JSON.stringify(fight(kit, seedN(1), NOON, true, undefined, 4).s.you) === JSON.stringify(won.s.you), "and he's the same under the fourth rules, which brought him, as under the fifth");
+  ok(JSON.stringify(fight(kit, seedN(1), NOON, true, undefined, 4).s.you) === JSON.stringify(fight(kit, seedN(1), NOON, true, undefined, 5).s.you), "and he's the same under the fourth rules, which brought him, as under the fifth");
   ok(won.slams >= 3 && won.struck === 0 && won.back === won.slams && won.swats > 10,
     `stepping back while the fists are up, they land on nobody (${won.slams} of them), and you go back at him by yourself each time`);
   const stood = fight(kit, seedN(1), NOON, false);
@@ -865,6 +872,61 @@ ok(S.levelOf(0) === 1 && S.levelOf(S.xpFor(50)) === 50 && S.levelOf(S.xpFor(99))
   ok(now.every(p => p.ore > 0.75 && p.ore < 1.4 && p.fish > 0.75 && p.fish < 1.3 && p.dish > 0.75 && p.dish < 1.3) && now[5].ore * 1.5 < 2,
     `with no walking at all, mining, fishing and cooking keep within a quarter or so of chopping's pace at every level (at 99: ${now[5].ore.toFixed(2)}, ${now[5].fish.toFixed(2)} and ${now[5].dish.toFixed(2)} of it), and a rich vein under twice`);
   ok(then.ore > 8 && then.fish > 1.8, `where under the rules before, the same sum came to ${then.ore.toFixed(1)} times chopping for mining and ${then.fish.toFixed(1)} for fishing`);
+}
+// ── the cathedral (sixth rules): its walls are in the way, its ground is cleared, and nothing else changes ──
+{
+  const sd = "c4".repeat(32), door: [number, number] = [SITE.x + 2, SITE.y], nave: [number, number] = [SITE.x + 8, SITE.y];
+  const at = (s: S.Session, tx: number, ty: number) => { s.x = s.px = tx * S.U + S.U / 2; s.y = s.py = ty * S.U + S.U / 2; };
+  const walkTo = (s: S.Session, tx: number, ty: number, most = 1200) => { S.step(s, [{ t: s.tick, k: "to", x: tx, y: ty }]); for (let k = 0; k < most && s.path.length; k++) S.step(s, []); return [Math.floor(s.x / S.U), Math.floor(s.y / S.U)]; };
+  // the plan, in tiles: closed where the design has wall, open at the door and down the nave
+  let walls = 0, floors = 0; for (let j = -HALF; j <= HALF; j++) for (let i = 0; i < LONG; i++) { if (wallAt(SITE.x + i, SITE.y + j)) walls++; if (insideAt(SITE.x + i, SITE.y + j)) floors++; }
+  ok(walls > 60 && floors > 50 && !wallAt(...door) && !wallAt(...nave) && wallAt(door[0], door[1] - 1) && wallAt(door[0], door[1] + 1) && wallAt(SITE.x + LONG - 1, SITE.y) && wallAt(SITE.x + 8, SITE.y + 3) && [-1, 0, 1].every(j => insideAt(nave[0], nave[1] + j)) && !insideAt(SITE.x - 1, SITE.y),
+    `the cathedral's plan on the island: ${walls} tiles of wall and pier, ${floors} of floor, a door one tile wide in the west front and a nave three wide behind it`);
+  const w6 = S.start(S.NEW_PLAYER, sd, EPOCH, 6), w5 = S.start(S.NEW_PLAYER, sd, EPOCH, 5);
+  const gone = w.trees.map((t, i) => i).filter(i => onGround(w.trees[i].x, w.trees[i].y)), herbsGone = w.herbs.map((h, i) => i).filter(i => onGround(w.herbs[i].x, w.herbs[i].y));
+  // every open tile within the walls can be walked to from outside, bar the insides of the two towers (which have no door)
+  at(w6, SITE.x - 2, SITE.y);
+  let reached = 0, shut = 0; for (let j = -HALF; j <= HALF; j++) for (let i = 0; i < LONG; i++) if (insideAt(SITE.x + i, SITE.y + j)) { if (S.pathTo(w6, SITE.x + i, SITE.y + j).length) reached++; else shut++; }
+  const way = S.pathTo(w6, ...nave);
+  ok(shut === 2 && reached === floors - 2 && way.some(([x, y]) => x === door[0] && y === door[1]) && way.every(([x, y]) => !wallAt(x, y)), `from outside, the way to the middle of the nave is in at the door, and every floor but the towers' own can be reached (${reached} tiles)`);
+  // walking at a wall from outside: you don't come through it
+  at(w6, SITE.x + 8, SITE.y + HALF + 1);
+  for (let k = 0; k < 200; k++) S.step(w6, [{ t: w6.tick, k: "dir", d: 1 }]);
+  S.step(w6, [{ t: w6.tick, k: "dir", d: 0 }]);
+  ok(Math.floor(w6.y / S.U) >= SITE.y + 4 && !wallAt(Math.floor(w6.x / S.U), Math.floor(w6.y / S.U)), "walked straight at, a wall stops you as a tree does");
+  // tapped, a wall is walked up to
+  at(w6, SITE.x + 8, SITE.y + HALF + 2);
+  const by = walkTo(w6, SITE.x + 8, SITE.y + 3);
+  ok(Math.abs(by[0] - (SITE.x + 8)) <= 1 && by[1] === SITE.y + 4, "and tapped, it's walked up to");
+  // ground that was cleared for it is ground like any other: tapped, it's walked onto, not up to
+  const cleared = gone.map(i => w.trees[i]).find(t => !wallAt(t.x, t.y) && !insideAt(t.x, t.y))!;
+  at(w6, cleared.x + 2, cleared.y); const onto = walkTo(w6, cleared.x, cleared.y);
+  ok(onto[0] === cleared.x && onto[1] === cleared.y, "where a tree was felled to clear its ground, you can walk");
+  // in at the door and down the nave to the round end
+  at(w6, SITE.x - 2, SITE.y);
+  const end = walkTo(w6, SITE.x + 15, SITE.y, 2000);
+  ok(end[0] === SITE.x + 15 && end[1] === SITE.y, "you can walk in at the west door and the length of the nave to the round end");
+  // the lodge is in the way too
+  ok(wallAt(...LODGE.bench) && wallAt(...LODGE.stack) && !insideAt(...LODGE.bench) && onGround(...LODGE.bench), "the masons' lodge stands on the cathedral's ground, south of the west front");
+  // its ground is cleared: nothing grows there, and what stood there can't be had
+  const tryTree = (rules: number) => { const s = S.start({ ...S.NEW_PLAYER, xp: [0, S.xpFor(S.NEEDS), 0, 0, 0, 0] }, sd, EPOCH, rules); S.step(s, [{ t: 0, k: "on", id: S.idOf.tree(s, gone[0]) }]); let chopped = false; for (let k = 0; k < 1500 && !chopped; k++) { S.step(s, []); if (s.fx.some(f => f.kind === "chop")) chopped = true; s.fx.length = 0; } return chopped; };
+  ok(gone.length > 5 && herbsGone.length > 0 && !tryTree(6) && tryTree(5) && gone.every(i => !wallAt(w.trees[i].x, w.trees[i].y) ? S.pathTo((at(w6, w.trees[i].x - 0, w.trees[i].y), w6), w.trees[i].x, w.trees[i].y).length === 0 : true),
+    `no tree or herb grows on its ground (${gone.length} trees and ${herbsGone.length} herbs that did are gone), and none of them is in the way`);
+  ok(w6.treeBack.filter(v => v > 1e9).length === gone.length && w5.treeBack.every(v => v === 0) && w6.herbBack.filter(v => v > 1e9).length === herbsGone.length, "under the rules before, they're all still standing");
+  // nothing wild is at home on its ground, on any island
+  let onIt = 0, onIt5 = 0;
+  for (let n = 0; n < 60; n++) { const k = (n * 7919 + 5).toString(16).padStart(8, "0").repeat(8); for (const f of S.start(S.NEW_PLAYER, k, EPOCH, 6).foes) if (f.kind !== "troll" && onGround(f.home[0], f.home[1])) onIt++; for (const f of S.start(S.NEW_PLAYER, k, EPOCH, 5).foes) if (onGround(f.home[0], f.home[1])) onIt5++; }
+  ok(onIt === 0 && onIt5 > 20, `nothing wild is at home on its ground (over sixty islands; under the rules before, ${onIt5} creatures were)`);
+  // it stands clear of the fires, the lair and the map's edge
+  const gap = (px: number, py: number) => Math.max(GROUND.x0 - px, px - GROUND.x1, GROUND.y0 - py, py - GROUND.y1);
+  ok(w.camps.every(c => gap(c.x, c.y) >= 5 && (!c.tent || gap(c.tent[0], c.tent[1]) >= 2) && (!c.cabin || gap(c.cabin[0], c.cabin[1]) >= 2)) && gap(S.MOSS.x, S.MOSS.y) >= 4 && GROUND.x0 > 2 && GROUND.y0 > 2,
+    "its ground is clear of every fire and what's built at one, and of Old Mossback's hillock");
+  let wet = 0; for (let y = GROUND.y0; y <= GROUND.y1; y++) for (let x = GROUND.x0; x <= GROUND.x1; x++) { const t = w.tiles[y * S.W + x]; if ((t !== S.T.Grass && t !== S.T.Forest) || w.plot[y * S.W + x] || w.veinAt[y * S.W + x] >= 0) wet++; }
+  ok(wet === 0, "and is all open ground: no water, sand or rock under it");
+  // the quiet way from Heartfire to its sea is where it always was, whoever asks first
+  const [sx, sy] = S.seaOf(0); at(w5, w.camps[0].x, w.camps[0].y + 1); at(w6, w.camps[0].x, w.camps[0].y + 1);
+  const sea5 = S.pathTo(w5, sx, sy), sea6 = S.pathTo(w6, sx, sy);
+  ok(sea6.length > 0 && sea6.length <= sea5.length && sea6.every(([x, y]) => !wallAt(x, y) && !insideAt(x, y)), "the walk down to the sea from Heartfire goes by it, not through it, and is no longer than it was");
 }
 if (f) { console.log(`${f} failed`); process.exit(1); }
 console.log("all roam checks passed");

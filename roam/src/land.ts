@@ -6,6 +6,7 @@ import * as THREE from "three";
 import * as S from "./sim";
 import { G, NOISE, enhance, hash2 } from "./gfx";
 import type { SkyState } from "./sky";
+import { SITE, LONG, HALF, onGround } from "./precinct";
 
 const W = S.W, H = S.H;
 // a sim position, and a tile's centre, in the 3D world (one tile is one unit)
@@ -20,15 +21,30 @@ function heightGrid() {
   if (heights) return heights;
   const w = S.theWorld(); heights = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) heights[i] = lift(w.shade[i]);
+  // The cathedral's ground is made level: under the building and a tile round it the dell's floor is
+  // brought up, and its sides down, to the height they come to between them; from there the ground runs
+  // back out to the lie of the land over a few tiles more. (Only how it's drawn: the rules know no heights.)
+  let sum = 0, n = 0;
+  for (let y = LEVEL.y0; y <= LEVEL.y1; y++) for (let x = LEVEL.x0; x <= LEVEL.x1; x++) { sum += heights[y * W + x]; n++; }
+  level = sum / n;
+  for (let y = LEVEL.y0 - EASE; y <= LEVEL.y1 + EASE; y++) for (let x = LEVEL.x0 - EASE; x <= LEVEL.x1 + EASE; x++) {
+    const d = Math.hypot(Math.max(LEVEL.x0 - x, x - LEVEL.x1, 0), Math.max(LEVEL.y0 - y, y - LEVEL.y1, 0)), k = ease(EASE, 0, d);
+    heights[y * W + x] += (level - heights[y * W + x]) * k;
+  }
   return heights;
 }
+const LEVEL = { x0: SITE.x - 1, x1: SITE.x + LONG, y0: SITE.y - HALF - 1, y1: SITE.y + HALF + 1 }, EASE = 6;
+let level = 0;
+// how high the cathedral's floor lies
+export const siteLevel = () => { heightGrid(); return level; };
+const onLevel = (x: number, z: number) => { const fx = x + W / 2 - 0.5, fz = z + H / 2 - 0.5; return fx >= LEVEL.x0 && fx <= LEVEL.x1 && fz >= LEVEL.y0 && fz <= LEVEL.y1; };
 export function heightAt(x: number, z: number) {
   const g = heightGrid(), fx = x + W / 2 - 0.5, fz = z + H / 2 - 0.5;
   const x0 = Math.max(0, Math.min(W - 1, Math.floor(fx))), z0 = Math.max(0, Math.min(H - 1, Math.floor(fz)));
   const x1 = Math.min(W - 1, x0 + 1), z1 = Math.min(H - 1, z0 + 1), tx = Math.max(0, Math.min(1, fx - x0)), tz = Math.max(0, Math.min(1, fz - z0));
   const a = g[z0 * W + x0] * (1 - tx) + g[z0 * W + x1] * tx, b = g[z1 * W + x0] * (1 - tx) + g[z1 * W + x1] * tx;
   const h = a * (1 - tz) + b * tz;
-  return h > 0.05 ? h + (Math.sin(x * 1.7 + z * 0.9) + Math.sin(x * 0.6 - z * 1.3)) * 0.035 : h;
+  return h > 0.05 && !onLevel(x, z) ? h + (Math.sin(x * 1.7 + z * 0.9) + Math.sin(x * 0.6 - z * 1.3)) * 0.035 : h;
 }
 // ── Past the edge of the map. The rules' island is a square of tiles, and on most sides the land runs
 // right up to its edge; drawn as it stands, that's a slab with straight sides. So the ground is drawn on
@@ -93,6 +109,7 @@ export function makeLand(scene: THREE.Scene) {
   // shade under the trees, and worn earth round the fires
   const NX = W * SEG + 1, shadeGrid = new Float32Array(NX * (H * SEG + 1));
   for (const t of w.trees) {
+    if (onGround(t.x, t.y)) continue;   // (felled, to clear the cathedral's ground)
     const cx = (t.x + 0.5) * SEG, cy = (t.y + 0.5) * SEG, r = t.big ? 3 : 2;
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
       const x = Math.round(cx) + i, y = Math.round(cy) + j; if (x < 0 || y < 0 || x >= NX || y > H * SEG) continue;
@@ -124,6 +141,9 @@ export function makeLand(scene: THREE.Scene) {
     }
     const camp = w.camps.reduce((m, cp) => Math.min(m, Math.hypot(x - (cp.x + 0.5 - W / 2), z - (cp.y + 0.5 - H / 2))), 99);
     if (camp < 2.6 && h > 0.4) c.lerp(C.earth, Math.min(1, (2.6 - camp) / 1.3) * 0.85);
+    // and where the cathedral is building: trodden bare under it and a little way round
+    const site = Math.hypot(Math.max(SITE.x - (x + W / 2), x + W / 2 - (SITE.x + LONG), 0), Math.max(SITE.y - HALF - (z + H / 2), z + H / 2 - (SITE.y + HALF + 1), 0));
+    if (site < 1.5) c.lerp(C.earth, Math.min(1, (1.5 - site) / 1.1) * (0.5 + 0.3 * n2));
     const sx = Math.round((x + W / 2) * SEG), sz = Math.round((z + H / 2) * SEG);
     if (out.d <= 0 && sx >= 0 && sz >= 0 && sx < NX && sz <= H * SEG) c.multiplyScalar(1 - shadeGrid[sz * NX + sx] * 0.3);
     c.offsetHSL(0, 0, (n - 0.5) * 0.05);

@@ -5,7 +5,7 @@
 //   ?demo=<stones>  a stand-in with that many stones and no network, to look at it part-built
 import * as THREE from "three";
 import * as R from "./rules";
-import { COURSES, TOTAL } from "./plan";
+import { COURSES, TOTAL, FLOOR } from "./plan";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
@@ -64,11 +64,12 @@ canvas.addEventListener("wheel", e => { e.preventDefault(); view.dist = Math.min
 // whose stone is under the pointer
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 const ago = (t: number) => { const d = (Date.now() / 1000 - t) / 86400; return d < 1 ? "today" : d < 2 ? "yesterday" : d < 60 ? `${Math.floor(d)} days ago` : d < 730 ? `${Math.floor(d / 30)} months ago` : `${Math.floor(d / 365)} years ago`; };
+const where = (s: R.Stone) => s.paved ? "in the square" : s.course === FLOOR ? "in the floor" : `${ordinal(s.course + 1)} course`;
 function hover(x: number, y: number, tap = false) {
   ndc.set(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1); ray.setFromCamera(ndc, cam);
   const hit = ray.intersectObject(built)[0], s = hit?.instanceId !== undefined ? stones[hit.instanceId] : undefined, tip = $("tip");
   if (!s) { tip.hidden = true; return; }
-  tip.innerHTML = `${s.by === mine ? "Yours" : esc(names(s.by))}${s.for ? `<small>${esc(s.for)}</small>` : ""}<small>${s.paved ? "in the square" : `${ordinal(s.course + 1)} course`}, ${ago(s.time)}</small>`;
+  tip.innerHTML = `${s.by === mine ? "Yours" : esc(names(s.by))}${s.for ? `<small>${esc(s.for)}</small>` : ""}<small>${where(s)}, ${ago(s.time)}</small>`;
   tip.hidden = false; tip.style.left = `${Math.min(innerWidth - 270, x + 14)}px`; tip.style.top = `${Math.max(8, y - 54)}px`;
   if (tap) setTimeout(() => { tip.hidden = true; }, 3500);
 }
@@ -91,7 +92,7 @@ let nextAt = 0, tip = 0, waiting = false;
 function tell() {
   const p = R.progress(stones);
   $("count").textContent = p.done ? `Finished: all ${TOTAL.toLocaleString("en-US")} stones are laid${p.paved ? `, and ${p.paved.toLocaleString("en-US")} more pave the square` : ""}.`
-    : stones.length ? `${p.laid.toLocaleString("en-US")} of ${TOTAL.toLocaleString("en-US")} stones laid. They're on the ${ordinal(p.course + 1)} course of ${p.courses}.` : `No stone is laid yet. It will take ${TOTAL.toLocaleString("en-US")}.`;
+    : stones.length ? `${p.laid.toLocaleString("en-US")} of ${TOTAL.toLocaleString("en-US")} stones laid. ${p.course === FLOOR ? "Walls, roofs and spires are up, and the floor is being paved." : `They're on the ${ordinal(p.course + 1)} course of ${p.courses - 1}.`}` : `No stone is laid yet. It will take ${TOTAL.toLocaleString("en-US")}.`;
   ($("bar").firstElementChild as HTMLElement).style.width = `${Math.min(100, p.laid / TOTAL * 100)}%`;
   const slider = $("when") as HTMLInputElement; $("rise").hidden = stones.length < 12; slider.max = String(stones.length); if (shown >= stones.length) slider.value = slider.max;
   const yours = stones.filter(s => s.by === mine);
@@ -108,11 +109,10 @@ function tell() {
 if (demo !== null) {
   const n = Math.max(0, Math.min(TOTAL + 400, Number(demo) || 0)), id = (i: number) => "0x" + i.toString(16).padStart(64, "0");
   const who = (i: number) => "0x" + ((i * 7919) % 211 + 1).toString(16).padStart(40, "0");
-  const hashOf = async (h: number) => "0x" + (Math.imul(h, 2654435761) >>> 0).toString(16).padStart(64, "c");
   const { friendlyName } = await import("../../kit/src/friendly");
   names = friendlyName; mine = "0x" + "ee".repeat(20);
   let rows: R.Row[] = Array.from({ length: n }, (_, i) => ({ id: id(i + 1), text: i % 9 === 4 ? "s|for Ada" : "s", height: 150000 + i * R.DAY, time: Date.now() / 1000 - (n - i) * 3600, author: who(i) }));
-  const again = async () => { stones = await R.build(rows, hashOf); tip = 150000 + Math.max(0, rows.length - 1) * R.DAY + 1; nextAt = R.nextFor(stones, mine, tip); draw(); tell(); };
+  const again = async () => { stones = R.build(rows); tip = 150000 + Math.max(0, rows.length - 1) * R.DAY + 1; nextAt = R.nextFor(stones, mine, tip); draw(); tell(); };
   await again();
   $("lay").onsubmit = async e => {
     e.preventDefault(); waiting = true; tell(); say("Laying your stone…");
@@ -122,8 +122,8 @@ if (demo !== null) {
   };
 } else {
   // ── the network ──
-  const [{ connect, writingKey }, { blockReader }, { readAll }, { nameOf, loadNames }, { makeWriter, welcomeNew, FREE_STARTS }] = await Promise.all([
-    import("../../kit/src/index"), import("../../games/blocks"), import("../../games/history"), import("../../games/names"), import("../../games/writing")]);
+  const [{ connect, writingKey }, { readAll }, { nameOf, loadNames }, { makeWriter, welcomeNew, FREE_STARTS }] = await Promise.all([
+    import("../../kit/src/index"), import("../../games/history"), import("../../games/names"), import("../../games/writing")]);
   const net = connect({ node: new URLSearchParams(location.search).get("node") ?? undefined });
   // the same key as on the island: there and here you're one person
   const me = await writingKey("stillwater-lamplight");
@@ -131,19 +131,18 @@ if (demo !== null) {
   const LOOK = { bg: "#1c1814", edge: "#4a4034", ink: "#f4efe6", muted: "#cfc6b6", accent: "#f0c36a", accentInk: "#2a1e08", accentEdge: "#b98a2e" };
   const write = makeWriter(net, me, html => say(html), LOOK, FREE_STARTS, () => {}, { kicker: "Before your stone", kept: ["Nothing is lost", "Every stone already laid stays where it is. Only this one is waiting."] });
   welcomeNew(net, me).catch(() => {});
-  const block = blockReader(net.node);
   let misses = 0, onItsWay = false;
   async function refresh() {
     try {
-      tip = (await net.api.tip()).height; block.setTip(tip);
+      tip = (await net.api.tip()).height;
       const rows = await readAll(net as any, R.TOPIC, tip) as R.Row[];
       const had = stones.length;
-      stones = await R.build(rows, async h => (await block(h)).hash);
+      stones = R.build(rows);
       nextAt = R.nextFor(stones, mine, tip);
       onItsWay = rows.some(r => r.pending && r.author?.toLowerCase() === mine);
       loadNames(net.node, tip).then(changed => { if (changed) tell(); });
       misses = 0; draw(); tell();
-      if (waiting && stones.length > had && stones[stones.length - 1]) { const s = stones.filter(x => x.by === mine).pop(); if (s && s.height > tip - 30) { waiting = false; tell(); lookAt(s); say(`Your stone is laid, in the ${s.paved ? "square" : `${ordinal(s.course + 1)} course`}. It's there for good.`); } }
+      if (waiting && stones.length > had && stones[stones.length - 1]) { const s = stones.filter(x => x.by === mine).pop(); if (s && s.height > tip - 30) { waiting = false; tell(); lookAt(s); say(`Your stone is laid, ${where(s).replace(/^(\d)/, "in the $1")}. It's there for good.`); } }
     } catch { if (++misses > 2 && !waiting) say("Couldn't reach the network just now. It tries again by itself."); }
   }
   $("lay").onsubmit = async e => {

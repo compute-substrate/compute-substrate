@@ -6,6 +6,7 @@
 // Everything here is integers and a fixed tick (20 a second), so the same inputs give the same
 // world on every computer, to the last step.
 import { isWinter, winterOf } from "../../games/season";
+import { wallAt, onGround } from "./precinct";
 export const TPS = 20;                 // ticks a second
 export const U = 256;                  // sub-units in a tile
 export const W = 96, H = 96;           // the world, in tiles
@@ -222,7 +223,13 @@ export const HAT_IN = 600;
 //      fish, an herb, a piece of ore and a dish teach is set (TEACH) so that each skill, done as well as
 //      it can be, keeps woodcutting's pace at every level; and a blow teaches 2 for each point of harm
 //      where it taught 4, and a kill half what it did. Woodcutting, and Old Mossback, are as they were
-export const RULES = 5;
+//   6  the cathedral (precinct.ts says where). Its walls, its piers and the masons' lodge are in the
+//      way, as trees are, from the footings up: what's in the way is the design, whatever has been
+//      built of it so far, so a stretch meets the same walls whenever it's played again. No tree or
+//      herb grows on its ground, and nothing wild is at home there. Nothing else is touched: there's
+//      nothing to be got at it, in the rules' eyes
+export const RULES = 6;
+const FOR_GOOD = 0x7fffffff;
 
 // ── Old Mossback (fourth rules). A troll, asleep at the foot of the mountain north-east of Heartfire six
 // days in seven: a mossy hillock with a birch on it, three tiles by three that nobody walks through. On
@@ -305,9 +312,10 @@ export function seaOf(camp: number): [number, number] {
 let way: [number, number][] | null = null;
 function onTheWay(s: Session, px: number, py: number) {
   if (!way) {
-    // (as the island was before anything was added to it: the way is the same whichever rules ask first)
-    const w = theWorld(), c = w.camps[0], [sx, sy] = seaOf(0), spot = w.spots.findIndex(v => v.x + v.fx === sx && v.y + v.fy === sy), at = [s.x, s.y], asked = s.rules;
-    s.rules = Math.min(asked, 3); s.x = c.x * U + U / 2; s.y = (c.y + 1) * U + U / 2; way = [[c.x, c.y + 1], ...wayTo(s, { kind: "fish", id: spot }), [sx, sy]]; [s.x, s.y] = at; s.rules = asked;
+    // (as the island was before anything was added to it, and with every tree standing: the way is the same
+    // whichever rules ask first, and whatever the stretch that asks has felled or found felled)
+    const w = theWorld(), c = w.camps[0], [sx, sy] = seaOf(0), spot = w.spots.findIndex(v => v.x + v.fx === sx && v.y + v.fy === sy), at = [s.x, s.y], asked = s.rules, felled = s.treeBack;
+    s.rules = Math.min(asked, 3); s.treeBack = new Int32Array(felled.length); s.x = c.x * U + U / 2; s.y = (c.y + 1) * U + U / 2; way = [[c.x, c.y + 1], ...wayTo(s, { kind: "fish", id: spot }), [sx, sy]]; [s.x, s.y] = at; s.rules = asked; s.treeBack = felled;
   }
   for (const [x, y] of way) if ((x - px) ** 2 + (y - py) ** 2 < WAY * WAY) return true;
   return false;
@@ -362,12 +370,17 @@ export function start(you: Player, seed: string, when = 0, rules = RULES): Sessi
   for (let i = 0; i < w.trees.length; i++) s.logsLeft[i] = (w.trees[i].big ? 6 : 3) + roll(rng, 3);
   for (let i = 0; i < w.veins.length; i++) s.oreLeft[i] = (w.veins[i].rich ? 9 : 4) + roll(rng, 3);
   for (let i = 0; i < w.spots.length; i++) s.fishLeft[i] = 5 + roll(rng, 5);
+  // (sixth rules) the cathedral's ground is cleared: what grew there is felled and picked, and doesn't come back
+  if (rules >= 6) {
+    w.trees.forEach((t, i) => { if (onGround(t.x, t.y)) s.treeBack[i] = FOR_GOOD; });
+    w.herbs.forEach((h, i) => { if (onGround(h.x, h.y)) s.herbBack[i] = FOR_GOOD; });
+  }
   // creatures: scattered away from the fires, fiercer further out
   for (let n = 0; n < 56; n++) {
     let x = 0, y = 0;
     for (let k = 0; k < 40; k++) {
       x = 2 + roll(rng, W - 4); y = 2 + roll(rng, H - 4);
-      if (open(x, y) && w.tiles[y * W + x] !== T.Sand && !w.camps.some(c => Math.abs(c.x - x) + Math.abs(c.y - y) < 9) && !(rules >= 4 && lairAt(x, y))) break;
+      if (open(x, y) && w.tiles[y * W + x] !== T.Sand && !w.camps.some(c => Math.abs(c.x - x) + Math.abs(c.y - y) < 9) && !(rules >= 4 && lairAt(x, y)) && !(rules >= 6 && onGround(x, y))) break;
     }
     const far = Math.abs(x - W / 2) + Math.abs(y - H / 2), p = roll(rng, 100), tame = (rules >= 2 && Math.abs(x - w.camps[0].x) + Math.abs(y - w.camps[0].y) < TAME) || (rules >= 3 && onTheWay(s, x, y));
     const kind: Kind = tame ? "slime" : far > 34 && p < 30 ? "bear" : far > 18 && p < 60 ? "wolf" : p < 25 ? "wolf" : "slime";
@@ -387,6 +400,7 @@ function open(tx: number, ty: number) {
 }
 const solid = (s: Session, tx: number, ty: number) => {
   if (s.rules >= 4 && lairAt(tx, ty)) return true;   // (nobody walks through Old Mossback, asleep or up)
+  if (s.rules >= 6 && wallAt(tx, ty)) return true;   // (nor through the cathedral's walls)
   if (!open(tx, ty)) {
     // a felled tree is a stump you can walk over until it grows back
     const i = tx >= 0 && ty >= 0 && tx < W && ty < H ? theWorld().treeAt[ty * W + tx] : -1;
@@ -418,7 +432,9 @@ export function pathTo(s: Session, gx: number, gy: number): [number, number][] {
   const sx = tileOf(s.x), sy = tileOf(s.y), prev = new Int32Array(W * H).fill(-1), q = [sy * W + sx];
   prev[sy * W + sx] = sy * W + sx;
   // walk to the nearest open tile to the goal if the goal itself is solid
-  const goalOk = (i: number) => (i % W === gx && Math.floor(i / W) === gy) || (!open(gx, gy) && Math.abs(i % W - gx) <= 1 && Math.abs(Math.floor(i / W) - gy) <= 1);
+  // (from the sixth rules, shut is what's in the way now: a wall is, and a stump isn't)
+  const shut = s.rules >= 6 ? solid(s, gx, gy) : !open(gx, gy);
+  const goalOk = (i: number) => (i % W === gx && Math.floor(i / W) === gy) || (shut && Math.abs(i % W - gx) <= 1 && Math.abs(Math.floor(i / W) - gy) <= 1);
   for (let h = 0; h < q.length; h++) {
     const i = q[h];
     if (goalOk(i)) { const out: [number, number][] = []; for (let j = i; j !== sy * W + sx; j = prev[j]) out.push([j % W, Math.floor(j / W)]); return out.reverse(); }

@@ -8,6 +8,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import * as S from "./sim";
 import { enhance, paint, hash2 } from "./gfx";
 import { heightAt, tileCentre, wetAt, steepAt, groundAt, beyond, fringe } from "./land";
+import { onGround, wallAt, insideAt } from "./precinct";
 
 const W = S.W, H = S.H;
 const part = (g: THREE.BufferGeometry, low: string, high: string, y0: number, y1: number, rough = 0.08) => paint(g.index ? g.toNonIndexed() : g, low, high, y0, y1, rough);
@@ -60,6 +61,8 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     const c = tileCentre(t.x, t.y), jx = (hash2(t.x, t.y * 5) - 0.5) * 0.3, jz = (hash2(t.x * 5, t.y) - 0.5) * 0.3;
     const sc = t.big ? 1.18 + hash2(t.y, t.x * 3) * 0.2 : 0.66 + hash2(t.x * 2, t.y) * 0.24;
     o.position.set(c.x + jx, heightAt(c.x + jx, c.y + jz) - 0.04, c.y + jz); o.rotation.set(0, hash2(t.y, t.x) * 6.28, 0); o.scale.set(sc, sc * (0.92 + hash2(t.x, t.y) * 0.2), sc); o.updateMatrix();
+    // (what stood on the cathedral's ground was felled to clear it: neither tree nor stump is drawn)
+    if (onGround(t.x, t.y)) o.matrix.makeScale(0, 0, 0);
     base.push({ p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone(), m: o.matrix.clone() });
     meshes[kindOf[i]].setMatrixAt(slot[i], o.matrix);
     meshes[kindOf[i]].setColorAt(slot[i], new THREE.Color().setHSL(0, 0, 0.86 + hash2(t.x * 7, t.y * 3) * 0.22));
@@ -99,6 +102,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     const x = hash2(k, 77) * W - W / 2, z = hash2(91, k) * H - H / 2, t = w.tiles[Math.floor(z + H / 2) * W + Math.floor(x + W / 2)];
     if (t !== S.T.Grass && t !== S.T.Forest) continue;
     const h = heightAt(x, z); if (h < 0.5 || h > 4.1 || steepAt(x, z)) continue;
+    { const gx = Math.floor(x + W / 2), gy = Math.floor(z + H / 2); if (wallAt(gx, gy) || insideAt(gx, gy)) continue; }   // (none under the cathedral)
     if (w.camps.some(c => Math.hypot(x - (c.x + 0.5 - W / 2), z - (c.y + 0.5 - H / 2)) < 1.5)) continue;
     const tall = 0.55 + hash2(k, 9) * 0.75 + (hash2(Math.floor(x / 3) + 50, Math.floor(z / 3) + 50) > 0.7 ? 0.6 : 0);
     o.position.set(x, h - 0.03, z); o.rotation.set(0, hash2(k, 3) * 6.28, 0); o.scale.set(1 + hash2(k, 4) * 0.6, tall, 1); o.updateMatrix(); grassAt.push(o.matrix.clone());
@@ -136,7 +140,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
     return out;
   };
   const plain = (extra: THREE.MeshStandardMaterialParameters = {}, tricks = {}) => enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true, ...extra }), { snow: 0.45,  clouds: true, ...tricks });
-  const noCamp = (x: number, y: number) => !w.camps.some(c => Math.abs(c.x - x) <= 1 && Math.abs(c.y - y) <= 1);
+  const noCamp = (x: number, y: number) => !w.camps.some(c => Math.abs(c.x - x) <= 1 && Math.abs(c.y - y) <= 1) && !onGround(x, y);
 
   // flowers, in drifts
   const FC = ["#fbf3dc", "#f6d967", "#ee9cc6", "#b8a2f2", "#f07a5a", "#ffffff"].map(c => new THREE.Color(c));
@@ -147,7 +151,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   const rockG = new THREE.DodecahedronGeometry(0.35, 0), rp = rockG.attributes.position, rc = new Float32Array(rp.count * 3), grey = new THREE.Color("#8d8880"), moss = new THREE.Color("#6f8a48"), tc = new THREE.Color();
   for (let i = 0; i < rp.count; i++) { tc.copy(grey).lerp(moss, rp.getY(i) > 0.12 ? 0.55 : 0).offsetHSL(0, 0, (hash2(i, 3) - 0.5) * 0.1); rc.set([tc.r, tc.g, tc.b], i * 3); }
   rockG.setAttribute("color", new THREE.BufferAttribute(rc, 3));
-  const rockSpots = tiles(t => t === S.T.Rock ? 0.5 : t === S.T.Grass || t === S.T.Sand ? 0.022 : 0).map(p => {
+  const rockSpots = tiles((t, x, y) => onGround(x, y) ? 0 : t === S.T.Rock ? 0.5 : t === S.T.Grass || t === S.T.Sand ? 0.022 : 0).map(p => {
     const k = 0.5 + p.r * 1.3, lo = Math.min(heightAt(p.x - 0.3, p.z), heightAt(p.x + 0.3, p.z), heightAt(p.x, p.z - 0.3), heightAt(p.x, p.z + 0.3));
     return { ...p, s: k, y: lo - heightAt(p.x, p.z) - 0.06 * k, tilt: 2, c: new THREE.Color().setHSL(0, 0, 0.8 + p.r * 0.3) };
   });
@@ -175,7 +179,7 @@ export function makeFlora(scene: THREE.Scene, opts: { grass: number }) {
   const bloomG = mergeGeometries([0, 1, 2, 3].map(k => new THREE.IcosahedronGeometry(0.055 - k * 0.006, 0).translate(Math.cos(k * 2.1) * 0.05, 0.36 + k * 0.075, Math.sin(k * 2.1) * 0.05)));
   const bloomM = enhance(new THREE.MeshStandardMaterial({ color: "#c79bff", emissive: "#9a5cff", emissiveIntensity: 1.6, roughness: 0.4, flatShading: true }), { wind: 0.3 });
   const herbs = new THREE.InstancedMesh(herbG, plain({}, { wind: 0.3 }), w.herbs.length), blooms = new THREE.InstancedMesh(bloomG, bloomM, w.herbs.length);
-  const herbM = w.herbs.map(h => { const c = tileCentre(h.x, h.y); o.position.set(c.x, heightAt(c.x, c.y), c.y); o.rotation.set(0, hash2(h.x, h.y) * 6, 0); o.scale.setScalar(1.25); o.updateMatrix(); return o.matrix.clone(); });
+  const herbM = w.herbs.map(h => { const c = tileCentre(h.x, h.y); o.position.set(c.x, heightAt(c.x, c.y), c.y); o.rotation.set(0, hash2(h.x, h.y) * 6, 0); o.scale.setScalar(onGround(h.x, h.y) ? 0 : 1.25); o.updateMatrix(); return o.matrix.clone(); });
   herbM.forEach((m, i) => { herbs.setMatrixAt(i, m); blooms.setMatrixAt(i, m); });
   herbs.castShadow = true; herbs.name = blooms.name = "herbs"; scene.add(herbs, blooms);
   const picked = new Uint8Array(w.herbs.length);
