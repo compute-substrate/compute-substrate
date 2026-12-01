@@ -159,5 +159,65 @@ ok(L.costOf(4) === 1 && L.costOf(1) === 0.25, "a record costs a post (0.25)");
   void me;
 }
 
+// ── Live: the same letter, said at once, giving away nothing the records don't ──
+{
+  const unb = (t: string) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+  const enc = (b: Uint8Array) => { let t = ""; for (const x of b) t += String.fromCharCode(x); return btoa(t).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+  const has = (hay: Uint8Array, needle: Uint8Array) => { outer: for (let i = 0; i + needle.length <= hay.length; i++) { for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer; return true; } return false; };
+  const hearAll = async (pieces: string[], convs: L.Conversation[], now = Date.now()) => { const hear = L.liveReader(); const out: L.Letter[] = []; for (const p of pieces) out.push(...await hear(p, convs, now)); return out; };
+
+  // a short letter between two people
+  const stamp = L.newStamp(), w = { subject: "", body: "Are you there?", name: "alice" };
+  const uris = await L.noteUris(aliceConv, w, stamp);
+  const said = await L.liveSaid(aliceConv, alice, w, stamp);
+  ok(said.length === 1 && said.every(p => p.length === 256 && /^[A-Za-z0-9_-]+$/.test(p)), `a short letter is said live in ${said.length} piece, exactly as long as the channel lets anything be`);
+  const [fromRecords] = await L.letters([bobConv], recs(alice, uris));
+  const [heard] = await hearAll(said, [bobConv]);
+  ok(heard && fromRecords && heard.id === fromRecords.id && heard.body === "Are you there?" && heard.from === addr(alice) && heard.at === fromRecords.at && heard.name === "alice" && heard.conversation === fromRecords.conversation, "the one it's for hears it, and it's the same letter its records give: same id, writer, words and time");
+
+  // a long one comes in several pieces, in any order, each the same size
+  const stamp2 = L.newStamp(), w2 = { subject: "A long one", body: "Dear Bob. ".repeat(120) };
+  const said2 = await L.liveSaid(aliceConv, alice, w2, stamp2);
+  const [long2] = await hearAll([...said2].reverse(), [bobConv]);
+  ok(said2.length > 3 && said2.every(p => p.length === 256) && long2?.body === w2.body && long2.subject === "A long one", `a long letter is ${said2.length} pieces, all the same size, put together in any order`);
+  ok((await hearAll(said2.slice(1), [bobConv])).length === 0, "with a piece missing, nothing is shown");
+  ok((await L.liveSaid(aliceConv, alice, { subject: "", body: "x".repeat(6000) }, L.newStamp())).length === 0, "a letter too long for the channel isn't said live at all (its records still carry it)");
+
+  // what an outsider, or a door, can and can't do with it
+  const eveBox = L.letterboxes(recs(eve, L.letterboxUris(L.letterKeys(eve)))).get(addr(eve))!;
+  const eveOpen = recs(alice, (await L.openingUris(alice, addr(eve), eveBox)).uris);
+  const [eveConv] = await L.conversations(eve, eveOpen);
+  ok(eveConv && (await hearAll(said, [eveConv])).length === 0 && (await hearAll(said, [])).length === 0, "nobody outside the conversation can open it, though everyone hears it");
+  const liveBytes = said.map(unb), sealedNote = unb(uris[0].split(".")[2]), noteTagBytes = unb(uris[0].split(".")[1]);
+  const pub = keyFromPrivate(hexToBytes(alice)).pub33, a20 = hexToBytes(addr(alice));
+  ok(liveBytes.every(b => !has(b, sealedNote.slice(0, 24)) && !has(b, sealedNote.slice(-24)) && !has(b, noteTagBytes) && !has(b, pub.slice(1)) && !has(b, a20) && !has(b, new TextEncoder().encode("there"))), "what's said shares nothing with the records, and shows neither the writer's key or address nor a word");
+  const again = await L.liveSaid(aliceConv, alice, w, stamp);
+  ok(again[0] !== said[0] && !has(unb(again[0]), liveBytes[0].slice(0, 6)) && !has(unb(again[0]).slice(8), liveBytes[0].slice(10, 40)), "the same letter said twice looks nothing alike, so two sayings can't be linked");
+  const sp1 = L.liveSpeaker(), sp2 = L.liveSpeaker();
+  ok(sp1.addr20 !== sp2.addr20 && sp1.addr20.toLowerCase() !== addr(alice), "it's said with a key made for that one letter, not the writer's");
+  const bent = unb(said[0]); bent[100] ^= 1;
+  ok((await hearAll([enc(bent)], [bobConv])).length === 0, "a piece altered on the way opens nothing");
+  ok((await hearAll(said, [bobConv], Date.now() + 11 * 60_000)).length === 0, "said again later, by anyone who kept it, it's too old to be shown");
+
+  // in a group, nobody can speak as someone else, though all share the group's secret
+  const carol = newKey();
+  const g = L.newGroup(alice, "Sunday club", [addr(bob), addr(carol)]);
+  const gs = L.newStamp(), gw = { subject: "", body: "See you at ten." };
+  const gsaid = await L.liveSaid(g, bob, gw, gs);
+  const [gheard] = await hearAll(gsaid, [g]);
+  ok(gheard?.from === addr(bob) && gheard.group === g.id && gheard.body === "See you at ten.", "what a member says in a group is heard by the group, as theirs");
+  ok((await hearAll(await L.liveSaid(g, eve, gw, L.newStamp()), [g])).length === 0, "someone who isn't in the group, even holding its secret, isn't heard");
+  // Carol tries to make Bob's words say something else, or carry them into another conversation
+  const other = L.newGroup(carol, "Elsewhere", [addr(bob), addr(alice)]);
+  ok((await hearAll(gsaid, [other])).length === 0, "a member's words open in no other conversation");
+  // even one a member set up with the very same secret, to pass Bob's words off as said there
+  const clone = { ...other, secret: g.secret };
+  ok((await hearAll(gsaid, [clone])).length === 0, "nor in one made with the same secret: they're signed for this group alone");
+  const [right] = await hearAll(gsaid, [clone, g]);
+  ok(right?.group === g.id && right.from === addr(bob), "and with such a copy around, they're still heard where they were said");
+  const inv = await L.liveSaid(aliceConv, alice, { subject: "", body: "G1|x", invite: true }, L.newStamp());
+  ok((await hearAll(inv, [bobConv])).length === 0, "an invitation is never taken from the live channel, only from its records");
+}
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all letters checks passed");

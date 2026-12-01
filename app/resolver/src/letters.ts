@@ -29,11 +29,13 @@
 //
 // The letter keys come from Doorway's key, so a key's backup restores its letters too.
 import { x25519 } from "@noble/curves/ed25519";
+import { secp256k1 } from "@noble/curves/secp256k1";
 import { hkdf } from "@noble/hashes/hkdf";
 import { sha256 } from "@noble/hashes/sha256";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
-import { keyFromPrivate, hexToBytes, bytesToHex, concat, utf8, sha256d, deserializeTx, signerOf, EPOCH_LEN, MIN_FEE_PROPOSE, MIN_SEND, buildAppTx, buildSplitTx, type Hex, type Utxo, type AppPayload } from "../../../kit/src/core";
+import { keyFromPrivate, hexToBytes, bytesToHex, concat, utf8, sha256d, hash160, deserializeTx, signerOf, EPOCH_LEN, MIN_FEE_PROPOSE, MIN_SEND, buildAppTx, buildSplitTx, type Hex, type Utxo, type AppPayload, type CsdKey } from "../../../kit/src/core";
 import { connect } from "../../../kit/src/index";
+import { live, liveDoors } from "../../../kit/src/live";
 
 export const LETTERBOX = "csd.letterbox";
 export const LETTERS = "csd.letters";
@@ -173,8 +175,14 @@ const noteKey = (c: Conversation) => hkdf(sha256, c.secret, undefined, info("not
 const noteTag = (c: Conversation, nonce: Uint8Array) => hkdf(sha256, c.secret, nonce, info("note tag"), 9);
 const NOTE = /^ln2\.([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]+)$/;
 
-// A letter in a conversation: one record per ~330 characters
-export async function noteUris(c: Conversation, letter: { subject: string; body: string; re?: string; name?: string; invite?: boolean }): Promise<string[]> {
+// What makes a letter this letter: its id and when it was written. Made once, so the records and
+// the copy said at once (below, Live) are the same letter.
+export type Stamp = { id: Uint8Array; at: number };
+export const newStamp = (): Stamp => ({ id: rand(8), at: Date.now() });
+export type Writing = { subject: string; body: string; re?: string; name?: string; invite?: boolean };
+
+// A letter as its notes, before they're sealed: each NOTE_PLAIN bytes, about 330 characters
+function notePlains(letter: Writing, stamp: Stamp): Uint8Array[] {
   const re = letter.re && /^[0-9a-f]{16}$/.test(letter.re) ? hexToBytes(`0x${letter.re}`) : null;
   const clean = (t: string) => t.replace(/[\u0000\u001f]/g, " ");
   const name = letter.name && /^[a-z0-9-]{1,32}$/.test(letter.name) ? letter.name : "";
@@ -183,7 +191,7 @@ export async function noteUris(c: Conversation, letter: { subject: string; body:
   const chunks: Uint8Array[] = [text.slice(0, room0)];
   for (let o = room0; o < text.length; o += NOTE_TEXT) chunks.push(text.slice(o, o + NOTE_TEXT));
   if (chunks.length > 99) throw new Error("That letter is too long.");
-  const id = rand(8), at = Date.now(), k = noteKey(c), out: string[] = [];
+  const { id, at } = stamp, out: Uint8Array[] = [];
   for (let i = 0; i < chunks.length; i++) {
     const plain = new Uint8Array(NOTE_PLAIN);
     plain.set(id, 0); plain[8] = i; plain[9] = chunks.length;
@@ -192,6 +200,15 @@ export async function noteUris(c: Conversation, letter: { subject: string; body:
     let o = NOTE_HEAD;
     if (i === 0 && re) { plain.set(re, o); o += 8; }
     plain.set(chunks[i], o);
+    out.push(plain);
+  }
+  return out;
+}
+
+// A letter in a conversation: one record per ~330 characters
+export async function noteUris(c: Conversation, letter: Writing, stamp: Stamp = newStamp()): Promise<string[]> {
+  const k = noteKey(c), out: string[] = [];
+  for (const plain of notePlains(letter, stamp)) {
     const nonce = rand(12);
     const sealed = concat(nonce, await gcm(k, nonce, plain, false));
     out.push(`ln2.${b64u(noteTag(c, nonce))}.${b64u(sealed)}`);
@@ -204,9 +221,29 @@ export async function noteUris(c: Conversation, letter: { subject: string; body:
 export async function letters(convs: Conversation[], recs: Rec[]): Promise<Letter[]> {
   return (await notes(convs, recs)).filter(l => !l.invite).map(({ invite, ...l }) => l);
 }
+type Msgs = Map<string, { c: Conversation; from: Hex; n: number; at: number; re?: string; named: boolean; invite: boolean; got: Map<number, Uint8Array>; height: number }>;
+// One opened note, taken into the letters being put together: counted only when its writer is in
+// the conversation, and fits what's already there of the same letter
+function takeNote(msgs: Msgs, c: Conversation, from: Hex, plain: Uint8Array, height: number): void {
+  if (c.group ? !c.group.members.includes(from) : from !== c.a && from !== c.b) return;
+  if (plain.length < NOTE_HEAD) return;
+  const id = `${c.id}.${bytesToHex(plain.slice(0, 8)).slice(2)}`;
+  const i = plain[8], n = plain[9];
+  let at = 0; for (let j = 5; j >= 0; j--) at = at * 256 + plain[10 + j];
+  const g = msgs.get(id) ?? { c, from, n, at, re: undefined as string | undefined, named: false, invite: false, got: new Map<number, Uint8Array>(), height };
+  if (g.from !== from || g.n !== n || i >= n) return;
+  let o = NOTE_HEAD;
+  if (i === 0 && plain[16] & 1) { g.re = bytesToHex(plain.slice(o, o + 8)).slice(2); o += 8; }
+  if (i === 0 && plain[16] & 2) g.named = true;
+  if (i === 0 && plain[16] & 4) g.invite = true;
+  let end = plain.length; while (end > o && plain[end - 1] === 0) end--;
+  g.got.set(i, plain.slice(o, end));
+  g.height = Math.max(g.height, height);
+  msgs.set(id, g);
+}
 async function notes(convs: Conversation[], recs: Rec[]): Promise<(Letter & { invite: boolean })[]> {
   const keys = convs.map(c => ({ c, k: noteKey(c) }));
-  const msgs = new Map<string, { c: Conversation; from: Hex; n: number; at: number; re?: string; named: boolean; invite: boolean; got: Map<number, Uint8Array>; height: number }>();
+  const msgs: Msgs = new Map();
   for (const r of recs) {
     const m = NOTE.exec(r.uri);
     if (!m) continue;
@@ -218,23 +255,14 @@ async function notes(convs: Conversation[], recs: Rec[]): Promise<(Letter & { in
       if (!eq(noteTag(c, nonce), tag)) continue;
       let plain: Uint8Array;
       try { plain = await gcm(k, nonce, sealed.slice(12), true); } catch { break; }
-      if (c.group ? !c.group.members.includes(r.proposer) : r.proposer !== c.a && r.proposer !== c.b) break;
-      const id = `${c.id}.${bytesToHex(plain.slice(0, 8)).slice(2)}`;
-      const i = plain[8], n = plain[9];
-      let at = 0; for (let j = 5; j >= 0; j--) at = at * 256 + plain[10 + j];
-      const g = msgs.get(id) ?? { c, from: r.proposer, n, at, re: undefined as string | undefined, named: false, invite: false, got: new Map<number, Uint8Array>(), height: r.height };
-      if (g.from !== r.proposer || g.n !== n || i >= n) break;
-      let o = NOTE_HEAD;
-      if (i === 0 && plain[16] & 1) { g.re = bytesToHex(plain.slice(o, o + 8)).slice(2); o += 8; }
-      if (i === 0 && plain[16] & 2) g.named = true;
-      if (i === 0 && plain[16] & 4) g.invite = true;
-      let end = plain.length; while (end > o && plain[end - 1] === 0) end--;
-      g.got.set(i, plain.slice(o, end));
-      g.height = Math.max(g.height, r.height);
-      msgs.set(id, g);
+      takeNote(msgs, c, r.proposer, plain, r.height);
       break;
     }
   }
+  return whole(msgs);
+}
+// the letters all of whose notes are there
+function whole(msgs: Msgs): (Letter & { invite: boolean })[] {
   const out: (Letter & { invite: boolean })[] = [];
   for (const [id, g] of msgs) {
     if (g.got.size !== g.n) continue;
@@ -247,6 +275,110 @@ async function notes(convs: Conversation[], recs: Rec[]): Promise<(Letter & { in
   }
   return out.sort((a, b) => b.at - a.at);
 }
+// ── Live: a letter shown at once, while its records settle ────────────────────────────────────
+// A record takes a block to land. So that a letter reaches whoever has Doorway open in about a
+// second, the same letter is also said on the doors' live channel (kit/src/live.ts), which passes
+// things along for a few seconds and keeps nothing. The record is still the letter: the live copy
+// is shown as not yet kept, and is the same letter (same id) once its records are read.
+//
+// It gives away nothing the records don't, and less:
+//   - One channel for everyone's letters, LIVE_TOPIC. Everyone listens to all of it and opens only
+//     what's theirs, exactly as with the records, so a door can't tell who a piece is for, or that
+//     two people are in a conversation.
+//   - Every piece is sealed with the conversation's secret, under a key and tag of its own, with a
+//     fresh nonce: it shares no bytes with the records, so it can't be matched to them.
+//   - It's said with a key made for that one letter and thrown away. Who really wrote it is inside
+//     the seal: their own key's signature over what's said, bound to this conversation, so nobody
+//     in a group can speak as someone else, and it means nothing anywhere else.
+//   - Every piece is the same size, LIVE_TEXT_MAX characters.
+// What a door still sees is an internet address sending or listening, as it does when a record is
+// sent or read through it. A letter too long for LIVE_PIECES_MAX pieces isn't said live at all.
+export const LIVE_TOPIC = "csd.letters.live";
+const LIVE_RAW = 192;                    // bytes in a piece: 256 characters of base64url
+const LIVE_ROOM = LIVE_RAW - 8;          // of them the letter's: after bundle 6, piece 1, pieces 1
+export const LIVE_PIECES_MAX = 24;
+export const LIVE_FRESH_MS = 10 * 60_000; // a live copy older or newer than this by its own time isn't shown
+const liveKey = (c: Conversation) => hkdf(sha256, c.secret, undefined, info("live"), 32);
+const liveTag = (c: Conversation, nonce: Uint8Array) => hkdf(sha256, c.secret, nonce, info("live tag"), 9);
+// what the writer's signature signs: this conversation (its id, and a value only its members can
+// compute) and exactly these notes. Tagged, so it can never be a transaction's or a live message's.
+function liveDigest(c: Conversation, body: Uint8Array): Uint8Array {
+  const t = sha256(utf8("CSD_LETTER_LIVE_V1"));
+  return sha256d(sha256(concat(t, t, hkdf(sha256, c.secret, undefined, info("live bind"), 32), sha256(utf8(c.id)), sha256(body))));
+}
+const trimmed = (plain: Uint8Array) => { let end = plain.length; while (end > NOTE_HEAD && plain[end - 1] === 0) end--; return plain.slice(0, end); };
+// a key for saying one letter live, and nothing else
+export const liveSpeaker = (): CsdKey => keyFromPrivate(rand(32));
+
+// The pieces to say for a letter: each LIVE_TEXT_MAX characters. None when it's too long to say live.
+export async function liveSaid(c: Conversation, key: Hex, letter: Writing, stamp: Stamp): Promise<string[]> {
+  const notes = notePlains(letter, stamp).map(trimmed);
+  const body = concat(Uint8Array.of(notes.length), ...notes.flatMap(n => [Uint8Array.of(n.length & 255, n.length >> 8), n]));
+  const sig = secp256k1.sign(liveDigest(c, body), hexToBytes(key), { lowS: true });
+  const nonce = rand(12);
+  const sealed = concat(liveTag(c, nonce), nonce, await gcm(liveKey(c), nonce, concat(sig.toCompactRawBytes(), Uint8Array.of(sig.recovery), body), false));
+  const wire = concat(Uint8Array.of(sealed.length & 255, sealed.length >> 8), sealed);
+  const n = Math.ceil(wire.length / LIVE_ROOM);
+  if (n > LIVE_PIECES_MAX) return [];
+  const bundle = rand(6);
+  return Array.from({ length: n }, (_, i) => {
+    const piece = rand(LIVE_RAW); // (what's left of the last piece stays random)
+    piece.set(bundle, 0); piece[6] = i; piece[7] = n;
+    piece.set(wire.slice(i * LIVE_ROOM, (i + 1) * LIVE_ROOM), 8);
+    return b64u(piece);
+  });
+}
+
+// Hearing: pieces are put back together as they come, and a whole one is opened if it's for one of
+// `convs`. Gives the letters it held, as `letters` would from their records (never an invitation,
+// and never one whose own time is far from now). Pieces of a letter that never completes are let go.
+export function liveReader() {
+  const partial = new Map<string, { n: number; got: Map<number, Uint8Array>; at: number }>();
+  return async function hear(text: string, convs: Conversation[], now = Date.now()): Promise<Letter[]> {
+    if (text.length !== 256) return [];
+    let piece: Uint8Array; try { piece = unb64u(text); } catch { return []; }
+    if (piece.length !== LIVE_RAW) return [];
+    const id = b64u(piece.slice(0, 6)), i = piece[6], n = piece[7];
+    if (!n || n > LIVE_PIECES_MAX || i >= n) return [];
+    for (const [k, p] of partial) if (now - p.at > 30_000) partial.delete(k);
+    if (partial.size > 2000 && !partial.has(id)) return [];
+    const p = partial.get(id) ?? { n, got: new Map<number, Uint8Array>(), at: now };
+    if (p.n !== n) return [];
+    p.got.set(i, piece.slice(8)); partial.set(id, p);
+    if (p.got.size !== n) return [];
+    partial.delete(id);
+    const wire = concat(...Array.from({ length: n }, (_, j) => p.got.get(j)!));
+    const len = wire[0] | (wire[1] << 8);
+    if (len < 9 + 12 + 16 + 65 + 1 || 2 + len > wire.length) return [];
+    const tag = wire.slice(2, 11), nonce = wire.slice(11, 23), sealed = wire.slice(23, 2 + len);
+    // (a conversation that opens it but whose members didn't write it is passed over: the next is tried)
+    next: for (const c of convs) {
+      if (!eq(liveTag(c, nonce), tag)) continue;
+      let open: Uint8Array;
+      try { open = await gcm(liveKey(c), nonce, sealed, true); } catch { continue; }
+      const body = open.slice(65);
+      let from: Hex;
+      try { from = low(bytesToHex(hash160(secp256k1.Signature.fromCompact(open.slice(0, 64)).addRecoveryBit(open[64]).recoverPublicKey(liveDigest(c, body)).toRawBytes(true)))); } catch { continue; }
+      const msgs: Msgs = new Map();
+      let o = 1;
+      for (let k = 0; k < body[0]; k++) {
+        if (o + 2 > body.length) continue next;
+        const l = body[o] | (body[o + 1] << 8); o += 2;
+        if (l < NOTE_HEAD || l > NOTE_PLAIN || o + l > body.length) continue next;
+        takeNote(msgs, c, from, body.slice(o, o + l), 0);
+        o += l;
+      }
+      const got = whole(msgs);
+      if (!got.length) continue;
+      return got.filter(l => !l.invite && Math.abs(now - l.at) <= LIVE_FRESH_MS).map(({ invite, ...l }) => l);
+    }
+    return [];
+  };
+}
+// the doors that pass live things along, and the channel itself (kit/src/live.ts)
+export const liveDoorsFor = (node: string, also: string[] = []) => liveDoors(connect({ node }), { also });
+export { live };
+
 // ── The diary ─────────────────────────────────────────────────────────────────────────────────
 // Entries only their writer can read: notes (as above) in a conversation with themselves, sealed
 // with a secret derived from their key alone. They sit among letters, the same size and shape, so

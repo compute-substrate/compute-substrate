@@ -1624,7 +1624,7 @@
         <div class="gacts">${starter && !g.pending ? `<button type="button" class="add" id="gadd">Add people</button><button type="button" class="add" id="gwithout">Continue without someone</button>` : ""}<button type="button" class="add" id="gleave">${left ? "Show it again" : "Leave"}</button></div>
         ${before || g.prev ? `<p class="gcont">Continues from ${before ? `<button type="button" class="add" data-gopen="${esc(before.id)}">${esc(before.title || "an earlier group")}</button>` : "an earlier group"}.</p>` : ""}
         ${after ? `<p class="gcont">This group carries on in <button type="button" class="add" data-gopen="${esc(after.id)}">${esc(after.title || "a new group")}</button>.</p>` : ""}
-        <div class="gmsgs" id="gmsgs">${msgs.length ? msgs.map(l => `<div class="gmsg${l.from === me ? " me" : ""}">${l.from === me ? "" : avatar(l.from)}<div class="bub">${l.from === me ? "" : `<small>${whoHtml(l.from)}</small>`}<div>${esc(l.body)}</div>${l.pending ? `<span class="going">Sending</span>` : ""}</div></div>`).join("")
+        <div class="gmsgs" id="gmsgs">${msgs.length ? msgs.map(l => `<div class="gmsg${l.from === me ? " me" : ""}">${l.from === me ? "" : avatar(l.from)}<div class="bub">${l.from === me ? "" : `<small>${whoHtml(l.from)}</small>`}<div>${esc(l.body)}</div>${l.pending ? `<span class="going"${l.live ? ` title="Shown as it was said. It's kept for good once the network has it, in a few minutes."` : ""}>${l.live ? "Just said" : "Sending"}</span>` : ""}</div></div>`).join("")
           : `<div class="lempty" style="padding:24px"><p>Nothing said yet. ${g.pending ? "The invitations are on their way: everyone can read along in a minute or two." : "Say hello."}</p></div>`}</div>
         <form class="gsay" id="gsay"><textarea id="gtext" placeholder="Write to the group…" rows="1"></textarea><button class="primary" id="gsend">${SEND}<span>Send</span></button></form>
         <div class="gnote">${LOCK}<span>Only the ${g.members.length} people in this group can read it.</span></div></div>`;
@@ -1771,10 +1771,12 @@
       if (!wallet) await loadWallet();
       const r = await letterRecords(), me = wallet.address.toLowerCase();
       const conv = asGroup(g), mine = (store.get("doorway.names") ?? [])[0];
-      const uris = await LT.noteUris(conv, { subject: "", body: text, ...(mine ? { name: mine } : {}) });
+      const writing = { subject: "", body: text, ...(mine ? { name: mine } : {}) }, stamp = LT.newStamp();
+      const uris = await LT.noteUris(conv, writing, stamp);
       let shown = false;
       const show = async () => {
         if (shown) return; shown = true;
+        liveSend(conv, writing, stamp);
         const local = await LT.letters([conv], uris.map((uri, i) => ({ id: "local" + i, proposer: me, uri, height: r.tip + 1, pos: i }))).catch(() => []);
         keepLetters(local.map(l => ({ ...l, pending: true })));
         if ($("gtext")) $("gtext").value = "";
@@ -1813,7 +1815,7 @@
         <div class="head"><button class="lback" type="button" id="lback" aria-label="Back">${BACK}</button>${avatar(other)}
           <div class="who"><b>${mineSent ? "To " : ""}${whoHtml(other)}</b><small>${esc(new Date(l.at).toLocaleString([], { dateStyle: "long", timeStyle: "short" }))}</small></div></div>
         <article class="lpaper"><h3>${esc(l.subject || "(no subject)")}</h3>${answers ? `<p class="re">In reply to “${esc(answers.subject || "(no subject)")}”</p>` : ""}<div class="text">${esc(l.body)}</div></article>
-        <div class="lfoot"><span class="lseal">${LOCK}${l.pending ? `On its way. ${esc(whoIs(other))} will have it in a minute or two.` : `Only you and ${esc(whoIs(other))} can read this.`}</span>${mineSent ? "" : `<button class="primary" type="button" id="lreply">${REPLY}Reply</button>`}</div></div>`;
+        <div class="lfoot"><span class="lseal">${LOCK}${l.pending && l.live ? `Only you and ${esc(whoIs(other))} can read this. Just said: it's kept for good in a few minutes.` : l.pending ? `On its way. ${esc(whoIs(other))} will have it in a minute or two.` : `Only you and ${esc(whoIs(other))} can read this.`}</span>${mineSent ? "" : `<button class="primary" type="button" id="lreply">${REPLY}Reply</button>`}</div></div>`;
       $("lback").onclick = () => { lview = null; renderLetters(); };
       if (!mineSent) $("lreply").onclick = () => openWrite({ to: l.from, subject: /^re:/i.test(l.subject) ? l.subject : `Re: ${l.subject}`, re: LT.shortId(l) });
       if (!lseen().has(l.id)) { store.set("doorway.lettersSeen", [...lseen(), l.id]); renderLetters(); }
@@ -1837,7 +1839,7 @@
     v.innerHTML = list.map(l => {
       const other = ltab === "in" ? l.from : l.to, isNew = ltab === "in" && !seen.has(l.id);
       return `<button class="lrow${isNew ? " new" : ""}" type="button" data-l="${esc(l.id)}">${avatar(other)}
-        <span class="mid"><span class="ltop"><span class="who">${whoHtml(other)}</span>${l.pending ? `<span class="when going">Sending</span>` : `<span class="when">${esc(whenSaid(l.at))}</span>`}</span>
+        <span class="mid"><span class="ltop"><span class="who">${whoHtml(other)}</span>${l.pending ? `<span class="when going">${l.live ? "Just said" : "Sending"}</span>` : `<span class="when">${esc(whenSaid(l.at))}</span>`}</span>
         <span class="line"><b>${esc(l.subject || "(no subject)")}</b>  ${esc(l.body.slice(0, 160))}</span></span></button>`;
     }).join("");
     v.querySelectorAll("[data-l]").forEach(b => b.onclick = () => { lview = b.dataset.l; renderLetters(); });
@@ -1902,7 +1904,9 @@
           conv = o.conversation; uris = o.uris;
         }
         const mine = (store.get("doorway.names") ?? [])[0];
-        uris.push(...await LT.noteUris(conv, { subject, body, ...(re ? { re } : {}), ...(mine ? { name: mine } : {}) }));
+        // (a conversation opened with this letter can't be heard live yet: they learn of it from its records)
+        const known = !uris.length, writing = { subject, body, ...(re ? { re } : {}), ...(mine ? { name: mine } : {}) }, stamp = LT.newStamp();
+        uris.push(...await LT.noteUris(conv, writing, stamp));
         letterSay("Sealing it and sending…");
         // as soon as the first of it is out, it's in Sent, marked as on its way; it's put in its
         // place by the network's copy once that's read back
@@ -1910,6 +1914,7 @@
         let shown = false;
         const show = async () => {
           if (shown) return; shown = true;
+          if (known) liveSend(conv, writing, stamp);
           if (name) store.set("doorway.contacts", { ...contacts(), [addr]: name });
           const me = wallet.address.toLowerCase();
           const mine = await LT.letters([conv], uris.map((uri, i) => ({ id: "local" + i, proposer: me, uri, height: r.tip + 1, pos: i }))).catch(() => []);
@@ -1945,6 +1950,52 @@
     }
   }
   // new letters: looked for at start, then every ten minutes
+  // ── Live: a letter shown at once, while its records settle (resolver: letters.ts, Live) ──
+  // Said on one channel everyone listens to, sealed, with a key made for that one letter: a door
+  // can't tell who it's from or for. Heard only while this window is in view. What's heard is shown
+  // as just said until its records are read, and is let go if they never come.
+  let liveCh = null, liveStop = null, liveConvs = [], liveDoorsAt = 0, liveDoorsHad = [];
+  const liveHear = LT.liveReader();
+  async function liveDoorList() {
+    if (Date.now() - liveDoorsAt < 30 * 60_000) return liveDoorsHad;
+    liveDoorsAt = Date.now();
+    try { liveDoorsHad = await LT.liveDoorsFor(await readingNode(), await doorList()); } catch { liveDoorsHad = []; }
+    return liveDoorsHad;
+  }
+  async function liveSend(conv, writing, stamp) {
+    try {
+      const pieces = await LT.liveSaid(conv, wallet.key, writing, stamp);
+      const doors = pieces.length ? await liveDoorList() : [];
+      if (!doors.length) return;
+      const ch = LT.live(LT.LIVE_TOPIC, { doors, key: LT.liveSpeaker() });
+      for (const p of pieces) await ch.say(p);
+      ch.close();
+    } catch (err) { console.warn("live:", err); }
+  }
+  async function liveListen() {
+    if (liveStop || document.hidden || !wallet || !liveConvs.length) return;
+    const doors = await liveDoorList();
+    if (!doors.length || liveStop || document.hidden) return;
+    liveCh = LT.live(LT.LIVE_TOPIC, { doors, check: false });
+    liveStop = liveCh.listen(async said => {
+      const me = wallet.address.toLowerCase(), had = held(), got = [];
+      // (a few hundred at a time at most: more than that isn't letters)
+      for (const s of said.slice(0, 400)) { try { got.push(...await liveHear(s.text, liveConvs)); } catch {} }
+      const fresh = got.filter(l => l.from !== me && !had.has(l.id));
+      if (!fresh.length) return;
+      keepLetters(fresh.map(l => ({ ...l, pending: true, live: Date.now() })));
+      if (lview !== "write") renderLetters();
+    });
+  }
+  function liveQuiet() { liveStop?.(); liveStop = null; liveCh?.close(); liveCh = null; }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) liveQuiet(); else liveListen(); });
+  // what was heard live and never got its records (within an hour) was never sent for keeps: let go
+  function liveForget() {
+    const m = Object.fromEntries(held()); let gone = false;
+    for (const [id, l] of Object.entries(m)) if (l.live && l.pending && Date.now() - l.live > 60 * 60_000) { delete m[id]; gone = true; }
+    if (gone) store.set("doorway.letters", m);
+  }
+
   async function checkLetters() {
     try {
       if (!wallet) await loadWallet();
@@ -1965,6 +2016,9 @@
       ]);
       const got = [...await LT.letters(convs, r.let), ...await LT.letters(groupsHere().map(asGroup), r.let), ...await LT.letters([LT.diary(wallet.key)], r.let)];
       keepLetters(got);
+      liveForget();
+      liveConvs = [...convs, ...groupsHere().filter(x => !groupsLeft().has(x.id)).map(asGroup)];
+      liveListen();
       await checkNames(got).catch(() => {});
       if (lview !== "write") renderLetters();
       renderDiary();
