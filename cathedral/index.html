@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fathom">
+<meta property="og:title" content="The Cathedral">
+<meta property="og:description" content="Built one stone at a time by whoever turns up. Lay one, and it's there for good.">
+<meta name="twitter:card" content="summary_large_image">
+<title>The Cathedral</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --ink: #f4efe6; --muted: #cfc6b6; --card: rgba(28, 24, 20, .72); --line: rgba(255, 255, 255, .14); --gold: #f0c36a; --goldink: #2a1e08; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #b9c8d8; color: var(--ink); font: 15px/1.45 Georgia, "Iowan Old Style", "Times New Roman", serif; -webkit-user-select: none; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .panel { position: fixed; background: var(--card); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #top { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); padding: 12px 16px 12px; max-width: min(360px, calc(100vw - 24px)); }
+  #top h1 { margin: 0 0 2px; font-size: 22px; letter-spacing: .01em; }
+  #top p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  #count { margin-top: 8px !important; color: var(--ink) !important; font-size: 15px !important; }
+  #bar { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .16); margin-top: 8px; overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--gold); border-radius: 4px; transition: width .6s; }
+  #foot { left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom)); padding: 12px; width: min(440px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 9px; }
+  #lay { display: flex; gap: 8px; }
+  #for { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--ink); background: rgba(0, 0, 0, .28); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; -webkit-user-select: text; user-select: text; }
+  #for::placeholder { color: #a99f8f; }
+  button { font: inherit; cursor: pointer; }
+  #go { border: 0; border-radius: 10px; padding: 10px 16px; background: var(--gold); color: var(--goldink); font-weight: 700; white-space: nowrap; }
+  #go:disabled { opacity: .5; cursor: default; }
+  #said { margin: 0; font-size: 13.5px; color: var(--muted); min-height: 1.3em; text-align: center; }
+  #said a, #said button { color: var(--gold); background: none; border: 0; padding: 0; text-decoration: underline; }
+  #rise { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
+  #rise input { flex: 1; accent-color: var(--gold); }
+  #tip { position: fixed; pointer-events: none; padding: 7px 10px; font-size: 13px; border-radius: 9px; background: rgba(20, 17, 14, .86); border: 1px solid var(--line); max-width: 260px; }
+  #tip small { display: block; color: var(--muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="panel" id="top">
+  <h1>The Cathedral</h1>
+  <p>Built one stone at a time by whoever turns up. Nobody is in charge of it, and no stone can be taken back.</p>
+  <p id="count">&nbsp;</p>
+  <div id="bar"><i></i></div>
+</div>
+<div class="panel" id="foot">
+  <form id="lay"><input id="for" maxlength="40" placeholder="For someone? (if you like)" autocomplete="off" aria-label="Who the stone is for, if anyone"><button id="go" disabled>Lay a stone</button></form>
+  <p id="said">&nbsp;</p>
+  <label id="rise" hidden><span>Watch it rise</span><input id="when" type="range" min="0" max="1" value="1" aria-label="Watch it rise, from the first stone"></label>
+</div>
+<div id="tip" hidden></div>
+<script type="module" src="page.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "csd-cathedral",
+  "private": true,
+  "description": "A cathedral built one stone at a time by whoever turns up. Each stone is a record, placed by the dice into a fixed design; anyone can replay the records to the same building. A static site on Compute Substrate.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "../app/resolver/node_modules/.bin/esbuild test.mts --bundle --platform=node --format=esm --outfile=.test.mjs --log-level=warning && node .test.mjs"
+  }
+}

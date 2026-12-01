@@ -1,0 +1,4 @@
+{
+  "about": "The cathedral reads and writes its stones through the network and its doors, and reads blocks for the dice that place them.",
+  "connect": ["https://*.aon.network"]
+}
