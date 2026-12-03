@@ -15,7 +15,7 @@ import { outline, families, type Outline, type Link } from "./read.ts";
 import { codeHtml, nameLine, esc, and } from "./codeview.ts";
 import { LIBRARY } from "./library.gen.ts";
 import { LANGUAGE } from "./language.ts";
-import { versions } from "./versions.ts";
+import { versions, copies } from "./versions.ts";
 import { showLearn, type Page, type LearnHost } from "./learn.ts";
 import { makeStage, type Stage } from "./stage.ts";
 import { mostStoodOn } from "./stoodon.ts";
@@ -31,6 +31,9 @@ const letter = (title: string) => [...title.toLowerCase()].find(ch => /[a-z]/.te
 const libCart = (l: { title: string; code: string }): Cart => ({ id: "lib-" + l.title.toLowerCase().replace(/\W+/g, "-"), title: l.title, parent: null, code: l.code, by: "512", who: "the launch library", height: 0, pending: false, you: false, bytes: byteLen(l.code), pages: 1 + cartPages({ title: l.title, parent: null, code: l.code }).rest.length, ...probe(l.code, "lib"), builtin: true });
 const library = LIBRARY.map(libCart);
 let onNet: Cart[] = [], list: Cart[] = [], ver = versions<Cart>([]);       // (ver: which programs their writers have posted newer versions of)
+let dup = copies<Cart>([]);                                                // (dup: which are copies of one posted before: the same title and code)
+// a list has one of each: what's built on a copy is counted under the one that's shown
+const oneOfEach = () => list.filter(c => !dup.of(c)).map(c => c.built.some(b => dup.shown(b.id) !== b.id) ? { ...c, built: c.built.map(b => ({ ...b, id: dup.shown(b.id) })) } : c);
 const outlines = new Map<string, Outline>();
 const byRef = (h: string | null) => h ? list.find(c => short(c.id) === h || c.id === h) ?? null : null;
 const byId = (id: string | null) => list.find(c => c.id === id) ?? null;
@@ -38,7 +41,7 @@ const read = (c: Cart) => outlines.get(c.id + c.code.length) ?? outlines.set(c.i
 const door = (c: Cart) => `<a class="door" href="#${esc(short(c.id))}">${esc(c.title)}</a>`;
 async function refresh() {
   try { onNet = (await net.carts()).filter(c => !c.broken).sort((a, b) => b.height - a.height); } catch {}
-  list = [...onNet, ...library.filter(l => !onNet.some(n => n.code === l.code))]; ver = versions(list);
+  list = [...onNet, ...library.filter(l => !onNet.some(n => n.code === l.code))]; ver = versions(list); dup = copies(list.filter(c => !c.builtin && !c.shared && !ver.old(c)));
   const where = net.online() ? "" : net.pretend ? "A stand-in: nothing here is on the network, and the other people are pretend." : "Away from the network: what's posted here stays in this browser.";
   $("where").textContent = where; $("where").parentElement!.hidden = !where;
 }
@@ -46,15 +49,16 @@ async function refresh() {
 // ---- the list ----
 function drawList() {
   const want = find.value.trim().toLowerCase(), has = (c: Cart) => !want || c.title.toLowerCase().includes(want) || c.who.toLowerCase().includes(want) || c.code.toLowerCase().includes(want);
-  const here = list.filter(c => !c.builtin && !ver.old(c)), lib = list.filter(c => c.builtin), people = new Set(here.map(c => c.by)).size, found = list.filter(c => has(c) && (want || !ver.old(c)));
+  const one = list.filter(c => !dup.of(c)), here = one.filter(c => !c.builtin && !ver.old(c)), lib = list.filter(c => c.builtin), people = new Set(here.map(c => c.by)).size, found = one.filter(c => has(c) && (want || !ver.old(c)));
+  const marked = view.kind === "program" ? dup.shown(view.id) : "";    // (a copy that's open: the one shown for it is the one marked)
   // one line about it: whose it is, and what it came from or stands on
   const about = (c: Cart) => {
     const on = c.built.map(b => b.title), parent = byId(c.parent), few = (l: string[]) => l.length > 3 ? `${l.slice(0, 2).join(", ")} and ${l.length - 2} more` : and(l);
     return [c.builtin ? "" : `by ${c.who}`, c.pending ? "landing" : "", ver.old(c) ? "an older version" : ver.older(c) ? "" : parent ? `a remix of ${parent.title}` : "", on.length ? `builds on ${few(on)}` : ""].filter(Boolean).join(", ");
   };
-  const row = (c: Cart) => `<a href="#${esc(short(c.id))}"${view.kind === "program" && view.id === c.id ? ` aria-current="page"` : ""}><b>${esc(c.title)}</b><span>${esc(about(c))}</span></a>`;
+  const row = (c: Cart) => `<a href="#${esc(short(c.id))}"${marked === c.id ? ` aria-current="page"` : ""}><b>${esc(c.title)}</b><span>${esc(about(c))}</span></a>`;
   const net1 = found.filter(c => !c.builtin), lib1 = found.filter(c => c.builtin);
-  listEl.innerHTML = `<div class="hd">${want ? `${found.length} of ${list.length} with "${esc(want)}"` : here.length ? `${here.length} ${here.length === 1 ? "program" : "programs"} by ${people} ${people === 1 ? "person" : "people"}` : "Nothing is on the network yet"}</div>`
+  listEl.innerHTML = `<div class="hd">${want ? `${found.length} of ${one.length} with "${esc(want)}"` : here.length ? `${here.length} ${here.length === 1 ? "program" : "programs"} by ${people} ${people === 1 ? "person" : "people"}` : "Nothing is on the network yet"}</div>`
     + net1.map(row).join("") + (lib1.length ? `<div class="hd">Not on the network yet</div>` + lib1.map(row).join("") : "");
 }
 // (searching from the home, or from one program on a phone, goes to the list, where what's found is)
@@ -71,8 +75,8 @@ const draftOf = (title: string, code: string, parent: string | null): Cart => ({
 
 // ---- all of it, as one picture: each program to the right of what it stands on, a line between the two ----
 function wholeHtml() {
-  const here = list.filter(c => !c.builtin && !c.pending), links: Link[] = [];
-  for (const c of here) { for (const b of c.built) links.push({ a: b.id, b: c.id, k: b.see ? "see" : "use" }); if (c.parent) links.push({ a: c.parent, b: c.id, k: "from" }); }
+  const here = list.filter(c => !c.builtin && !c.pending && !dup.of(c)), links: Link[] = [];
+  for (const c of here) { for (const b of c.built) links.push({ a: dup.shown(b.id), b: c.id, k: b.see ? "see" : "use" }); if (c.parent) links.push({ a: dup.shown(c.parent), b: c.id, k: "from" }); }
   const f = families(here.map(c => ({ id: c.id, age: c.height })), links);
   const log = (c: Cart) => `<a class="log${ver.old(c) ? " old" : ""}" href="#${esc(short(c.id))}" data-id="${esc(c.id)}" title="${esc(c.title)}, ${esc(c.builtin ? "not on the network yet" : `by ${c.who}`)}${ver.old(c) ? ", an older version" : ""}"><i></i><span>${esc(c.title)}</span></a>`;
   // a family is a stack of logs: on the ground, the ones that build on nothing; each layer up, the ones that build on something below.
@@ -107,7 +111,7 @@ function showHome() {
   const stander = list.filter(u => !u.builtin && !u.pending && u.built.some(b => b.id === lead.id)).sort((a, b) => a.height - b.height)[0] ?? null;
   const weight = (c: Cart) => new Set(list.filter(u => u.by !== c.by && u.built.some(b => b.id === c.id)).map(u => u.by)).size;
   const cands = list.filter(c => c.shared && !c.pending && c.id !== lead.id && c.id !== stander?.id).sort((a, b) => weight(b) - weight(a) || b.height - a.height).slice(0, 12);
-  const on = !lead.builtin && lead.id.startsWith("0x"), a = letter(lead.title), line = `see ${a}="${short(lead.id)}"`, here = list.filter(c => !c.builtin && !ver.old(c)).length;
+  const on = !lead.builtin && lead.id.startsWith("0x"), a = letter(lead.title), line = `see ${a}="${short(lead.id)}"`, here = list.filter(c => !c.builtin && !ver.old(c) && !dup.of(c)).length;
   main.innerHTML = `<div class="hero">
       <div><h1>Programs that stay for good, and that anyone can build on.</h1><p class="lede">Laft is a small language. This is one of its programs, with all of its code.</p></div>
       <div class="pair">
@@ -162,7 +166,7 @@ const embedLine = (c: Cart, drawn = false) => `<iframe src="${new URL("embed.htm
 function showProgram(c: Cart) {
   const o = read(c), rel = (label: string, cs: (Cart | null)[]) => { const l = cs.filter((x): x is Cart => !!x); return l.length ? `<dt>${label}</dt><dd>${l.map(door).join(", ")}</dd>` : ""; };
   // (its writer's newer version isn't one more remix; and what it stands on may have a newer version it could move to)
-  const newest = ver.old(c) ? ver.newest(c) : null, to = (x: Cart, words: string) => `<a class="door" href="#${esc(short(x.id))}">${words}</a>`;
+  const newest = ver.old(c) ? ver.newest(c) : null, twin = dup.of(c), to = (x: Cart, words: string) => `<a class="door" href="#${esc(short(x.id))}">${words}</a>`;
   const stoodOn = c.built.map(b => byId(b.id)).filter((x): x is Cart => !!x).map(x => door(x) + (ver.old(x) ? ` (an older version: there's ${to(ver.newest(x), "a newer one")})` : ""));
   const rels = (ver.older(c) ? rel("A newer version of", [ver.older(c)]) : rel("A remix of", [byId(c.parent)])) + (stoodOn.length ? `<dt>Builds on</dt><dd>${stoodOn.join(", ")}</dd>` : "")
     + rel("Built on by", list.filter(u => u.built.some(b => b.id === c.id))) + rel("Remixed into", list.filter(u => u.parent === c.id && ver.newer(c) !== u));
@@ -171,7 +175,7 @@ function showProgram(c: Cart) {
   const line = `${c.shared ? "see" : "use"} ${a}="${short(c.id)}"`;
   const gives = and(c.shared ? [...o.held.slice(0, 8).map(v => `<code>${a}.${esc(v)}</code>`), `<code>${a}.send()</code>`] : o.fns.slice(0, 8).map(f => `<code>${a}.${esc(f.name)}(${esc(f.args.join(","))})</code>`));
   main.innerHTML = `<a class="back" href="#all">Every program</a>
-    <div><h1>${esc(c.title)}</h1><p class="by">${whose} ${c.bytes} bytes.</p>${newest ? `<p class="newer">Its writer has posted ${to(newest, "a newer version")}. This one stays as it is.</p>` : ""}${rels ? `<dl class="rel">${rels}</dl>` : ""}</div>
+    <div><h1>${esc(c.title)}</h1><p class="by">${whose} ${c.bytes} bytes.</p>${newest ? `<p class="newer">Its writer has posted ${to(newest, "a newer version")}. This one stays as it is.</p>` : twin ? `<p class="newer">The same as ${to(twin, "a program posted before")}. Lists show that one.</p>` : ""}${rels ? `<dl class="rel">${rels}</dl>` : ""}</div>
     <div class="split">
       <section class="use"><div class="card"></div><p class="standing"></p>${!c.shared && !c.seeing && /\bscore\s*\(/.test(c.code) ? `<p class="note"><a href="desk.html#${esc(short(c.id))}">Its scores are in 512</a></p>` : ""}
         ${c.builtin ? `<div class="acts"><button class="btn puton" type="button">Put it on the network</button></div><p class="status putsay"></p>` : ""}</section>
@@ -226,6 +230,7 @@ main.addEventListener("keydown", e => { const d = (e.target as HTMLElement).clos
 // ---- writing one: tried out as it's written ----
 function write(d: { title: string; code: string; parent: string | null }) { draft = d; if (location.hash === "#new") route(); else location.hash = "#new"; }
 function showWrite() {
+  net.welcome();       // someone who means to write: a newcomer's free start is looked for now, so it has landed by the time they post
   const d = draft ??= { title: "", code: STARTER, parent: null }, parent = byId(d.parent);
   main.innerHTML = `<a class="back" href="#all">Every program</a>
     <div><h1 id="wHead"></h1><p class="by" id="wBy"></p></div>
@@ -272,7 +277,7 @@ function learnHost(): LearnHost {
   return {
     stage: card => makeStage(card, null, { play: true }), draft: code => draftOf("Yours", code, null), broken: code => brokenOf(code, "draft"),
     write: code => write({ title: "", code, parent: null }), seen: vote ? { id: short(vote.id), title: vote.title } : null,
-    library: mostStoodOn(list.filter(c => !c.builtin)).slice(0, 100).map(({ c, programs, writers }) => { const o = read(c), a = letter(c.title); return { href: short(c.id), title: c.title, who: c.who, writers, programs, old: ver.old(c), line: `${c.shared ? "see" : "use"} ${a}="${short(c.id)}"`,
+    library: mostStoodOn(oneOfEach().filter(c => !c.builtin)).slice(0, 100).map(({ c, programs, writers }) => { const o = read(c), a = letter(c.title); return { href: short(c.id), title: c.title, who: c.who, writers, programs, old: ver.old(c), line: `${c.shared ? "see" : "use"} ${a}="${short(c.id)}"`,
       gives: c.shared ? [...o.held.slice(0, 8).map(v => `${a}.${v}`), `${a}.send()`] : o.fns.filter(f => !["f", "m", "b"].includes(f.name)).slice(0, 8).map(f => `${a}.${f.name}(${f.args.join(",")})`) }; }),
     limits: { record: M.MAX, records: MAX_PAGES, values: M.MSG_VALUES, letters: M.MSG_STRING, perMessage: M.STEPS_MSG, perBlock: M.STEPS_BLOCK, hold: M.WORLD_HOLD, lines: M.SAY_MOST, lineLetters: M.SAY_LONG, rowCells: M.ROW_MOST, uses: M.USE_MOST, deep: M.USE_DEPTH, sees: M.SEE_MOST },
   };

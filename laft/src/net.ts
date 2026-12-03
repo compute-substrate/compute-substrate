@@ -66,16 +66,18 @@ export async function open(nodeParam?: string | null) {
     }
     return false;
   }
-  // on opening: a key that has never held anything takes its free start right away, so that by the time
-  // there's something to send, it has landed
+  // When someone starts to write (the place a program is written is opened, or a program asks to send):
+  // a key that has never held anything takes its free start then, so that by the time there's something
+  // to send it's on its way or has landed. Never for only reading: what's left for newcomers is for
+  // those who write. Looked into once a visit; sending looks again for itself if there was none.
   async function welcomeNew() {
     const k = await key();
     if (k.doorway || !k.kept || freeStarts(k).taken) return;
     if ((await net.api.utxos(k.address, true).catch(() => [1])).length) return;
     await takeFreeStart(k);
   }
-  // (a little after opening, so the sixty-odd questions it asks don't hold up the first read of the programs)
-  if (online) setTimeout(() => welcomeNew().catch(() => {}), 12000);
+  let welcomed: Promise<void> | null = null;
+  const welcome = () => { if (online) welcomed ??= welcomeNew().catch(() => {}); };
   // the newest block: asked for again every quarter of a minute (away from the network, the clock's)
   async function tipNow(): Promise<number> {
     if (!online) return awayBlock();
@@ -183,7 +185,7 @@ export async function open(nodeParam?: string | null) {
         // a newcomer on the web: their free start (or a second, if the first never came), then by itself
         if (!started && (f.taken === 0 || (f.taken === 1 && !f.arrived))) {
           started = true;
-          if (f.taken === 1 && await waitFor(line, 3 * 60_000)) continue;       // one taken as the page opened, still on its way
+          if (f.taken === 1 && await waitFor(line, 3 * 60_000)) continue;       // one taken when they started to write, still on its way
           say(line);
           if (await takeFreeStart(k)) { if (await waitFor(line, 3 * 60_000)) continue; say("Your free start is still on its way. Try again in a minute."); return null; }
           if (f.taken === 0) { say("There are no free starts left just now. People leave them for newcomers now and then, so come back a little later. Or open this site through Doorway, where you can add what you need yourself."); return null; }
@@ -220,6 +222,6 @@ export async function open(nodeParam?: string | null) {
   const spot = (cart: string) => `laft.world|${online ? net.node : "away"}|${cart}`;
   const kept = { get: (cart: string): Promise<Kept | undefined> => keptValue.get(spot(cart)).catch(() => undefined), set: (cart: string, k: Kept) => keptValue.set(spot(cart), k).catch(() => {}) };
 
-  return { online: () => online, pretend: !!pretend, who: whoOf, carts, scores, seedNow, seedOf, publish, saveScore, tip: tipNow, mine, messages, sendMsg, kept, machine };
+  return { online: () => online, pretend: !!pretend, who: whoOf, carts, scores, seedNow, seedOf, publish, saveScore, tip: tipNow, mine, messages, sendMsg, kept, machine, welcome };
 }
 export type Net = Awaited<ReturnType<typeof open>>;

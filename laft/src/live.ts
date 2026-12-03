@@ -86,7 +86,10 @@ export function runShared(c: Cart, net: Net, o: { quiet?: boolean; onChange?: ()
       view.at.typed = typed; view.at.fields = hand.fields; view.at.press = hand.press; hand.press = "";
       view.step(buttons);
       const out = view.take();
-      if (out && !sending) { const v = msgValues(out.vals as (number | string)[]); ask = v ?? (out.vals as (number | string)[]); askTo = out.to; askBad = !v; o.onChange?.(); }
+      if (out && !sending) {
+        const v = msgValues(out.vals as (number | string)[]); ask = v ?? (out.vals as (number | string)[]); askTo = out.to; askBad = !v; o.onChange?.();
+        if (!(trying && out.to === null)) net.welcome();     // something to send to the network: a newcomer's free start is looked for now
+      }
     },
     // where it has got to
     get status() {

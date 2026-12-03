@@ -21,3 +21,20 @@ export function versions<C extends Versioned>(list: C[]) {
     old: (c: C): boolean => next.has(c.id),
   };
 }
+
+// Copies. Nothing posted can be taken back, so a program posted twice is there twice. A list shows one of
+// them: the first that was posted, so posting a program again never moves or hides what was already there.
+// The others stay where they are, each at its own address, and say which they're the same as.
+// The same means the same title and the same code, whoever posted it. Give it only what could be a
+// copy: not a shared program (two with the same code are two different worlds, each with its own
+// messages), not a writer's older version, and not what isn't on the network.
+export type Copied = { id: string; title: string; code: string; height: number };
+export function copies<C extends Copied>(list: C[]) {
+  const first = new Map<string, C>(), of = new Map<string, C>(), k = (c: C) => c.title + "\n" + c.code;
+  for (const c of list) { const f = first.get(k(c)); if (!f || c.height < f.height || (c.height === f.height && c.id < f.id)) first.set(k(c), c); }
+  for (const c of list) { const f = first.get(k(c))!; if (f !== c) of.set(c.id, f); }
+  return {
+    of: (c: { id: string }): C | null => of.get(c.id) ?? null,          // the one a list shows in its place, if it's a copy
+    shown: (id: string): string => of.get(id)?.id ?? id,                 // an id, as a list has it
+  };
+}

@@ -9,7 +9,7 @@ import { runShared, type Live } from "./live.ts";
 import { makeFace, type Face } from "./face.ts";
 import { outline, families, type Outline, type Link } from "./read.ts";
 import { codeHtml, nameLine, esc, and } from "./codeview.ts";
-import { versions } from "./versions.ts";
+import { versions, copies } from "./versions.ts";
 const { PALETTE, W, H, FPS } = M;
 
 // what the desk does for this window
@@ -32,7 +32,7 @@ export function makeAll(host: Host) {
     <div class="read"><div class="page"></div><div class="strip" hidden></div></div>`;
   const q = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector(s) as T;
   const lay = q(".lay"), page = q(".page"), strip = q(".strip"), seek = q<HTMLInputElement>(".seek");
-  let ver = versions<Cart>([]);
+  let ver = versions<Cart>([]), dup = copies<Cart>([]);        // (dup: copies of a program posted before; the map shows one of each)
   let list: Cart[] = [], key = "", sel: string | null = null, focus: Focus | null = null, wasNarrow: boolean | null = null;
   const trail: { id: string; focus: Focus | null }[] = [];
   const byId = (id: string | null) => list.find(c => c.id === id) ?? null;
@@ -81,9 +81,9 @@ export function makeAll(host: Host) {
   function drawMap() {
     wasNarrow = narrow();
     const tile = wasNarrow ? 48 : 64, cw = wasNarrow ? 76 : 96, ch = wasNarrow ? 92 : 106, gap = wasNarrow ? 28 : 46;
-    const here = list.filter(c => !c.builtin), lib = list.filter(c => c.builtin);
+    const here = list.filter(c => !c.builtin && !dup.of(c)), lib = list.filter(c => c.builtin);
     links = [];
-    for (const c of here) { for (const b of c.built) links.push({ a: b.id, b: c.id, k: b.see ? "see" : "use" }); if (c.parent) links.push({ a: c.parent, b: c.id, k: "from" }); }
+    for (const c of here) { for (const b of c.built) links.push({ a: dup.shown(b.id), b: c.id, k: b.see ? "see" : "use" }); if (c.parent) links.push({ a: dup.shown(c.parent), b: c.id, k: "from" }); }
     const f = families(here.map(c => ({ id: c.id, age: c.height })), links);
     links = f.families.flatMap(x => x.links);
     lay.replaceChildren();
@@ -114,10 +114,10 @@ export function makeAll(host: Host) {
   function mark() {
     const want = seek.value.trim().toLowerCase(), has = (c: Cart) => !want || c.title.toLowerCase().includes(want) || c.who.toLowerCase().includes(want) || c.code.toLowerCase().includes(want);
     const near = new Set<string>(); for (const l of links) { if (l.a === sel) near.add(l.b); if (l.b === sel) near.add(l.a); }
-    for (const n of Array.from(lay.querySelectorAll<HTMLElement>(".node"))) { const c = byId(n.dataset.id!); n.classList.toggle("sel", n.dataset.id === sel); n.classList.toggle("old", !!c && ver.old(c)); n.classList.toggle("near", near.has(n.dataset.id!)); n.classList.toggle("out", !!c && !has(c)); }
+    for (const n of Array.from(lay.querySelectorAll<HTMLElement>(".node"))) { const c = byId(n.dataset.id!); n.classList.toggle("sel", n.dataset.id === (sel && dup.shown(sel))); n.classList.toggle("old", !!c && ver.old(c)); n.classList.toggle("near", near.has(n.dataset.id!)); n.classList.toggle("out", !!c && !has(c)); }
     for (const p of Array.from(lay.querySelectorAll<SVGPathElement>(".fam path"))) { const on = p.dataset.a === sel || p.dataset.b === sel; p.classList.toggle("on", on); p.classList.toggle("off", !!sel && !on); }
-    const here = list.filter(c => !c.builtin), people = new Set(here.map(c => c.by)).size, found = list.filter(has).length;
-    q(".count").textContent = want ? `${found} of ${list.length} with "${want}"`
+    const one = list.filter(c => !dup.of(c)), here = one.filter(c => !c.builtin), people = new Set(here.map(c => c.by)).size, found = one.filter(has).length;
+    q(".count").textContent = want ? `${found} of ${one.length} with "${want}"`
       : here.length ? `${here.length} ${here.length === 1 ? "program" : "programs"} by ${people} ${people === 1 ? "person" : "people"}`
       : "Nothing is on the network yet";
   }
@@ -182,7 +182,7 @@ export function makeAll(host: Host) {
       <canvas class="running" width="${W}" height="${H}"></canvas>
       <h3>${esc(c.title)}</h3>
       <div class="by">${whose} ${c.bytes} bytes.</div>
-      ${newest ? `<p class="newer">Its writer has posted ${doorAs(newest, "a newer version")}. This one stays as it is.</p>` : ""}
+      ${newest ? `<p class="newer">Its writer has posted ${doorAs(newest, "a newer version")}. This one stays as it is.</p>` : dup.of(c) ? `<p class="newer">The same as ${doorAs(dup.of(c)!, "a program posted before")}. Lists show that one.</p>` : ""}
       ${rels ? `<dl class="rel">${rels}</dl>` : ""}
       <div class="asit" hidden></div>
       <div class="code">${codeHtml(o, id => !!byId(id))}</div>
@@ -244,7 +244,7 @@ export function makeAll(host: Host) {
     // what's there may have changed
     refresh() {
       const now = host.carts(), k = now.map(c => c.id).join();
-      if (k === key) return; key = k; list = now; ver = versions(list); outlines.clear();
+      if (k === key) return; key = k; list = now; ver = versions(list); dup = copies(list.filter(c => !c.builtin && !c.shared && !ver.old(c))); outlines.clear();
       if (sel && !byId(sel)) { sel = null; focus = null; trail.length = 0; el.classList.remove("reading"); stop(); }
       drawMap(); drawRead();
     },

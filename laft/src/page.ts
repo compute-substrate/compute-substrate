@@ -6,6 +6,7 @@ const { boot, PALETTE, W, H, FPS, MAX_FRAMES, byteLen, cartPages } = M;
 import { runShared, sealMark, sharedText, askText, type Live } from "./live.ts";
 import { makeFace, type Hand } from "./face.ts";
 import { net, params } from "./session.ts";
+import { copies } from "./versions.ts";
 import { wake, beep } from "./sound.ts";
 import { LIBRARY } from "./library.gen.ts";
 
@@ -196,10 +197,11 @@ function drawShelf() {
   netShelf.innerHTML = ""; builtShelf.innerHTML = "";
   // (the search goes through every cartridge's title, writer and code: they're all here, in this browser)
   const want = $<HTMLInputElement>("find").value.trim().toLowerCase(), has = (c: Cart) => !want || c.title.toLowerCase().includes(want) || c.who.toLowerCase().includes(want) || c.code.toLowerCase().includes(want);
-  const found = onNet.filter(c => !c.broken && has(c));
-  $("found").textContent = want ? `${found.length} of ${onNet.filter(c => !c.broken).length} on the network have "${want}" in their title, writer or code` : "";
+  // (a program posted twice is on the shelf once: the first of them)
+  const dup = copies(onNet.filter(c => !c.broken && !c.shared)), one = onNet.filter(c => !c.broken && !dup.of(c)), found = one.filter(has);
+  $("found").textContent = want ? `${found.length} of ${one.length} on the network have "${want}" in their title, writer or code` : "";
   for (const c of found) netShelf.appendChild(card(c));
-  const blank = document.createElement("button"); blank.className = "cart newcart"; blank.textContent = "+ WRITE ONE"; blank.addEventListener("click", () => openEditor(null, false)); netShelf.appendChild(blank);
+  const blank = document.createElement("button"); blank.className = "cart newcart"; blank.textContent = "+ WRITE ONE"; blank.addEventListener("click", () => openEditor(null, false, true)); netShelf.appendChild(blank);
   if (!onNet.length) netShelf.insertAdjacentHTML("afterbegin", `<div class="empty" style="grid-column:1/-1">${net.online() ? "Nothing on the network yet. Put one of the launch library's cartridges on, or write your own." : "Away from the network, cartridges you publish are kept in this browser."}</div>`);
   for (const c of library.filter(c => !onNet.some(n => n.code === c.code) && has(c))) builtShelf.appendChild(card(c));
   markShelf();
@@ -218,7 +220,9 @@ const scrollToConsole = () => { if (onDesk || innerWidth < 980) scr.scrollIntoVi
 
 // ---- the code ----
 let forkOf: string | null = null;
-function openEditor(c: Cart | null, fork: boolean) {
+// (`writing`: opened to write something, not to read what's there: a newcomer's free start is looked for now)
+function openEditor(c: Cart | null, fork: boolean, writing = fork) {
+  if (writing) net.welcome();
   showTab("code");
   if (!c) { $<HTMLInputElement>("title").value = ""; $<HTMLTextAreaElement>("code").value = `// a dot you can steer\nx=64 y=64\nf(){\ncls(1)\nif(btn(0))x-=2\nif(btn(1))x+=2\nif(btn(2))y-=2\nif(btn(3))y+=2\ncirc(x,y,4,10)\ntext("HELLO, NETWORK",8,8,7)\n}\n`; forkOf = null; }
   else { $<HTMLInputElement>("title").value = fork ? `${c.title} remix`.slice(0, 24) : c.title; $<HTMLTextAreaElement>("code").value = c.code; forkOf = fork && !c.builtin ? c.id : c.parent; }
@@ -245,7 +249,7 @@ function measure() {
   const err = brokenOf(code, "draft"); $("err").textContent = err ?? "";
   $<HTMLButtonElement>("publish").disabled = !!err || !code.trim() || pages > 8;
 }
-$("code").addEventListener("input", measure); $("title").addEventListener("input", measure);
+$("code").addEventListener("input", () => { net.welcome(); measure(); }); $("title").addEventListener("input", () => { net.welcome(); measure(); });
 $("code").addEventListener("keydown", e => { if (e.key === "Tab") { e.preventDefault(); const ta = e.target as HTMLTextAreaElement, s = ta.selectionStart; ta.setRangeText("  ", s, ta.selectionEnd, "end"); measure(); } });
 function runDraft() {
   const code = $<HTMLTextAreaElement>("code").value, title = $<HTMLInputElement>("title").value || "draft";
@@ -302,9 +306,9 @@ requestAnimationFrame(loop);
 // what the desk asks of the console: show a cartridge's code, play one, or start a new one
 export const consoleDoes = {
   code: (c: Cart, fork: boolean) => { openEditor(byId(c.id) ?? c, fork); },
-  fresh: () => { openEditor(null, false); $<HTMLTextAreaElement>("code").value = `// a number everyone shares\nn=0\nm(){n+=1}\nf(){cls(1)text(n,60,60,7)\nif(btnp(4))send()}\n`; measure(); },
+  fresh: () => { openEditor(null, false, true); $<HTMLTextAreaElement>("code").value = `// a number everyone shares\nn=0\nm(){n+=1}\nf(){cls(1)text(n,60,60,7)\nif(btnp(4))send()}\n`; measure(); },
   play: (c: Cart) => { showTab("shelf"); wake(); start(byId(c.id) ?? c); scrollToConsole(); },
-  write: (code: string) => { openEditor(null, false); $<HTMLTextAreaElement>("code").value = code; measure(); },
+  write: (code: string) => { openEditor(null, false, true); $<HTMLTextAreaElement>("code").value = code; measure(); },
   refresh,
 };
 if (params.has("debug") || net.pretend) (window as any).five = { get m() { return m; }, get live() { return live; }, start, library, all, get pad() { return pad; }, set pad(v: number) { pad = v; }, tap: (b: number) => { latch |= 1 << b; } };

@@ -73,6 +73,20 @@ const of = (id: string) => id === "TALLY" ? tally : id === "BIG" ? big : [];
   const two = versions([c("a", "A", "ann", 1), c("b", "A", "ann", 4, "a"), c("d", "A", "ann", 6, "a")]);
   ok(two.newer({ id: "a", title: "A", by: "ann", height: 1, parent: null, pending: false })?.id === "d", "posted twice from the same one: the later is the writer's last word");
 }
+// ---- copies: a program posted again is the same program, and a list shows the first of them ----
+{
+  const { copies } = await import("../src/versions.ts");
+  const c = (id: string, title: string, code: string, height: number) => ({ id, title, code, height });
+  const l = [c("p2", "Plasma", "f(){cls(1)}", 7), c("p1", "Plasma", "f(){cls(1)}", 3), c("p3", "Plasma", "f(){cls(1)}", 7), c("q", "Plasma", "f(){cls(2)}", 4), c("r", "Plasma two", "f(){cls(1)}", 5), c("w", "Warp", "f(){}", 9)];
+  const d = copies(l);
+  ok(d.of({ id: "p2" })?.id === "p1" && d.of({ id: "p3" })?.id === "p1" && d.of({ id: "p1" }) === null, "posted three times: the first is the one shown, and the others are copies of it");
+  ok(d.of({ id: "q" }) === null && d.of({ id: "r" }) === null && d.of({ id: "w" }) === null, "other code under the same title isn't a copy, nor the same code under another title");
+  ok(d.shown("p3") === "p1" && d.shown("w") === "w" && d.shown("nobody") === "nobody", "an id, as a list has it: a copy's is the first one's, and any other is its own");
+  const tie = copies([c("b", "A", "x", 5), c("a", "A", "x", 5)]);
+  ok(tie.of({ id: "b" })?.id === "a" && tie.of({ id: "a" }) === null, "two in one block: the lower id is the first");
+  // posting a copy can never take the place of what was there: the one shown is never the later one
+  ok(copies([...l, c("late", "Warp", "f(){}", 99)]).of({ id: "w" }) === null, "a later copy doesn't take the first one's place");
+}
 // ---- the library: what's stood on most, by how many different writers ----
 {
   const { mostStoodOn, stoodWords } = await import("../src/stoodon.ts");

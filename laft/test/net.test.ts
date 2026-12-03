@@ -129,8 +129,10 @@ live.stop(); again.stop();
   const mem = new Map<string, string>(); (globalThis as any).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
   const newcomer = "0x" + "9e".repeat(20), was = chain.me; chain.me = newcomer;
   chain.invites.set("csd.welcome", [{ code: "a", posts: 4 }, { code: "b", posts: 4 }]);
-  const n2 = await open(null);                                  // opening takes a free start for a key that's never held anything
-  await sleep(40); ok((chain.coming.get(newcomer) ?? 0) === 4 && chain.invites.get("csd.welcome")!.length === 1, "on opening, a new key takes one free start");
+  const n2 = await open(null);                                  // opening takes nothing: a free start is for someone who writes
+  await sleep(40); ok(!chain.coming.get(newcomer) && chain.invites.get("csd.welcome")!.length === 2, "only reading, a new key takes no free start");
+  n2.welcome(); n2.welcome(); await sleep(40);                  // they start to write (asked twice in the one visit)
+  ok((chain.coming.get(newcomer) ?? 0) === 4 && chain.invites.get("csd.welcome")!.length === 1, "starting to write, it takes one free start, once");
   // it sends before the free start has landed: it waits for it, then goes through by itself
   const sending = n2.sendMsg(id!, [3, 3], say); await sleep(60); ok(said.some(t => /free start/.test(t)) && chain.pool.every(r => r.author !== newcomer), "sending before it lands waits for the free start: " + said[said.length - 1]);
   mine(); ok(!!(await sending) && chain.pool.some(r => r.author === newcomer) && chain.invites.get("csd.welcome")!.length === 1, "and goes through by itself once it has, without taking a second");
@@ -139,6 +141,13 @@ live.stop(); again.stop();
   // nobody has left any: said so
   const late = "0x" + "8d".repeat(20); chain.me = late; chain.invites.set("csd.welcome", []); mem.clear(); const n3 = await open(null); said.length = 0;
   ok((await n3.sendMsg(id!, [1, 1], say)) === null && /no free starts left/.test(said.join(" ")), "no free starts left is said plainly");
+  // a program asking to send is someone starting to write, too; only looking at it isn't
+  { const asker = "0x" + "7c".repeat(20); chain.me = asker; chain.invites.set("csd.welcome", [{ code: "c", posts: 4 }]); mem.clear();
+    const n5 = await open(null), g = runShared(cart, n5); await settle(g); await sleep(30);
+    ok(chain.invites.get("csd.welcome")!.length === 1 && !chain.coming.get(asker), "looking at a shared program takes no free start");
+    g.frame(16); await sleep(40);
+    ok(!!g.ask && chain.invites.get("csd.welcome")!.length === 0 && (chain.coming.get(asker) ?? 0) === 4, "when it asks to send, a newcomer's free start is taken");
+    g.stop(); chain.invites.set("csd.welcome", []); chain.me = late; }
   // under Doorway: its window is asked to come forward, and the write goes through once something's added
   chain.doorway = true; chain.have.set(late, 0); const n4 = await open(null); said.length = 0;
   const viaDoorway = n4.sendMsg(id!, [2, 2], say); await sleep(60); ok(/Doorway/.test(said.join(" ")) && chain.added === 0, "under Doorway, which had already opened its own window, it waits: " + said[said.length - 1]);
