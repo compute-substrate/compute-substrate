@@ -248,7 +248,7 @@ It decides nothing. It reads the same records as the page (every writer proven f
 
 It posts with a key of its own, made on the machine it runs on and kept in `~/.laft/key`. That key starts with nothing, and the script never takes a free start: those are left for people. `npm test` runs it against the pretend network: listing, reading, state carried on between runs, trying, posting, sending, and that the page of the language names every one of the machine's own functions.
 
-`out-cli/package.json` is ready for `npm publish` (as `laft`, with `laft` as its command): the name and the publishing are yours to decide.
+It's on npm as `laft-cli`, with `laft` as its command: `npx laft-cli list`, or `npm install -g laft-cli` and then `laft list`. (npm keeps the bare name `laft` back as too close to others.) `out-cli/` is what's published.
 
 ## On the network
 

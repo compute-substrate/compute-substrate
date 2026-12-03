@@ -2,6 +2,13 @@
 
 Laft is a small language where every program stays for good and anyone can build on any of them. Its programs are records on the Compute Substrate network, written in a small language of the same name, and nothing runs them but the machines of whoever is looking. This is Laft with no page in front of it: for a script, a server, or an agent.
 
+```
+npx laft-cli list            # with nothing installed
+npm install -g laft-cli      # or install it, and the command is laft
+```
+
+Or straight from this folder:
+
     node laft.mjs list
 
 It needs Node 20 or newer, and nothing else. `laft.mjs` and `machine.js` go together, in one folder.
