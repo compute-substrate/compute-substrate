@@ -94,11 +94,11 @@ export function book(net: Net, topic: string): Book {
     for (const [s, rows] of by) await k.set(`${name}shelf|${String(s).padStart(8, "0")}`, rows);
     await k.set(name + "meta", { upTo, floor, bad: [...bad].slice(-2000) });
   }
-  // prove whoever wrote each record we haven't already (six at a time), and leave out any that don't
+  // prove whoever wrote each record we haven't already (twelve at a time), and leave out any that don't
   async function proven(rows: Row[]): Promise<Row[]> {
     const todo = rows.filter(r => !r.pending && !r.author && !authors.has(r.id) && !bad.has(r.id));
-    for (let i = 0; i < todo.length; i += 6) {
-      const res = await Promise.all(todo.slice(i, i + 6).map(async r => ({ r, k: await net.check(r.id).catch(() => null) })));
+    for (let i = 0; i < todo.length; i += 12) {
+      const res = await Promise.all(todo.slice(i, i + 12).map(async r => ({ r, k: await net.check(r.id).catch(() => null) })));
       for (const { r, k } of res) { if (k?.ok) authors.set(r.id, String(k.author).toLowerCase()); else if (k) bad.add(r.id); }
     }
     return rows.map(r => r.pending ? r : { ...r, author: r.author ?? authors.get(r.id) }).filter(r => r.pending || (r.author && !bad.has(r.id)));

@@ -217,14 +217,20 @@ export function lightClient(base: string, opts: { fetch?: typeof fetch; anchors?
   // as the tip moves; redone from the anchor if the node's chain no longer extends it (a reorg).
   let tail: { from: number; hs: Header[] } | null = null;
   let syncing: Promise<{ height: number; hash: Hex }> | null = null;
-  const syncTail = (): Promise<{ height: number; hash: Hex }> => (syncing ??= doSync().finally(() => { syncing = null; }));
+  const syncTail = (): Promise<{ height: number; hash: Hex }> => (syncing ??= doSync().then(t => { synced = { ...t, at: Date.now() }; return t; }).finally(() => { syncing = null; }));
+  // (a block comes every two minutes: a tail checked a few seconds ago is as good as one checked now,
+  // and a page proving a hundred records at once shouldn't ask for the tip a hundred times)
+  let synced: { height: number; hash: Hex; at: number } | null = null;
+  const TAIL_FRESH = 10_000;
+  const tailFor = async (height: number) => (synced && tail && height <= synced.height && Date.now() - synced.at < TAIL_FRESH ? synced : syncTail());
   const doSync = async (): Promise<{ height: number; hash: Hex }> => {
     for (let attempt = 0; attempt < 3; attempt++) {
+      let tipH = NaN;
       // the anchor, and the headers before it that the difficulty rule needs
       if (!tail) {
         // a release whose newest anchor is far behind would make every visitor fetch and check
         // that many headers: refuse rather than be slow (a new release brings new anchors)
-        const tipH = Number((await get("/tip"))?.height);
+        tipH = Number((await get("/tip"))?.height);
         if (Number.isFinite(tipH) && tipH - top > MAX_TAIL) throw new Error(`STALE_ANCHORS: ${tipH - top} blocks past this release's newest anchor`);
         const start = Math.max(0, top - LWMA_WINDOW);
         const hs = await headers(start, top);
@@ -234,9 +240,14 @@ export function lightClient(base: string, opts: { fetch?: typeof fetch; anchors?
       }
       const t = tail;
       let reorg = false;
+      // (starting from the anchor there can be many pages to the tip: those known to be ahead are
+      // asked for a few at a time instead of one after another, and checked in order exactly as before)
+      const ahead = new Map<number, Promise<Header[]>>();
+      const page = (s: number) => { let p = ahead.get(s); if (!p) { p = headers(s, s + 1999); p.catch(() => {}); ahead.set(s, p); } return p; };
       for (;;) {
         const next = t.from + t.hs.length;
-        const more = await headers(next, next + 1999);
+        if (Number.isFinite(tipH)) for (let s = next, n = 0; s <= tipH && n < 6; s += 2000, n++) page(s);
+        const more = await page(next); ahead.delete(next);
         if (!more.length) break;
         // the node's chain no longer extends ours (a reorg): start again from the anchor
         if (more[0].prev !== t.hs[t.hs.length - 1].hash) { reorg = true; break; }
@@ -283,8 +294,8 @@ export function lightClient(base: string, opts: { fetch?: typeof fetch; anchors?
   };
 
   // The checked header at a height, and the checked chain's height
-  const headerAt = async (height: number): Promise<{ h: Header; tip: number }> => {
-    const t = await syncTail();
+  const headerAt = async (height: number, fresh = false): Promise<{ h: Header; tip: number }> => {
+    const t = await (fresh ? syncTail() : tailFor(height));
     if (height > t.height) throw new Error("BAD_PROOF: the block is beyond the node's own tip");
     if (height >= top) return { h: tail!.hs[height - tail!.from], tip: t.height };
     const k = Math.floor(height / anchors.every);
@@ -296,6 +307,19 @@ export function lightClient(base: string, opts: { fetch?: typeof fetch; anchors?
   // re-signed by another key, and it would still hash to the same txid and sit in the same block. The
   // spent coin can't be swapped like that: its transaction has to hash to the txid the input names,
   // and the network only took this one because its owner's signature held.
+  // What a node says of a transaction, asked for once and shared for a minute: a writer's records
+  // spend one another's change, so the coin a record spends is very often a record just proven.
+  // Nothing is taken from it unchecked: whoever uses it checks it as before.
+  const PROOF_FRESH = 60_000;
+  const proofs = new Map<string, { at: number; p: Promise<any> }>();
+  const proofOf = (txid: string, fresh = false): Promise<any> => {
+    const k = txid.replace(/^0x/, "").toLowerCase(), had = proofs.get(k);
+    if (had && !fresh && Date.now() - had.at < PROOF_FRESH) return had.p;
+    if (proofs.size > 4000) proofs.clear();
+    const p = get(`/proof/tx/${k}`);
+    proofs.set(k, { at: Date.now(), p }); p.catch(() => { if (proofs.get(k)?.p === p) proofs.delete(k); });
+    return p;
+  };
   const owners = new Map<string, Promise<Hex | null>>();
   const authorOf = (tx: Tx): Promise<Hex | null> => {
     const i = tx.inputs[0];
@@ -304,7 +328,7 @@ export function lightClient(base: string, opts: { fetch?: typeof fetch; anchors?
     let p = owners.get(k);
     if (!p) {
       p = (async () => {
-        const r = await get(`/proof/tx/${i.txid.replace(/^0x/, "")}`);
+        const r = await proofOf(i.txid);
         if (!r?.ok) throw new Error("NOT_FOUND: the coin it spends");
         const spent = deserializeTx(hexToBytes(r.tx_raw));
         if (bytesToHex(sha256d(serializeTx(spent, true))).toLowerCase() !== i.txid.toLowerCase()) throw new Error("BAD_PROOF: the coin it spends isn't the one it names");
@@ -317,8 +341,9 @@ export function lightClient(base: string, opts: { fetch?: typeof fetch; anchors?
   };
 
   // One transaction, checked. Throws with a reason when the node's answer doesn't hold up.
-  const checkTx = async (txid: Hex): Promise<Verified> => {
-    const p = await get(`/proof/tx/${txid.replace(/^0x/, "")}`);
+  // (`fresh`: ask the node again, not what it said a moment ago)
+  const checkTx = async (txid: Hex, fresh = false): Promise<Verified> => {
+    const p = await proofOf(txid, fresh);
     if (!p?.ok) throw new Error(p?.error ? `NOT_FOUND: ${p.error}` : "NOT_FOUND");
     const raw = hexToBytes(p.tx_raw);
     const tx = deserializeTx(raw);
@@ -329,9 +354,16 @@ export function lightClient(base: string, opts: { fetch?: typeof fetch; anchors?
     const height = Number(p.height), index = Number(p.tx_index);
     if (!Number.isSafeInteger(height) || height < 1 || !Number.isSafeInteger(index) || index < 0) throw new Error("BAD_PROOF: position");
     const root = merkleRootFrom(txid, index, p.merkle_branch ?? []);
-    const { h, tip } = await headerAt(height);
-    if (root !== h.merkle) throw new Error("BAD_PROOF: not in that block");
-    return { txid, tx, author: await authorOf(tx), height, index, blockHash: h.hash, depth: tip - height + 1 };
+    // (who wrote it is asked for meanwhile, not afterwards)
+    const author = authorOf(tx); author.catch(() => {});
+    const { h, tip } = await headerAt(height, fresh);
+    if (root !== h.merkle) {
+      // what was in hand from a moment ago can be out of date (the block was replaced): ask for the
+      // transaction and the tip once more before refusing
+      if (!fresh) return checkTx(txid, true);
+      throw new Error("BAD_PROOF: not in that block");
+    }
+    return { txid, tx, author: await author, height, index, blockHash: h.hash, depth: tip - height + 1 };
   };
 
   return { syncTail, checkTx, headerAt, authorOf };

@@ -71,6 +71,8 @@
   @media (hover: none) and (pointer: coarse) { .playrow .keys { display: none; } }
   .note, .standing, .status { font-size: 13.5px; color: var(--muted); }
   .status:empty { display: none; } .status.ok { color: var(--accent); }
+  /* said only if the first read takes more than a moment */
+  .wait { opacity: 0; animation: wait .3s .8s forwards; } @keyframes wait { to { opacity: 1; } }
   .standing { display: flex; gap: 10px; align-items: center; } .standing canvas { width: 30px; height: 30px; flex: none; image-rendering: pixelated; border-radius: 6px; background: #07060c; } .standing b { font-weight: 600; color: var(--ink); }
 
   /* a program's plain face (face.ts lays it out): its words, in this page's lettering */
@@ -197,7 +199,7 @@
 </header>
 <div class="cols">
   <nav id="list" aria-label="Every program"></nav>
-  <main id="main"></main>
+  <main id="main"><p class="note wait">Reading the network.</p></main>
 </div>
 <footer class="foot" hidden><span id="where"></span></footer>
 <script type="module" src="front.js"></script>

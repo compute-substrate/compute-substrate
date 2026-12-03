@@ -74,7 +74,8 @@ export async function open(nodeParam?: string | null) {
     if ((await net.api.utxos(k.address, true).catch(() => [1])).length) return;
     await takeFreeStart(k);
   }
-  if (online) welcomeNew().catch(() => {});
+  // (a little after opening, so the sixty-odd questions it asks don't hold up the first read of the programs)
+  if (online) setTimeout(() => welcomeNew().catch(() => {}), 12000);
   // the newest block: asked for again every quarter of a minute (away from the network, the clock's)
   async function tipNow(): Promise<number> {
     if (!online) return awayBlock();
