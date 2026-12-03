@@ -1,0 +1,8 @@
+x=20 y=10 u=1 v=0 e=99 p=40+rnd(60)g=0
+f(){cls(0)for(i=0;i<128;i+=8)pset((i*37)%128,(i*11)%60,6)
+v+=.03 if(btn(0)&&e>0){u-=.04 e-=.2}if(btn(1)&&e>0){u+=.04 e-=.2}
+if((btn(2)||btn(4))&&e>0){v-=.08 e-=.5 circ(x,y+6,1+rnd(2),9)beep(20,1)}
+x+=u y+=v rect(0,118,128,10,5)rect(p,116,20,2,10)
+rect(x-3,y-3,7,5,7)line(x-4,y+3,x-5,y+5,6)line(x+4,y+3,x+5,y+5,6)
+text("FUEL "+flr(e),3,3,6)
+if(y>113){if(x>p&&x<p+20&&v<1.2&&abs(u)<1){g=flr(e)+100 text("LANDED!",50,60,11)beep(80,20)}else{text("CRASHED",50,60,8)beep(10,20)}score(g)over()}}

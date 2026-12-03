@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Laft</title>
+<meta name="description" content="Laft is a small language where every program stays for good and anyone can build on any of them. Nothing runs them but the machines of the people looking.">
+<link rel="icon" href="laft.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /*
+    LAFT, THE FRONT. Plain on purpose: one reading face, one face for code, paper and ink, one colour for
+    what can be pressed or followed. The only pictures are the programs' own.
+  */
+  :root { --bg: #f4efe3; --panel: #eae2ce; --card: #fbf8f1; --ink: #1f1b16; --muted: #5e564a; --line: #ddd3bf; --soft: #e9e0cb; --field: #9a8c72; --accent: #0b5d4f; --accent-ink: #f4efe3; --accent-soft: #dce6d6; --bar: #1f1b16; --bar-ink: #f4efe3; --bar-muted: #cfc5b2; --bar-go: #7fd3bf; --bar-go-ink: #0b1f1c; --lit: #f2dc8a; --str: #7a4a00; --bad: #a3271f; --log: #e3d8bf; --ring: #a8916a; color-scheme: light; --display: Fraunces, Georgia, "Times New Roman", serif; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #1a1713; --panel: #221e19; --card: #25211b; --ink: #efe8da; --muted: #b5aa96; --line: #3a342a; --soft: #2e2921; --field: #7a6e5a; --accent: #7ad3bf; --accent-ink: #0b1f1c; --accent-soft: #1f322c; --bar: #2b261f; --bar-ink: #efe8da; --bar-muted: #cfc5b2; --bar-go: #7fd3bf; --bar-go-ink: #0b1f1c; --lit: #6b5a12; --str: #e2b467; --bad: #ff9d94; --log: #3a3226; --ring: #8a7755; color-scheme: dark; } }
+  :root[data-theme="dark"] { --bg: #1a1713; --panel: #221e19; --card: #25211b; --ink: #efe8da; --muted: #b5aa96; --line: #3a342a; --soft: #2e2921; --field: #7a6e5a; --accent: #7ad3bf; --accent-ink: #0b1f1c; --accent-soft: #1f322c; --bar: #2b261f; --bar-ink: #efe8da; --bar-muted: #cfc5b2; --bar-go: #7fd3bf; --bar-go-ink: #0b1f1c; --lit: #6b5a12; --str: #e2b467; --bad: #ff9d94; --log: #3a3226; --ring: #8a7755; color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; min-width: 0; }
+  html, body { min-height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; min-height: 100vh; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; }
+  a { color: var(--accent); } a:hover { text-decoration-thickness: 2px; }
+  [hidden] { display: none !important; }
+  code, pre, .mono { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; }
+
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--line); }
+  .top .name { font-family: var(--display); font-size: 23px; font-weight: 600; color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; gap: 9px; min-height: 44px; }
+  .top .find { flex: 1 1 260px; max-width: 560px; height: 44px; padding: 0 14px; border: 1px solid var(--field); border-radius: 8px; background: var(--card); outline: none; }
+  .top .find:focus { border-color: var(--accent); }
+  .top .right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); background: transparent; font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .btn.solid { background: var(--accent); color: var(--accent-ink); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.small { min-height: 36px; padding: 0 12px; font-size: 13.5px; }
+
+  .cols { flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; }
+  #list { flex: 1 1 300px; background: var(--panel); padding: 16px max(12px, env(safe-area-inset-right, 0px)) 24px max(12px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 2px; }
+  #list .hd { padding: 4px 12px 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  #list .hd + .hd, #list a + .hd { margin-top: 14px; }
+  #list a { display: block; padding: 9px 12px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+  #list a:hover { background: var(--soft); }
+  #list a[aria-current] { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+  #list a b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+  #list a span { display: block; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+  #main { flex: 999 1 560px; padding: 28px max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 20px; }
+  @media (min-width: 900px) { #main { padding-left: 32px; padding-right: 32px; } }
+  .back { display: none; align-items: center; min-height: 44px; font-weight: 500; text-decoration: none; margin: -14px 0 -8px; }
+  h1 { font-family: var(--display); font-size: 32px; font-weight: 500; line-height: 1.15; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .by { color: var(--muted); margin-top: 6px; }
+  .rel { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 8px; } .rel dt { color: var(--muted); } .rel dd { margin: 0; }
+  .intro { max-width: 62ch; display: grid; gap: 12px; } .intro p { color: var(--ink); }
+  .split { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .split > section { display: flex; flex-direction: column; gap: 10px; }
+  .use { flex: 1 1 320px; } .read, .write { flex: 1.2 1 400px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 20px; background: var(--card); display: flex; flex-direction: column; gap: 14px; }
+  .scr { align-self: flex-start; background: #07060c; border-radius: 8px; overflow: hidden; line-height: 0; max-width: 100%; }
+  .scr canvas { width: 256px; max-width: 100%; aspect-ratio: 1; display: block; image-rendering: pixelated; }
+  .note, .standing, .status { font-size: 13.5px; color: var(--muted); }
+  .status:empty { display: none; } .status.ok { color: var(--accent); }
+  .standing { display: flex; gap: 10px; align-items: center; } .standing canvas { width: 30px; height: 30px; flex: none; image-rendering: pixelated; border-radius: 6px; background: #07060c; } .standing b { font-weight: 600; color: var(--ink); }
+
+  /* a program's plain face (face.ts lays it out): its words, in this page's lettering */
+  .face { display: grid; gap: 12px; }
+  .face h4 { font-family: var(--display); font-size: 24px; font-weight: 600; line-height: 1.2; }
+  .face p { overflow-wrap: anywhere; }
+  .face table { width: 100%; border-collapse: collapse; }
+  .face tr { border-top: 1px solid var(--soft); } .face tr:last-child { border-bottom: 1px solid var(--soft); }
+  .face td { padding: 9px 14px 9px 0; vertical-align: middle; overflow-wrap: anywhere; } .face td:last-child { padding-right: 0; }
+  .face td + td:not(.act) { color: var(--muted); }
+  .face td.act { width: 1%; white-space: nowrap; text-align: right; }
+  .face .fld label { display: block; margin-bottom: 6px; font-size: 13.5px; font-weight: 500; }
+  .face .in, .face .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .face input { flex: 1 1 160px; height: 44px; padding: 0 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--card); outline: none; }
+  .face input:focus { border-color: var(--accent); }
+  .face button { min-height: 44px; padding: 0 18px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .face td.act button { background: transparent; color: var(--accent); border: 1px solid var(--accent); padding: 0 14px; }
+  .face button:disabled, .face input:disabled { opacity: .5; cursor: default; }
+  .sendbar { background: var(--bar); color: var(--bar-ink); border-radius: 10px; padding: 16px; display: grid; gap: 10px; }
+  .sendbar .what { overflow-wrap: anywhere; } .sendbar .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sendbar .go { min-height: 44px; padding: 0 20px; border-radius: 8px; background: var(--bar-go); color: var(--bar-go-ink); font-weight: 600; }
+  .sendbar .no { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid #8c93a1; color: var(--bar-ink); font-weight: 500; }
+  .sendbar .cost { font-size: 13.5px; color: var(--bar-muted); } .sendbar .go:disabled { opacity: .5; }
+
+  /* code, for reading */
+  .code { background: var(--panel); border-radius: 10px; padding: 16px 18px; font: 400 13px/1.75 "IBM Plex Mono", ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+  .code .ln { padding-left: 2ch; text-indent: -2ch; min-height: 1.75em; }
+  .code .note { color: var(--muted); font-style: italic; } .code .str { color: var(--str); } .code .word { font-weight: 600; } .code .machine { color: var(--muted); }
+  .code .door { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .code .own { cursor: pointer; border-radius: 3px; } .code .own:hover { background: var(--soft); }
+  .code .lit { background: var(--lit); box-shadow: 0 0 0 2px var(--lit); border-radius: 2px; }
+  .nameline { padding: 10px 14px; background: var(--accent-soft); border-radius: 8px; font-size: 14px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .newer { margin-top: 10px; padding: 10px 14px; background: var(--accent-soft); border-radius: 8px; font-size: 14.5px; }
+  .onit { display: grid; gap: 8px; padding: 14px 16px; background: var(--panel); border-radius: 10px; font-size: 14px; } .onit code { font-weight: 600; overflow-wrap: anywhere; } .onit .useline { user-select: all; -webkit-user-select: all; }
+  .onit .line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+  /* writing one */
+  .write label { display: grid; gap: 6px; font-size: 13.5px; font-weight: 500; }
+  .write input { height: 44px; padding: 0 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--card); outline: none; }
+  .write textarea { min-height: 320px; resize: vertical; padding: 14px 16px; border: 1px solid var(--field); border-radius: 10px; background: var(--card); outline: none; font: 400 13.5px/1.7 "IBM Plex Mono", ui-monospace, Menlo, monospace; tab-size: 2; white-space: pre; overflow: auto; }
+  .write input:focus, .write textarea:focus { border-color: var(--accent); }
+  .err { color: var(--bad); font-size: 14px; overflow-wrap: anywhere; } .err:empty { display: none; }
+  details { border-top: 1px solid var(--line); padding-top: 12px; } summary { cursor: pointer; font-weight: 500; min-height: 32px; }
+  details pre { margin-top: 10px; font-size: 12.5px; line-height: 1.6; overflow-x: auto; padding-bottom: 8px; }
+  .foot { padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 6px 20px; }
+
+  /* the home: one program as its code and as what it makes; another standing on it; what's in use; and all of it */
+  body.home #list { display: none; }
+  /* with no list beside it, what's shown sits in the middle of the page, no wider than reads well */
+  body.home #main > * { width: 100%; max-width: 1180px; margin-inline: auto; }
+  body.home #main > .tabs, body.home #main > .doc { max-width: 1000px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .hero { display: grid; gap: 22px; }
+  .hero h1 { font-size: 44px; line-height: 1.1; max-width: 17em; }
+  .lede { font-size: 17px; color: var(--muted); max-width: 62ch; margin-top: 8px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 24px; align-items: stretch; }
+  .pair > div { flex: 1 1 380px; display: flex; flex-direction: column; gap: 10px; }
+  .cap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; } .cap b { font-weight: 600; } .cap span { color: var(--muted); }
+  textarea.own { flex: 1; min-height: 250px; resize: vertical; padding: 16px 18px; border: 1px solid var(--field); border-radius: 10px; background: var(--panel); outline: none; font: 400 13.5px/1.75 "IBM Plex Mono", ui-monospace, Menlo, monospace; tab-size: 2; white-space: pre; overflow: auto; }
+  textarea.own:focus { border-color: var(--accent); background: var(--card); }
+  .yours { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; background: var(--accent-soft); border-radius: 8px; font-size: 14px; }
+  .onto { display: flex; flex-wrap: wrap; gap: 18px 24px; align-items: flex-start; padding: 20px; background: var(--panel); border-radius: 12px; }
+  .onto > div { flex: 1 1 260px; } .onto > div:first-child { display: grid; gap: 8px; } .onto .code { background: var(--card); border: 1px solid var(--line); }
+  .onto .card { padding: 16px; }
+  .band { border-top: 1px solid var(--line); padding-top: 28px; display: grid; gap: 16px; }
+  .band > .cap h3 { font-family: var(--display); font-size: 24px; font-weight: 600; }
+  .cards { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+  .cards > div { flex: 1 1 280px; display: flex; flex-direction: column; gap: 10px; }
+  .cards .card { padding: 18px; max-height: 380px; overflow-y: auto; overscroll-behavior: contain; } .cards .scr canvas { width: 192px; }
+  .cards:empty::before { content: "Reading…"; color: var(--muted); font-size: 14px; }
+  .cards .ttl a { font-weight: 600; color: var(--ink); } .cards .ttl span { display: block; font-size: 13.5px; color: var(--muted); }
+  .whole { display: grid; gap: 14px; }
+  .famwrap { overflow-x: auto; padding: 2px; }
+  .wall { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 26px 38px; padding-bottom: 12px; border-bottom: 2px solid var(--line); }
+  .stack { display: flex; flex-direction: column-reverse; gap: 5px; max-width: 100%; } .layer { display: flex; flex-wrap: wrap; gap: 6px; } .layer.odd { margin-left: 24px; }
+  .log { display: inline-flex; align-items: center; gap: 9px; width: 176px; height: 38px; padding: 0 14px 0 8px; border-radius: 19px; background: var(--log); color: var(--ink); font-size: 13.5px; font-weight: 500; text-decoration: none; white-space: nowrap; }
+  .log i { flex: none; width: 20px; height: 20px; border-radius: 10px; border: 2px solid var(--ring); background: var(--card); } .log span { overflow: hidden; text-overflow: ellipsis; }
+  .log:hover { background: var(--line); } .loose .log { width: auto; }
+  .log.old { background: transparent; box-shadow: inset 0 0 0 1px var(--ring); color: var(--muted); }
+  .log.yours { background: transparent; border: 1.5px dashed var(--accent); color: var(--accent); } .log.yours i { border-color: var(--accent); background: transparent; }
+  .wall.pick .log { opacity: .4; } .wall.pick .log.me, .wall.pick .log.rel { opacity: 1; } .wall.pick .log.rel { box-shadow: inset 0 0 0 2px var(--accent); }
+  .loose { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  /* with room for both: the list and the program each scroll on their own */
+  @media (min-width: 721px) {
+    body { height: 100vh; }
+    .cols { min-height: 0; flex-wrap: nowrap; }
+    #list { flex: 0 0 300px; overflow-y: auto; overscroll-behavior: contain; }
+    #main { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
+  }
+  /* learning it: the guide, the language, how it works */
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+  .tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 8px; color: var(--ink); text-decoration: none; font-weight: 500; }
+  .tabs a:hover { background: var(--soft); } .tabs a[aria-current] { background: var(--panel); font-weight: 600; }
+  .doc { display: grid; gap: 36px; max-width: 1000px; }
+  .step { display: grid; gap: 12px; } .step > p { max-width: 70ch; }
+  .step h2 { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-size: 23px; color: var(--ink); }
+  .step h2 span { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); font-size: 14px; }
+  .eg textarea.own { flex: none; min-height: 0; } .eg .card { padding: 18px; } .eg .scr canvas { width: 192px; }
+  .words { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; } .words dt code { font-weight: 600; font-size: 13.5px; } .words dd { margin: 0; color: var(--muted); }
+  .limits dt { font-weight: 500; }
+  .lib { display: grid; gap: 14px; } .lib section { display: grid; gap: 6px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  .lib .cap b a { color: var(--ink); font-size: 17px; } .lib .by { margin: 0; } .lib .useline { font-weight: 600; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+  .lib .gives { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13.5px; } .lib .gives code { overflow-wrap: anywhere; }
+  pre.code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 720px) { .words { grid-template-columns: 1fr; gap: 0; } .words dd { margin-bottom: 10px; } }
+  /* where the lead's code and what it makes no longer fit side by side, what it makes comes first */
+  @media (max-width: 860px) { .pair:not(.eg) > div:last-child { order: -1; } textarea.own { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 330px; } }
+  /* a phone: the list, or one program, never both */
+  @media (max-width: 720px) {
+    body.one #list { display: none; } body:not(.one) #main { display: none; }
+    .back { display: inline-flex; }
+    .top .find { order: 3; flex-basis: 100%; max-width: none; } .top .long { display: none; } .top .right { gap: 14px; }
+    h1 { font-size: 26px; } .card { padding: 16px; } .hero h1 { font-size: 31px; } .lede { font-size: 16px; } .onto { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="name" href="#"><svg viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0B5D4F"/><rect x="10" y="12.5" width="36" height="11" rx="5.5" fill="#F4EFE3"/><rect x="18" y="26.5" width="36" height="11" rx="5.5" fill="#F4EFE3"/><rect x="10" y="40.5" width="36" height="11" rx="5.5" fill="#F4EFE3"/></svg>Laft</a>
+  <input class="find" id="find" type="search" aria-label="Search every program" placeholder="Search titles, writers and code" spellcheck="false" autocomplete="off" autocapitalize="off">
+  <div class="right"><a href="#guide">Guide</a><a href="desk.html">512<span class="long">, the console</span></a><a class="btn solid" href="#new">New program</a></div>
+</header>
+<div class="cols">
+  <nav id="list" aria-label="Every program"></nav>
+  <main id="main"></main>
+</div>
+<footer class="foot" hidden><span id="where"></span></footer>
+<script type="module" src="front.js"></script>
+</body>
+</html>

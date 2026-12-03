@@ -1,0 +1,6 @@
+n=32 a=arr(n*n,0)for(i=0;i<n*n;i++)a[i]=rnd(1)<.3
+f(){if(btnp(4))for(i=0;i<n*n;i++)a[i]=rnd(1)<.3
+if(t()%3<1){b=arr(n*n,0)for(y=0;y<n;y++)for(x=0;x<n;x++){c=0
+for(j=-1;j<2;j++)for(i=-1;i<2;i++)c+=a[(y+j+n)%n*n+(x+i+n)%n]
+c-=a[y*n+x]b[y*n+x]=c==3||c==2&&a[y*n+x]}a=b}
+cls(1)for(i=0;i<n*n;i++)if(a[i])rect(i%n*4,flr(i/n)*4,3,3,11)}

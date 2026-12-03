@@ -1,0 +1,8 @@
+{
+  "name": "laft",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs", "machine": "node build.mjs --machine", "test": "node --experimental-strip-types --no-warnings test/lang.test.ts && node --experimental-strip-types --no-warnings test/read.test.ts && node test/net.mjs" },
+  "dependencies": { "@noble/curves": "1.9.1", "@noble/hashes": "1.8.0" },
+  "devDependencies": { "esbuild": "0.25.10", "typescript": "5.9.3" }
+}

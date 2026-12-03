@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>512</title>
+<meta name="description" content="A computer everyone shares. Its programs are the same for everyone who opens it, and nothing runs them but the machines of the people looking.">
+<meta name="theme-color" content="#ebe3cf">
+<link rel="icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+/*CONSOLE-CSS*/
+  /*
+    THE DESK. A computer everyone shares, shown as one, and kept plain: a quiet dark desk, a column of
+    icons drawn on one grid (sixteen dots square, four to one), cream windows, and one typeface for
+    reading. The only things in big pixels are the programs' own screens, at a whole number of dots.
+  */
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: radial-gradient(1500px 900px at 50% -10%, #262036, var(--desk) 72%); }
+  .menubar { position: fixed; inset: 0 0 auto 0; z-index: 9000; height: calc(40px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px)); display: flex; align-items: center; gap: 2px; background: var(--plastic); color: var(--ink); border-bottom: 2px solid #0b0910; font: 500 13px "IBM Plex Mono", monospace; }
+  .menubar .logo { font: 400 21px/1 "Silkscreen", monospace; letter-spacing: 1px; padding: 4px 12px 4px 0; color: var(--ink); } .menubar .logo b { color: var(--coral); font-weight: 400; }
+  .menubar .mi { padding: 6px 10px; border-radius: 6px; color: var(--ink); } .menubar .mi:hover { background: #221c2e1a; }
+  .menubar .clock { margin-left: auto; display: flex; align-items: center; gap: 8px; color: #40384f; white-space: nowrap; }
+  .menubar .dot { background: #a59fb5; } .menubar .dot.on { background: var(--teal); box-shadow: none; }
+  .desk { position: fixed; inset: calc(40px + env(safe-area-inset-top, 0px)) 0 0 0; overflow: hidden; }
+  .icons { position: absolute; top: 18px; bottom: max(14px, env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 6px 4px; }
+  .icons.left { left: max(12px, env(safe-area-inset-left, 0px)); }
+  .icons.right { right: max(12px, env(safe-area-inset-right, 0px)); flex-wrap: wrap-reverse; }
+  .icons .last { margin-top: auto; }
+  .icon { width: 104px; padding: 8px 4px 6px; display: flex; flex-direction: column; align-items: center; gap: 8px; border-radius: 10px; color: #ece8f4; font: 500 12.5px/1.25 "IBM Plex Mono", monospace; text-align: center; }
+  .icon canvas { width: 64px; height: 64px; image-rendering: pixelated; display: block; }
+  .icon.tile canvas { background: #0a0811; border-radius: 14px; box-shadow: 0 0 0 2px #ffffff24; }
+  .icon:hover, .icon:focus-visible { background: #ffffff14; }
+  .icon.tile:hover canvas { box-shadow: 0 0 0 2px #ffffff66; }
+
+  /* windows */
+  .win { position: absolute; display: flex; flex-direction: column; max-width: calc(100% - 12px); max-height: calc(100% - 12px); background: #efe7d3; color: var(--ink); border-radius: 12px; box-shadow: 0 0 0 2px #0b0910, 0 18px 48px #000a; }
+  .win[hidden] { display: none; }
+  .win .bar { display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 14px; border-bottom: 1px solid #221c2e1f; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; font: 600 13.5px "IBM Plex Mono", monospace; color: #9a92a6; flex: none; }
+  .win .bar .t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .win.front .bar { color: var(--ink); }
+  .win .bar .x { flex: none; width: 28px; height: 28px; border-radius: 8px; color: var(--ink); font: 500 19px/1 "IBM Plex Mono", monospace; } .win .bar .x:hover { background: #221c2e1f; }
+  .win .body { padding: 12px 14px 14px; overflow: auto; overscroll-behavior: contain; font-size: 14px; line-height: 1.55; }
+  .win .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .win .status:empty { display: none; }
+  /* a program's window: its screen at a whole number of dots */
+  .prog { width: 384px; max-width: 100%; }
+  .prog .scr { position: relative; aspect-ratio: 1; width: 100%; background: #07060c; border-radius: 8px; overflow: hidden; }
+  .prog .scr canvas { width: 100%; height: 100%; display: block; }
+  .prog .typeline { box-shadow: none; border-radius: 8px; }
+  .prog .face { margin-top: 12px; } .prog.words .face { margin-top: 0; }
+  .prog.words .scr, .prog.words .keys, .prog.words .minipad, .prog.words .typeline { display: none; }
+  .prog .keys { margin-top: 8px; font-size: 12.5px; color: #6f6480; text-align: left; }
+  .minipad { display: none; justify-content: space-between; align-items: center; margin-top: 10px; }
+  .mp-arrows, .mp-ab { display: flex; gap: 6px; }
+  .minipad button { width: 46px; height: 42px; border-radius: 9px; background: #2a2433; color: #c9c3d6; font-size: 13px; touch-action: none; }
+  .mp-ab button { width: 52px; border-radius: 21px; background: var(--coral); color: #fff; font: 600 14px "IBM Plex Mono", monospace; }
+  .minipad button:active, .minipad button.on { filter: brightness(1.35); }
+  @media (pointer: coarse) { .minipad { display: flex; } .prog .keys { display: none; } }
+  .prog .sharedbox { border-top: 0; padding-top: 0; margin-top: 12px; color: var(--ink); align-items: center; }
+  .prog .sealbox canvas { border-radius: 8px; }
+  /* the console, as a window */
+  #win-console { width: 548px; }
+  #win-console .body { padding: 12px 12px 16px; }
+  #win-console .grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  #win-console .console { position: static; box-shadow: 0 0 0 2px #0b0910; }
+  #win-console .grid > div:last-child { background: var(--desk); color: #ece8f4; border-radius: 12px; padding: 8px 14px 16px; }
+  /* small windows of words */
+  .note { width: 400px; max-width: 100%; } .note p + p { margin-top: 10px; }
+  .note h3 { font: 600 16px "IBM Plex Mono", monospace; margin-bottom: 8px; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 4px 0 14px; padding: 10px 12px; background: #221c2e0f; border-radius: 8px; }
+  .facts dt { color: #6f6480; } .facts dd { margin: 0; font-weight: 600; }
+  .list { width: 400px; max-width: 100%; display: grid; gap: 2px; }
+  .list button { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; text-align: left; padding: 6px 8px; border-radius: 8px; }
+  .list button:hover { background: #221c2e14; }
+  .list canvas { width: 32px; height: 32px; image-rendering: pixelated; border-radius: 7px; background: #0a0811; }
+  .list small { color: #6f6480; }
+
+  /* all code: every program there is on the left, laid out by what stands on what; the one being read on the right */
+  .win.wide { width: max(780px, min(1120px, calc(100vw - 300px))); }
+  .win.wide .body { padding: 0; overflow: hidden; }
+  .all { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); height: min(660px, calc(100vh - 104px)); --tile: 64px; --cw: 96px; }
+  .all .map { background: var(--desk); color: #ece8f4; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 12px 14px 18px; border-radius: 0 0 0 10px; }
+  .all .seek { display: block; width: 100%; background: #ffffff0d; color: #ece8f4; border: 1px solid #ffffff24; border-radius: 8px; padding: 8px 12px; outline: none; font: 13.5px "IBM Plex Mono", monospace; }
+  .all .seek:focus { border-color: var(--teal); } .all .seek::placeholder { color: #8a8296; }
+  .all .count { color: #a59fb5; font-size: 12.5px; line-height: 1.45; margin: 8px 2px 4px; }
+  .all .famwrap { overflow-x: auto; margin-top: 14px; padding: 4px 2px 6px; }
+  .all .famwrap + .famwrap { border-top: 1px solid #ffffff14; padding-top: 16px; }
+  .all .fam { position: relative; }
+  .all .fam svg { position: absolute; inset: 0; pointer-events: none; }
+  .all svg path { fill: none; stroke: #ece8f4; stroke-width: 1.5; stroke-opacity: .5; }
+  .all svg path.see { stroke-dasharray: 6 4; }
+  .all svg path.from { stroke-dasharray: 0.1 5; stroke-linecap: round; stroke-width: 2.2; }
+  .all svg path.on { stroke-opacity: 1; stroke: var(--gold); }
+  .all svg path.off { stroke-opacity: .16; }
+  .all .node { width: var(--cw); padding: 4px 2px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #ece8f4; font: 500 12px/1.25 "IBM Plex Mono", monospace; text-align: center; }
+  .all .fam .node { position: absolute; }
+  .all .node.old { opacity: .5; }
+  .all .newer { margin: 8px 0 2px; font-weight: 600; }
+  .all .node canvas { width: var(--tile); height: var(--tile); display: block; border-radius: 12px; background: #0a0811; box-shadow: 0 0 0 2px #ffffff24; }
+  .all .node span { max-width: 100%; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .all .node:hover canvas, .all .node:focus-visible canvas { box-shadow: 0 0 0 2px #ffffff80; }
+  .all .node.near canvas { box-shadow: 0 0 0 2px #f7d84a99; }
+  .all .node.sel canvas { box-shadow: 0 0 0 3px var(--gold); }
+  .all .node.out { opacity: .22; }
+  .all .label { margin: 20px 2px 8px; color: #a59fb5; font-size: 12.5px; }
+  .all .loose { display: grid; grid-template-columns: repeat(auto-fill, var(--cw)); gap: 10px 6px; margin-top: 12px; }
+  .all .label + .loose { margin-top: 0; }
+  .all .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 22px 2px 0; color: #a59fb5; font-size: 12px; } .all .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .all .read { display: flex; flex-direction: column; min-height: 0; }
+  .all .page { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px 16px 18px; font-size: 13.5px; line-height: 1.55; }
+  .all .page h3 { font: 600 17px "IBM Plex Mono", monospace; margin-bottom: 4px; } .all .page p + p { margin-top: 10px; }
+  .all .nav { display: flex; gap: 14px; } .all .nav button { color: #6f6480; font-size: 12.5px; padding: 0 0 8px; } .all .nav button:hover { color: var(--ink); } .all .tomap { display: none; }
+  .all .by { color: #6f6480; margin-bottom: 10px; }
+  .all .rel { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0 0 12px; } .all .rel dt { color: #6f6480; } .all .rel dd { margin: 0; }
+  .all .door { color: #b3262f; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
+  .all .running { float: right; width: 128px; height: 128px; margin: 0 0 12px 16px; border-radius: 8px; background: #07060c; image-rendering: pixelated; box-shadow: 0 0 0 2px #0b0910; }
+  .all .asit { clear: both; margin: 0 0 12px; padding: 14px 16px; background: #fffdf6; border: 1px solid #221c2e1f; border-radius: 8px; }
+  .all .page.words .running { display: none; }
+  .all .code { clear: both; margin: 0; padding: 10px 12px; background: #fbf6e9; border: 1px solid #221c2e1f; border-radius: 8px; font: 400 12px/1.65 "IBM Plex Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+  .all .code .ln { padding-left: 2ch; text-indent: -2ch; min-height: 1.65em; }
+  .all .code .note { color: #8a8194; font-style: italic; } .all .code .str { color: #1c7468; } .all .code .word { font-weight: 600; } .all .code .machine { color: #6a6080; }
+  .all .code .own { cursor: pointer; border-radius: 3px; } .all .code .own:hover { background: #221c2e1a; }
+  .all .code .lit { background: var(--gold); box-shadow: 0 0 0 2px var(--gold); border-radius: 2px; }
+  .all .onit { margin-top: 16px; padding: 10px 12px; background: #221c2e0f; border-radius: 8px; } .all .onit p + p { margin-top: 6px; }
+  .all .onit code, .all .strip code { font-weight: 600; } .all .useline { user-select: all; -webkit-user-select: all; }
+  .all .onit .copy { padding: 2px 10px; font-size: 12px; margin-left: 6px; }
+  .all .strip { flex: none; padding: 9px 16px 10px; background: #f7e7a0; border-top: 1px solid #221c2e24; border-radius: 0 0 10px 0; font-size: 13px; line-height: 1.5; }
+
+  /* a phone: the desk is a home screen, and a window is the whole screen */
+  @media (max-width: 720px) {
+    .desk { overflow: auto; padding: 14px max(8px, env(safe-area-inset-right, 0px)) max(18px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); }
+    .icons, .icons.left, .icons.right { position: static; display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px 2px; justify-items: center; }
+    .icons.right { margin-top: 8px; } .icons .last { margin-top: 0; }
+    .icon { width: 100%; max-width: 104px; }
+    .win, #win-console { position: fixed; inset: calc(40px + env(safe-area-inset-top, 0px)) 0 0 0 !important; width: auto !important; max-width: none; max-height: none; border-radius: 0; box-shadow: none; }
+    .win .bar { cursor: default; padding-top: 9px; padding-bottom: 9px; }
+    .win .body { padding-bottom: max(18px, env(safe-area-inset-bottom, 0px)); }
+    .prog, .note, .list { width: auto; max-width: 440px; margin: 0 auto; }
+    .menubar .mi { display: none; }
+    .win.wide .body { overflow: auto; }
+    .all { display: block; height: auto; min-height: 100%; --tile: 48px; --cw: 76px; }
+    .all .map { min-height: calc(100vh - 86px); overflow: visible; border-radius: 0; padding-bottom: max(22px, env(safe-area-inset-bottom, 0px)); }
+    .all .read { display: none; min-height: calc(100vh - 86px); } .all .page { overflow: visible; } .all .tomap { display: block; }
+    .all.reading .map { display: none; } .all.reading .read { display: flex; } .all .running { width: 96px; height: 96px; }
+    .all .node { font-size: 11.5px; }
+    .all .strip { position: sticky; bottom: 0; border-radius: 0; padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+  }
+</style>
+</head>
+<body data-desk="1">
+<div class="menubar">
+  <button class="logo" id="mLogo" aria-label="This computer">5<b>1</b>2</button>
+  <a class="mi" href="index.html" style="text-decoration: none">Laft</a>
+  <button class="mi" id="mAbout">This computer</button>
+  <button class="mi" id="mAll">All code</button>
+  <button class="mi" id="mNew">New program</button>
+  <div class="clock"><span class="dot" id="deskDot"></span><span id="deskClock">…</span></div>
+</div>
+<div class="desk" id="desk">
+  <div class="icons left" id="iconsLeft"></div>
+  <div class="icons right" id="iconsRight"></div>
+  <section class="win" id="win-console" hidden>
+    <div class="bar"><span class="t">512</span><button class="x" aria-label="close">×</button></div>
+    <div class="body">
+<!--CONSOLE-->
+    </div>
+  </section>
+</div>
+<script type="module" src="desk.js"></script>
+</body>
+</html>

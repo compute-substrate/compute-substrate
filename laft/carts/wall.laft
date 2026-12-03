@@ -1,0 +1,12 @@
+n=32 p=arr(n*n,1)
+for(i=0;i<n*n;i++){y=flr(i/n)x=i%n
+p[i]=y>23?3:[1,1,2,2,13,14,15,9][flr(y/3)]
+if((x-22)*(x-22)+(y-17)*(y-17)<30&&y<24)p[i]=10}
+x=16 y=12 c=7
+m(x,y,c){x=flr(x)y=flr(y)if(x>=0&&x<n&&y>=0&&y<n)p[y*n+x]=c&15}
+f(){d=btn(0)+btn(1)+btn(2)+btn(3)?d+1:0
+if(d==1||d>9&&d%2<1){x=(x+btn(1)-btn(0)+n)%n y=(y+btn(3)-btn(2)+n)%n}
+if(btnp(5))c=(c+1)%16
+for(i=0;i<n*n;i++)rect(i%n*4,flr(i/n)*4,4,4,p[i])
+if(t()%16<10){rect(x*4,y*4,4,4,c)box(x*4-1,y*4-1,6,6,7)}
+if(btnp(4))send(x,y,c)}

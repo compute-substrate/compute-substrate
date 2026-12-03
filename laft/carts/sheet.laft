@@ -1,0 +1,9 @@
+// a sign-up sheet: one name against each day, and a clean sheet every week
+d=["Monday","Tuesday","Wednesday","Thursday","Friday"]
+p=arr(5,0) k=0
+m(i,j){j=flr(blk()/5040)if(j!=k){k=j p=arr(5,0)}
+i=flr(i)if(i>=0&&i<5&&!p[i])p[i]=who()}
+f(i,q){head("Who opens the shop this week")
+for(i=0;i<5;i++){q=flr(blk()/5040)==k?p[i]:0
+row(d[i],q?name(q):"nobody yet")
+if(!q&&button("Take "+d[i]))send(i)}}

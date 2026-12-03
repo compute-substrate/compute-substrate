@@ -1,0 +1,11 @@
+s=[[8,8]]d=0 e=[1,0,-1,0]q=[0,1,0,-1]a=[4,4]g=0
+f(){for(i=0;i<4;i++)if(btnp(i)){j=[2,0,3,1][i]if((j+2)%4!=d)d=j}
+if(t()%4<1){x=(s[0][0]+e[d]+16)%16 y=(s[0][1]+q[d]+16)%16
+for(i=1;i<len(s);i++)if(s[i][0]==x&&s[i][1]==y){over()beep(20,20)}
+b=[[x,y]]k=x==a[0]&&y==a[1]
+if(k){g+=1 score(g)a=[flr(rnd(16)),flr(rnd(16))]beep(60,3)}
+for(i=0;i<len(s)-!k;i++)b[i+1]=s[i]
+s=b}
+cls(1)rect(a[0]*8+2,a[1]*8+2,4,4,8)
+for(i=0;i<len(s);i++)rect(s[i][0]*8,s[i][1]*8,7,7,i?11:10)
+text(g,3,3,7)}

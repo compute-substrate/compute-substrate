@@ -1,0 +1,8 @@
+// notes: anyone can add a line. The last 200 are kept
+l=[] w=[]
+m(s){if(len(s)){l[len(l)]=s w[len(w)]=who()
+if(len(l)>200){del(l,0)del(w,0)}}}
+f(i,s){head("Notes")
+for(i=0;i<len(l);i++)row(l[i],name(w[i]))
+s=field("Add a line")
+if(button("Add")&&len(s))send(s)}

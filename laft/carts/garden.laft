@@ -1,0 +1,19 @@
+n=32 a=arr(n*n,0)g=64
+for(i=0;i<150;i++)a[flr(rnd(n*n))]=[8,9,10,11,12,13,14,15,7,6,3][flr(rnd(11))]
+x=16 y=16
+m(x,y,k,j){x=flr(x)y=flr(y)k=[8,9,10,11,12,13,14,15,7,6,3][who()%11]
+for(j=0;j<5;j++)a[((y+[0,0,1,1,2][j])%n+n)%n*n+((x+[1,2,0,1,1][j])%n+n)%n]=k
+g=64}
+b(p,q,i,j,c,k,v,s){if(g<1)return
+g-=1 s=arr(n*n,0)
+for(q=0;q<n;q++)for(p=0;p<n;p++){c=0
+for(j=-1;j<2;j++)for(i=-1;i<2;i++){v=a[(q+j+n)%n*n+(p+i+n)%n]if(v){c+=1 k=v}}
+v=a[q*n+p]
+if(v){if(c==3||c==4)s[q*n+p]=v}else if(c==3)s[q*n+p]=k}
+a=s}
+f(){d=btn(0)+btn(1)+btn(2)+btn(3)?d+1:0
+if(d==1||d>9&&d%2<1){x=(x+btn(1)-btn(0)+n)%n y=(y+btn(3)-btn(2)+n)%n}
+cls(0)for(i=0;i<n*n;i++)if(a[i])rect(i%n*4,flr(i/n)*4,3,3,a[i])
+if(t()%16<10)box(x*4-1,y*4-1,5,5,7)
+rect(0,127,g*2,1,5)
+if(btnp(4))send(x,y)}

@@ -1,0 +1,10 @@
+// a show of hands: one each, and you can change yours
+o=["Tea","Coffee","Neither"] v=[] w=[]
+m(i,k){i=flr(i)if(i<0||i>2)return
+for(k=0;k<len(w);k++)if(w[k]==who()){v[k]=i return}
+if(len(w)<5000){w[len(w)]=who() v[len(v)]=i}}
+f(i,k,n){head("Tea or coffee?")
+for(i=0;i<3;i++){n=0
+for(k=0;k<len(v);k++)n+=v[k]==i
+row(o[i],n)if(button("Choose "+o[i]))send(i)}
+say(len(w),"so far")}

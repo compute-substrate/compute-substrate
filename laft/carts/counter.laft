@@ -1,0 +1,8 @@
+n=0 w=7
+m(){n+=1 w=[8,9,10,11,12,14,15][who()%7]}
+f(){cls(1)s=""+n k=len(s)*4-1
+text(s,0,0,7)
+for(y=0;y<5;y++)for(x=0;x<k;x++)if(pget(x,y)==7)rect(64-k*4+x*8,44+y*8,8,8,w)
+rect(0,0,k,5,1)
+if(t()%40<28)text("A: ONE MORE",42,112,6)
+if(btnp(4))send()}

@@ -1,0 +1,8 @@
+x=52 a=64 b=100 u=1.2 v=-1.7 k=arr(40,1)g=0
+f(){cls(1)if(btn(0))x-=3 if(btn(1))x+=3 x=mid(0,x,104)
+a+=u b+=v if(a<2||a>125)u=-u if(b<2)v=-v
+if(b>117&&b<122&&a>x-2&&a<x+26){v=-abs(v)u=(a-x-12)/7 beep(50,2)}
+if(b>130)over()
+for(i=0;i<40;i++)if(k[i]){c=i%8*16 w=flr(i/8)*7+12 rect(c+1,w,14,5,8+flr(i/8))
+if(a>c&&a<c+16&&b>w&&b<w+6){k[i]=0 v=-v g+=1 score(g)beep(70+i,2)if(g>39)over()}}
+rect(x,119,24,3,7)circ(a,b,2,10)text(g,3,3,6)}

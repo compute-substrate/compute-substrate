@@ -1,0 +1,12 @@
+x=64 y=64 a=0 u=0 w=0 r=[] s=[] g=0
+n(p,q,z){r[len(r)]=[p,q,rnd(2)-1,rnd(2)-1,z]}
+f(){cls(0)if(btn(0))a+=.02 if(btn(1))a-=.02
+if(btn(2)){u+=cos(a)*.08 w-=sin(a)*.08}
+x=(x+u+128)%128 y=(y+w+128)%128 u*=.99 w*=.99
+if(btnp(4)){s[len(s)]=[x,y,cos(a)*3,-sin(a)*3,40]beep(90,1)}
+if(!len(r))for(i=0;i<5;i++)n(rnd(128),0,8)
+for(i=len(s)-1;i>=0;i--){b=s[i]b[0]+=b[2]b[1]+=b[3]b[4]-=1 pset(b[0],b[1],7)if(b[4]<0)del(s,i)}
+for(i=len(r)-1;i>=0;i--){o=r[i]o[0]=(o[0]+o[2]+128)%128 o[1]=(o[1]+o[3]+128)%128 ring(o[0],o[1],o[4],6)
+if(abs(o[0]-x)+abs(o[1]-y)<o[4])over()
+for(j=len(s)-1;j>=0;j--)if(abs(s[j][0]-o[0])+abs(s[j][1]-o[1])<o[4]+1){del(s,j)del(r,i)g+=1 score(g)beep(40,4)if(o[4]>3){n(o[0],o[1],o[4]/2)n(o[0],o[1],o[4]/2)}break}}
+line(x+cos(a)*5,y-sin(a)*5,x-cos(a+.4)*4,y+sin(a+.4)*4,10)line(x+cos(a)*5,y-sin(a)*5,x-cos(a-.4)*4,y+sin(a-.4)*4,10)text(g,3,3,7)}
