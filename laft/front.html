@@ -58,6 +58,17 @@
   .card { border: 1px solid var(--line); border-radius: 10px; padding: 20px; background: var(--card); display: flex; flex-direction: column; gap: 14px; }
   .scr { align-self: flex-start; background: #07060c; border-radius: 8px; overflow: hidden; line-height: 0; max-width: 100%; }
   .scr canvas { width: 256px; max-width: 100%; aspect-ratio: 1; display: block; image-rendering: pixelated; }
+  /* a picture that's in your hands: its keys, or its buttons where there's no keyboard */
+  .scr:focus { outline: none; } .scr.can { cursor: pointer; } .scr.hot { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+  .playrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 46px; }
+  .playrow .keys { font-size: 13.5px; color: var(--muted); }
+  .pad { flex: 1 1 100%; max-width: 384px; display: none; justify-content: space-between; gap: 10px; }
+  .pad div { flex: 4 1 0; min-width: 0; display: flex; gap: 4px; } .pad div:last-child { flex: 2 1 0; gap: 6px; justify-content: flex-end; }
+  .pad button { flex: 1 1 0; min-width: 0; max-width: 46px; height: 46px; border-radius: 9px; background: var(--soft); border: 1px solid var(--line); color: var(--ink); font-size: 13px; font-weight: 600; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .pad div:last-child button { border-radius: 23px; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-size: 14px; }
+  .pad button.on { filter: brightness(.86); }
+  @media (any-pointer: coarse) { .pad { display: flex; } }
+  @media (hover: none) and (pointer: coarse) { .playrow .keys { display: none; } }
   .note, .standing, .status { font-size: 13.5px; color: var(--muted); }
   .status:empty { display: none; } .status.ok { color: var(--accent); }
   .standing { display: flex; gap: 10px; align-items: center; } .standing canvas { width: 30px; height: 30px; flex: none; image-rendering: pixelated; border-radius: 6px; background: #07060c; } .standing b { font-weight: 600; color: var(--ink); }

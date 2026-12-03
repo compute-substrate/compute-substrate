@@ -190,7 +190,7 @@ None of it can go stale. The tests run every piece of code on these pages and ch
 
 `#all` is the list with the picture beside it; a program's own address (`#<the start of its id>`) opens it:
 
-- **Its face, to use.** A program with a plain face is used right there: its rows, its fields, its buttons, and the Send bar when it asks to send. One with a picture is shown running (a shared program as it stands, a game playing itself), with a door into 512, where pictures are played with buttons (`desk.html#<the start of its id>` opens it).
+- **Its face, to use.** A program with a plain face is used right there: its rows, its fields, its buttons, and the Send bar when it asks to send. One with a picture is shown running (a shared program as it stands, a game playing itself), and if it takes the six buttons it has *Play* under it: the keys on a computer (arrows, Z and X), buttons to press on a phone. A game then starts afresh in your hands and holds still until your first press. The keys are the program's only while it's in your hands: a press anywhere else, or Escape, gives them back to the page, and a game stops where it is until you carry on. A game with a score has a door into 512, where scores are kept (`desk.html#<the start of its id>` opens it there). Lists show pictures running and can't be played; the place to write one and the guide's examples can.
 - **Its code, to read.** Every name leads where it leads, as in All code: a name from another program is a door to it, and one of the program's own lights up wherever it's used, with a line saying who else uses it.
 - **What it builds on, and what builds on it**, each a door.
 - **The line that brings it into a program of your own**, with what the line gives; and *Remix*, and *Start a program from it*.
@@ -206,9 +206,11 @@ Any program can be put on any web page with one line. Its page on the front give
 <iframe src="https://<this site>/embed.html#<the start of its id>" title="…" style="width:100%;max-width:520px;height:420px;border:0"></iframe>
 ```
 
+A program with a picture gets a frame that keeps its shape instead (`width:100%;max-width:440px;aspect-ratio:2/3;max-height:600px`): the screen fills its width, up to three times its size, with room under it for the buttons.
+
 `embed.html` (`src/embed.ts`) shows that one program and nothing else: its face, what it asks to send, how it stands, and a line saying where it lives. It's worked out on the visitor's machine as it is anywhere, so the page it sits in hosts nothing, and the program there is the same as when its writer posted it.
 
-- **It can be used there**, not only looked at: a visitor presses, types and sends as on the front. A program whose face is a picture is shown running; it's played in 512.
+- **It can be used there**, not only looked at: a visitor presses, types and sends as on the front. A picture that takes the buttons is played there too, with the keys or with buttons on a phone, and a press on the page around it gives that page its keys back. Playing is free, like all reading. Nothing is kept of a game played there: scores are 512's.
 - **Who the visitor is** is kept by their browser for this site, and some browsers keep that apart for each site a frame sits in, so one person may be someone else on another site.
 - **How tall it is**: the frame is as tall as its `height` says and scrolls inside. A page that wants to fit it can listen: the frame posts `{ laft: "size", height }` to its parent whenever its height changes.
 - **What it leans on.** The program is on the network for good, but the ten files that show it are served by whichever copy of this site the line names. Anyone can serve their own copy (it's all static: `out/`) and name that instead; then nothing leans on anyone else's site.

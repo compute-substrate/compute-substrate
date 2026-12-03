@@ -1,5 +1,6 @@
-// One program, on somebody else's page. This is the whole of what's shown there: the program's face,
-// what it asks to send, how it stands, and one line saying where it lives. It's worked out on the
+// One program, on somebody else's page. This is the whole of what's shown there: the program's face
+// (a picture that takes the buttons can be played there), what it asks to send, how it stands, and one
+// line saying where it lives. It's worked out on the
 // visitor's machine like anywhere else, so the site it sits in hosts nothing and can break nothing:
 // the program is the same there as it was when its writer posted it.
 // The address says which: embed.html#<the start of its id>.
@@ -17,7 +18,7 @@ else {
   document.title = `${cart.title}, on Laft`;
   box.innerHTML = `<div class="card"></div><p class="standing"></p>`;
   foot.innerHTML = `<a href="index.html#${esc(short(cart.id))}" target="_blank" rel="noopener">${esc(cart.title)}, on Laft</a>`;
-  const stage = makeStage(box.querySelector<HTMLElement>(".card")!, box.querySelector<HTMLElement>(".standing"));
+  const stage = makeStage(box.querySelector<HTMLElement>(".card")!, box.querySelector<HTMLElement>(".standing"), { play: true });
   stage.run(cart);
   let last = performance.now(), acc = 0;
   const loop = (now: number) => { acc += Math.min(0.2, (now - last) / 1000); last = now; while (acc >= 1 / M.FPS) { acc -= 1 / M.FPS; stage.frame(); } requestAnimationFrame(loop); };

@@ -156,7 +156,9 @@ function showHome() {
 // every program: the list beside it, and all of it as one picture
 function showAll() { main.innerHTML = `<div class="band whole" style="border-top:0;padding-top:0"><div><h1>Every program</h1><p class="by">Each sits on what it builds on.</p></div>${wholeHtml()}</div>`; wireWall(); }
 // the line that puts a program on somebody else's page: this site's own address, and the program's id
-const embedLine = (c: Cart) => `<iframe src="${new URL("embed.html", location.href.split("#")[0]).href}#${short(c.id)}" title="${c.title.replace(/"/g, "")}, on Laft" style="width:100%;max-width:520px;height:420px;border:0"></iframe>`;
+// (words get a fixed height; a picture gets a frame that keeps its shape, with room under the screen for the buttons)
+const EMBED_WORDS = "width:100%;max-width:520px;height:420px;border:0", EMBED_PICTURE = "width:100%;max-width:440px;aspect-ratio:2/3;max-height:600px;border:0";
+const embedLine = (c: Cart, drawn = false) => `<iframe src="${new URL("embed.html", location.href.split("#")[0]).href}#${short(c.id)}" title="${c.title.replace(/"/g, "")}, on Laft" style="${drawn ? EMBED_PICTURE : EMBED_WORDS}"></iframe>`;
 function showProgram(c: Cart) {
   const o = read(c), rel = (label: string, cs: (Cart | null)[]) => { const l = cs.filter((x): x is Cart => !!x); return l.length ? `<dt>${label}</dt><dd>${l.map(door).join(", ")}</dd>` : ""; };
   // (its writer's newer version isn't one more remix; and what it stands on may have a newer version it could move to)
@@ -171,7 +173,7 @@ function showProgram(c: Cart) {
   main.innerHTML = `<a class="back" href="#all">Every program</a>
     <div><h1>${esc(c.title)}</h1><p class="by">${whose} ${c.bytes} bytes.</p>${newest ? `<p class="newer">Its writer has posted ${to(newest, "a newer version")}. This one stays as it is.</p>` : ""}${rels ? `<dl class="rel">${rels}</dl>` : ""}</div>
     <div class="split">
-      <section class="use"><div class="card"></div><p class="standing"></p><p class="note toplay" hidden><a href="desk.html#${esc(short(c.id))}">Play it in 512</a></p>
+      <section class="use"><div class="card"></div><p class="standing"></p>${!c.shared && !c.seeing && /\bscore\s*\(/.test(c.code) ? `<p class="note"><a href="desk.html#${esc(short(c.id))}">Its scores are in 512</a></p>` : ""}
         ${c.builtin ? `<div class="acts"><button class="btn puton" type="button">Put it on the network</button></div><p class="status putsay"></p>` : ""}</section>
       <section class="read"><div class="code">${codeHtml(o, id => !!byId(id))}</div><p class="nameline" hidden></p>
         <div class="acts"><button class="btn remix" type="button">Remix</button>${on ? `<button class="btn start" type="button">Start a program from it</button>` : ""}${c.you && !c.builtin && !c.pending && !newest ? `<button class="btn fix" type="button">Post a newer version</button>` : ""}</div>
@@ -182,7 +184,8 @@ function showProgram(c: Cart) {
           <p class="line"><code class="useline embedline">${esc(embedLine(c))}</code><button class="btn small copy2" type="button">Copy</button></p></div>` : ""}</section>
     </div>`;
   const q = <T extends HTMLElement = HTMLElement>(s: string) => main.querySelector(s) as T;
-  stage = makeStage(q(".card"), q(".standing"), { onKind: k => { q(".toplay").hidden = !k.drawn; } }); stage.run(c);
+  // (a picture needs more room on a page of your own than words do)
+  stage = makeStage(q(".card"), q(".standing"), { play: true, onKind: k => { const l = main.querySelector(".embedline"); if (l) l.textContent = embedLine(c, k.drawn); } }); stage.run(c);
   q(".remix").addEventListener("click", () => write({ title: `${c.title} remix`.slice(0, 24), code: c.code, parent: c.builtin ? null : c.id }));
   q(".fix")?.addEventListener("click", () => write({ title: c.title, code: c.code, parent: c.id }));       // (the same title, from the same writer: that's what makes it the newer version)
   q(".start")?.addEventListener("click", () => write({ title: "", parent: null, code: c.shared
@@ -238,7 +241,7 @@ function showWrite() {
     </div>`;
   const title = $<HTMLInputElement>("wTitle"), code = $<HTMLTextAreaElement>("wCode"), post = $<HTMLButtonElement>("wPost");
   title.value = d.title; code.value = d.code;
-  stage = makeStage(main.querySelector<HTMLElement>(".card")!, main.querySelector<HTMLElement>(".standing"));
+  stage = makeStage(main.querySelector<HTMLElement>(".card")!, main.querySelector<HTMLElement>(".standing"), { play: true });
   const measure = () => {
     d.title = title.value; d.code = code.value;
     const fix = !!parent && parent.you && M.cleanTitle(d.title) === parent.title;
@@ -267,7 +270,7 @@ function showWrite() {
 function learnHost(): LearnHost {
   const lib = library.find(l => l.title === LEAD), vote = lib ? onNet.filter(c => c.code === lib.code && !c.pending).sort((a, b) => a.height - b.height)[0] : undefined;
   return {
-    stage: card => makeStage(card, null), draft: code => draftOf("Yours", code, null), broken: code => brokenOf(code, "draft"),
+    stage: card => makeStage(card, null, { play: true }), draft: code => draftOf("Yours", code, null), broken: code => brokenOf(code, "draft"),
     write: code => write({ title: "", code, parent: null }), seen: vote ? { id: short(vote.id), title: vote.title } : null,
     library: mostStoodOn(list.filter(c => !c.builtin)).slice(0, 100).map(({ c, programs, writers }) => { const o = read(c), a = letter(c.title); return { href: short(c.id), title: c.title, who: c.who, writers, programs, old: ver.old(c), line: `${c.shared ? "see" : "use"} ${a}="${short(c.id)}"`,
       gives: c.shared ? [...o.held.slice(0, 8).map(v => `${a}.${v}`), `${a}.send()`] : o.fns.filter(f => !["f", "m", "b"].includes(f.name)).slice(0, 8).map(f => `${a}.${f.name}(${f.args.join(",")})`) }; }),

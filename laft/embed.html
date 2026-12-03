@@ -11,7 +11,10 @@
 /*FRONT-CSS*/
   /* one program on somebody else's page: nothing around it but a line saying where it lives */
   html, body { min-height: 0; } body { min-height: 0; padding: 12px; gap: 8px; }
-  #box { display: grid; gap: 8px; } .card { padding: 16px; }
+  #box { display: grid; gap: 8px; } .card { padding: 15px; }
+  /* a picture fills the frame it's given, up to three times its size; what it asks to send stays in sight */
+  .scr { align-self: stretch; max-width: 384px; } .scr canvas { width: 100%; }
+  .sendbar { position: sticky; bottom: 0; }
   #foot { font-size: 13px; } #foot a { color: var(--muted); }
 </style>
 </head>
