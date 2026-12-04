@@ -58,6 +58,40 @@ const SYNC_PROTOCOL: &str = SYNC_PROTO;
 // split is upstream's own 2 MiB consensus cap against its 1 MiB transport (docs/behaviour.md
 // "Transport cap and blocks above 1 MiB").
 const MAX_RR_MSG_BYTES: u64 = 1024 * 1024;
+
+/// A response's variant tag ahead of its fields (bincode's u32, as for a request).
+const RESPONSE_TAG_BYTES: u64 = 4;
+
+/// The largest response this node reads or writes. While no switch-on height is set it is
+/// MAX_RR_MSG_BYTES, as it has always been. A build that carries a switch-on height carries blocks
+/// of any size the rules allow from that height, so the limit follows the block limit; a block
+/// below the height stays under the old limit all the same (`block_bytes_allowed`), so that until
+/// the height every node, updated or not, reads and writes exactly the same blocks.
+fn rr_response_limit() -> u64 {
+    if crate::params::pq_activation_height() == u64::MAX {
+        MAX_RR_MSG_BYTES
+    } else {
+        crate::params::MAX_BLOCK_BYTES_PQ as u64 + 64 * 1024
+    }
+}
+
+/// The most bytes a block may have where it is received, stored or served, by its height (its own
+/// header index, or its parent's plus one). From H: the rules' limit. Before H, or at a height
+/// this node cannot tell: MAX_BLOCK_BYTES while no switch-on height is set, exactly as before; and
+/// in a build that carries one, what the old response limit let through, since the response limit
+/// itself no longer holds a block below the height back.
+fn block_bytes_allowed(db: &Stores, bh: &Hash32, block: &Block) -> usize {
+    let height = get_hidx(db, bh)
+        .ok()
+        .flatten()
+        .map(|hi| hi.height)
+        .or_else(|| get_hidx(db, &block.header.prev).ok().flatten().map(|p| p.height + 1));
+    match height {
+        Some(h) if crate::params::pq_active(h) => crate::params::MAX_BLOCK_BYTES_PQ,
+        _ if crate::params::pq_activation_height() == u64::MAX => MAX_BLOCK_BYTES,
+        _ => (MAX_RR_MSG_BYTES - RESPONSE_TAG_BYTES - 1) as usize,
+    }
+}
 /// `read_response`'s refusal of a response at or above MAX_RR_MSG_BYTES (upstream's text).
 const RESPONSE_TOO_LARGE: &str = "response too large";
 
@@ -195,6 +229,9 @@ const MIN_KNOWN_PEERS_KEPT: usize = 32;
 const MAX_NEW_PEERS_PER_RESPONSE: usize = 16;
 
 const MAX_PENDING_APPLY: usize = 512;
+/// Blocks waiting to be applied are also bounded in bytes: what 512 blocks could hold at the old
+/// response limit, so heavier blocks do not make the queue heavier than it could already be.
+const MAX_PENDING_APPLY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_PROVIDERS: usize = 50_000;
 const MAX_SEEN_BLOCKS: usize = 50_000;
 
@@ -459,6 +496,32 @@ fn prune_bad_providers(
     });
 }
 
+/// Keeps the blocks waiting to be applied within `budget` bytes, dropping those with the least
+/// work behind them first, as the count limit does. A dropped block is fetched again when wanted.
+fn trim_pending_apply_bytes(db: &Stores, pending_apply: &mut HashMap<Hash32, Block>, budget: u64) {
+    let c = crate::codec::consensus_bincode();
+    let mut sized: Vec<(Hash32, u128, u64)> = pending_apply
+        .iter()
+        .map(|(h, b)| {
+            let work = get_hidx(db, h).ok().flatten().map(|hi| hi.chainwork).unwrap_or(0);
+            (*h, work, c.serialized_size(b).unwrap_or(u64::MAX))
+        })
+        .collect();
+    let total: u64 = sized.iter().fold(0u64, |a, x| a.saturating_add(x.2));
+    if total <= budget {
+        return;
+    }
+    sized.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut used = 0u64;
+    for (h, _work, bytes) in sized {
+        if used.saturating_add(bytes) > budget {
+            pending_apply.remove(&h);
+        } else {
+            used += bytes;
+        }
+    }
+}
+
 fn prune_ephemeral_sync_state(
     db: &Stores,
     pending_apply: &mut HashMap<Hash32, Block>,
@@ -487,6 +550,8 @@ fn prune_ephemeral_sync_state(
         let keep_set: HashSet<Hash32> = keep.into_iter().map(|x| x.0).collect();
         pending_apply.retain(|h, _| keep_set.contains(h));
     }
+
+    trim_pending_apply_bytes(db, pending_apply, MAX_PENDING_APPLY_BYTES);
 
     providers.retain(|h, _| {
         get_hidx(db, h)
@@ -1775,6 +1840,17 @@ const SERVE_PERMITS: usize = 1;
 /// handler.rs:113-116, :164-166; futures-bounded 0.3.0 futures_map.rs:62-69).
 const RR_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// The timeout in use. A build that carries a switch-on height may be asked for a block of 8 MiB,
+/// which a slow link does not finish in 15 s, so it allows a minute: about 1.1 Mbit/s for the
+/// largest block.
+fn rr_request_timeout() -> Duration {
+    if crate::params::pq_activation_height() == u64::MAX {
+        RR_REQUEST_TIMEOUT
+    } else {
+        Duration::from_secs(60)
+    }
+}
+
 /// How often a serve waiting for its turn checks that its request's stream is still open (`Serves`).
 const SERVE_WAIT_CHECK: Duration = Duration::from_millis(500);
 
@@ -1829,7 +1905,7 @@ impl Serves {
         logged: bool,
     ) {
         let (permits, db, cfg) = (self.permits.clone(), db.clone(), self.cfg.clone());
-        let expires = tokio::time::Instant::now() + RR_REQUEST_TIMEOUT;
+        let expires = tokio::time::Instant::now() + rr_request_timeout();
         self.running.spawn(async move {
             let Some(permit) = wait_for_turn(permits, &channel, expires).await? else {
                 return Ok(Served { channel, response: None });
@@ -1915,8 +1991,15 @@ fn serve_request(db: &Stores, cfg: &NetConfig, request: SyncRequest, peer: PeerI
     };
     // The outbound bind. See outbound_block_refusal.
     if let SyncResponse::Block { block } = &response {
-        if let Some(msg) = outbound_block_refusal(cfg, block, &header_hash(&block.header)) {
+        let bh = header_hash(&block.header);
+        if let Some(msg) = outbound_block_refusal(cfg, block, &bh) {
             return error(msg.into());
+        }
+        // By its height: a block below the switch-on height is served only at a size every node
+        // can read.
+        let bytes = crate::codec::consensus_bincode().serialized_size(block).unwrap_or(u64::MAX);
+        if bytes > block_bytes_allowed(db, &bh, block) as u64 {
+            return error("block too large".into());
         }
     }
     response
@@ -2321,16 +2404,17 @@ let req: SyncRequest = decode_wire(&buf, limit)
         T: futures::prelude::AsyncRead + Unpin + Send,
     {
         let mut buf = Vec::new();
-        let mut limited = io.take(MAX_RR_MSG_BYTES);
+        let limit = rr_response_limit();
+        let mut limited = io.take(limit);
         limited.read_to_end(&mut buf).await?;
-        if buf.len() as u64 >= MAX_RR_MSG_BYTES {
+        if buf.len() as u64 >= limit {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 RESPONSE_TOO_LARGE,
             ));
         }
 
-let resp: SyncResponse = decode_wire(&buf, MAX_RR_MSG_BYTES)
+let resp: SyncResponse = decode_wire(&buf, limit)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
         Ok(resp)
@@ -2373,7 +2457,7 @@ let resp: SyncResponse = decode_wire(&buf, MAX_RR_MSG_BYTES)
             .serialize(&resp)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
-        if (bytes.len() as u64) >= MAX_RR_MSG_BYTES {
+        if (bytes.len() as u64) >= rr_response_limit() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "response too large to send",
@@ -2671,7 +2755,7 @@ pub fn store_block_bytes_checked(
     }
 
     let bytes = crate::codec::consensus_bincode().serialize(block)?;
-    if bytes.len() > MAX_BLOCK_BYTES {
+    if bytes.len() > block_bytes_allowed(db, bh, block) {
         return Ok(BlockStoreOutcome::RejectedOversize);
     }
 
@@ -2700,7 +2784,7 @@ pub fn outbound_block_refusal(
         return Some("refusing to serve block whose body repeats a txid");
     }
     match crate::codec::consensus_bincode().serialize(block) {
-        Ok(bytes) if bytes.len() > MAX_BLOCK_BYTES => Some("block too large"),
+        Ok(bytes) if bytes.len() > crate::params::largest_block_bytes() => Some("block too large"),
         _ => None,
     }
 }
@@ -5014,7 +5098,7 @@ async fn run_p2p_loop(
     gossipsub.subscribe(&IdentTopic::new(TOPIC_TX))?;
 
 let rr_cfg = request_response::Config::default()
-    .with_request_timeout(RR_REQUEST_TIMEOUT)
+    .with_request_timeout(rr_request_timeout())
     .with_max_concurrent_streams(4);
 
 let protocols = std::iter::once((SYNC_PROTOCOL, ProtocolSupport::Full));
@@ -7009,7 +7093,7 @@ bad_providers.entry(expected_h).or_default().insert(peer, Instant::now());
 last_useful_peer_at.insert(peer, Instant::now());
 
     if let Ok(bytes) = crate::codec::consensus_bincode().serialize(&block) {
-        if bytes.len() > MAX_BLOCK_BYTES {
+        if bytes.len() > block_bytes_allowed(&db, &bh, &block) {
             note_invalid(&mut buckets, &mut bans, peer, "block: oversized");
             bump_score(&mut peer_score, &mut quarantine, peer, SCORE_BAD_INVALID);
             continue;
@@ -7482,7 +7566,7 @@ pub(crate) fn served_header(db: &Stores, hash: &Hash32) -> Result<Option<BlockHe
     let Some(bv) = db.blocks.get(k_block(hash))? else {
         return Ok(None);
     };
-    if bv.len() > MAX_BLOCK_BYTES {
+    if bv.len() > crate::params::largest_block_bytes() {
         bail!("db corruption: stored block exceeds MAX_BLOCK_BYTES");
     }
     let blk: Block = crate::codec::consensus_bincode().deserialize::<Block>(&bv)?;
@@ -7708,7 +7792,7 @@ SyncRequest::GetBlock { hash } => {
         );
     }
 
-    if v.len() > MAX_BLOCK_BYTES {
+    if v.len() > crate::params::largest_block_bytes() {
         bail!("db corruption: stored block exceeds MAX_BLOCK_BYTES");
     }
 
@@ -9793,6 +9877,91 @@ mod sync_transport_cap_tests {
     #[test]
     fn the_transport_cap_is_upstreams_1_mib() {
         assert_eq!(MAX_RR_MSG_BYTES, 1024 * 1024);
+        assert_eq!(rr_response_limit(), MAX_RR_MSG_BYTES, "with no switch-on height set");
+        assert_eq!(rr_request_timeout(), RR_REQUEST_TIMEOUT);
+    }
+
+    /// Clears the test's switch-on height when the test ends, however it ends.
+    struct Height;
+    impl Height {
+        fn set(h: u64) -> Self {
+            crate::params::set_pq_activation_height_for_tests(Some(h));
+            Height
+        }
+    }
+    impl Drop for Height {
+        fn drop(&mut self) {
+            crate::params::set_pq_activation_height_for_tests(None);
+        }
+    }
+
+    // A build that carries a switch-on height reads and writes a block of the largest size the
+    // rules allow, and nothing larger than a block can be.
+    #[test]
+    fn with_a_height_set_a_full_block_is_read_and_written() {
+        let _h = Height::set(100);
+        let full = SyncResponse::Block { block: block_of(crate::params::MAX_BLOCK_BYTES_PQ) };
+        assert!(write_then_read(full).is_ok(), "a block of 8 MiB");
+        let over = SyncResponse::Block { block: block_of(crate::params::MAX_BLOCK_BYTES_PQ + 64 * 1024) };
+        assert!(write_then_read(over).is_err(), "more than a block can be");
+        assert_eq!(rr_request_timeout(), Duration::from_secs(60));
+    }
+
+    // Until the height, an updated node and a node that has not updated read and write exactly the
+    // same blocks: below the height a block stays under the old response limit, to the byte.
+    #[test]
+    fn below_the_height_a_block_keeps_the_old_limit() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Stores::open(tmp.path().to_str().unwrap()).unwrap();
+        let at = |n: u8, height: u64| {
+            let hi = crate::chain::index::HeaderIndex { hash: [n; 32], parent: [n - 1; 32], height, chainwork: height as u128, bits: 0, time: 0 };
+            crate::chain::index::put_hidx(&db, &hi).unwrap();
+            hi.hash
+        };
+        let (below, first) = (at(2, 9), at(3, 10));
+        let any = block_of(1_000);
+        let mut child = any.clone();
+        child.header.prev = first;
+
+        // No height set: 2 MiB whatever the height, as before (the response limit does the rest).
+        assert_eq!(block_bytes_allowed(&db, &below, &any), MAX_BLOCK_BYTES);
+        assert_eq!(block_bytes_allowed(&db, &first, &any), MAX_BLOCK_BYTES);
+
+        let _h = Height::set(10);
+        let old_limit = block_bytes_allowed(&db, &below, &any);
+        assert_eq!(block_bytes_allowed(&db, &first, &any), crate::params::MAX_BLOCK_BYTES_PQ);
+        // A block known only by its parent takes the parent's height plus one.
+        assert_eq!(block_bytes_allowed(&db, &[0xEE; 32], &child), crate::params::MAX_BLOCK_BYTES_PQ);
+        // A block whose height cannot be told is held to the old limit.
+        assert_eq!(block_bytes_allowed(&db, &[0xEF; 32], &any), old_limit);
+
+        // The old limit is exactly what a node without a height reads: the largest block it reads
+        // is allowed, and one byte more is not.
+        crate::params::set_pq_activation_height_for_tests(None);
+        let largest = SyncResponse::Block { block: block_of(old_limit) };
+        assert_eq!(wire(&largest), MAX_RR_MSG_BYTES - 1);
+        assert!(write_then_read(largest).is_ok());
+        assert!(write_then_read(SyncResponse::Block { block: block_of(old_limit + 1) }).is_err());
+    }
+
+    // The queue of blocks waiting to be applied is bounded in bytes: the blocks with the least
+    // work behind them go first.
+    #[test]
+    fn the_waiting_queue_is_bounded_in_bytes() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = Stores::open(tmp.path().to_str().unwrap()).unwrap();
+        let mut pending: HashMap<Hash32, Block> = HashMap::new();
+        for n in 1u8..=4 {
+            let hi = crate::chain::index::HeaderIndex { hash: [n; 32], parent: [0; 32], height: n as u64, chainwork: n as u128, bits: 0, time: 0 };
+            crate::chain::index::put_hidx(&db, &hi).unwrap();
+            pending.insert([n; 32], block_of(1_000_000));
+        }
+        trim_pending_apply_bytes(&db, &mut pending, 4_000_000);
+        assert_eq!(pending.len(), 4, "within the budget nothing is dropped");
+        trim_pending_apply_bytes(&db, &mut pending, 2_500_000);
+        let mut kept: Vec<u8> = pending.keys().map(|h| h[0]).collect();
+        kept.sort();
+        assert_eq!(kept, vec![3, 4], "the two with the most work stay");
     }
 
     // Red-first for the restored cap: a consensus-valid size between 1 MiB and MAX_BLOCK_BYTES is
@@ -9816,7 +9985,7 @@ mod sync_transport_cap_tests {
     // (`tests/consensus_accepts_a_block_above_the_transport_cap.rs`).
     #[test]
     fn our_largest_block_and_the_other_message_kinds_fit_under_the_cap() {
-        let largest_block = SyncResponse::Block { block: block_of(crate::chain::mine::template_byte_cap()) };
+        let largest_block = SyncResponse::Block { block: block_of(crate::chain::mine::template_byte_cap(1)) };
         assert!(wire(&largest_block) < MAX_RR_MSG_BYTES, "our miner's largest block: {}", wire(&largest_block));
         assert!(matches!(write_then_read(largest_block), Ok(SyncResponse::Block { .. })));
 

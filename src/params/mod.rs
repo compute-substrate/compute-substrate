@@ -190,3 +190,17 @@ pub const HEADER_VERSION_PQ: u32 = 2;
 pub const COINBASE_VERSION_PQ: u8 = 1;
 pub const COINBASE_FIXED_BYTES_PQ: usize = 8 + 1 + 32;
 pub const MAX_COINBASE_SCRIPTSIG_BYTES_PQ: usize = 256;
+
+/// The largest block any height allows under this build's rules: 2 MiB while no switch-on height
+/// is set, 8 MiB once one is. For bounds on a stored or received body whose height is not known.
+pub fn largest_block_bytes() -> usize {
+    if pq_activation_height() == u64::MAX {
+        MAX_BLOCK_BYTES
+    } else {
+        MAX_BLOCK_BYTES_PQ
+    }
+}
+
+/// From H the node's own miner builds blocks up to this size by default. The rules allow more;
+/// ordinary releases raise this as nodes learn to carry heavier blocks.
+pub const DEFAULT_TEMPLATE_BYTES_PQ: usize = 2 * 1024 * 1024;

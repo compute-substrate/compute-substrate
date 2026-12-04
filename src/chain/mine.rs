@@ -35,9 +35,14 @@ const MINER_BLOCK_SIZE_SAFETY_BYTES: usize = 16 * 1024;
 // (docs/behaviour.md "Transport cap and blocks above 1 MiB").
 const MINER_TEMPLATE_TRANSPORT_SAFE_BYTES: usize = 1024 * 1024 - 32 * 1024;
 
-/// The effective template byte cap: the consensus cap minus the safety margin, belted below the
-/// 1 MiB transport cap.
-pub(crate) fn template_byte_cap() -> usize {
+/// The effective template byte cap. Before H: the consensus cap minus the safety margin, belted
+/// below the 1 MiB transport cap. From H every node carries a block of any size the rules allow,
+/// and the miner builds up to `DEFAULT_TEMPLATE_BYTES_PQ`.
+pub(crate) fn template_byte_cap(height: u64) -> usize {
+    if crate::params::pq_active(height) {
+        return crate::params::DEFAULT_TEMPLATE_BYTES_PQ
+            .min(crate::params::max_block_bytes(height).saturating_sub(MINER_BLOCK_SIZE_SAFETY_BYTES));
+    }
     MAX_BLOCK_BYTES
         .saturating_sub(MINER_BLOCK_SIZE_SAFETY_BYTES)
         .min(MINER_TEMPLATE_TRANSPORT_SAFE_BYTES)
@@ -305,7 +310,7 @@ fn build_template(
         miner_h160,
         height,
         max_mempool_txs,
-        template_byte_cap(),
+        template_byte_cap(height),
     )
 }
 
@@ -1270,7 +1275,13 @@ mod template_tests {
         // cap, upstream's too): the cap sits below it with envelope room, and strictly below the
         // consensus cap (otherwise the belt is decorative). The full Block answer is pinned in
         // net::node::sync_transport_cap_tests.
-        assert!(template_byte_cap() <= 1024 * 1024);
-        assert!(template_byte_cap() < MAX_BLOCK_BYTES);
+        assert!(template_byte_cap(1) <= 1024 * 1024);
+        assert!(template_byte_cap(1) < MAX_BLOCK_BYTES);
+        // From the switch-on height the miner builds up to 2 MiB by default, within the rules' 8.
+        crate::params::set_pq_activation_height_for_tests(Some(10));
+        let (before, from) = (template_byte_cap(9), template_byte_cap(10));
+        crate::params::set_pq_activation_height_for_tests(None);
+        assert!(before <= 1024 * 1024);
+        assert_eq!(from, crate::params::DEFAULT_TEMPLATE_BYTES_PQ);
     }
 }
