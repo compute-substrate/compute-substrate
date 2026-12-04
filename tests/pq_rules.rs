@@ -22,7 +22,7 @@ use csd::params::{
     MIN_FEE_TX,
 };
 use csd::state::app_state::{epoch_of, get_proposal};
-use csd::state::db::{k_block, set_tip, Stores};
+use csd::state::db::{k_block, put_utxo, put_utxo_meta, set_tip, Stores, UtxoMeta};
 use csd::state::keys::get_key;
 use csd::state::utxo::{undo_block, validate_and_apply_block, validate_tx_for_mempool};
 use csd::types::{AppPayload, Block, Hash20, Hash32, OutPoint, Transaction, TxIn, TxOut};
@@ -568,5 +568,68 @@ fn the_miner_and_the_pool_follow_the_height_and_key_changes() -> Result<()> {
     pool.remove_mined_block(&blk);
     assert_eq!(pool.len(), 1);
     assert_eq!(pool.prune(&net.db), 1, "a waiting spend signed with the replaced key");
+    Ok(())
+}
+
+// The Cairn developer's key record file, section 5: the whole binding transaction of his section 3
+// mined before H, then the three spends from the address it binds, and his six wrong texts on both
+// sides of H. The values themselves are checked in tests/pq_key_record_vectors.rs.
+#[test]
+fn the_cairn_vectors_on_a_chain() -> Result<()> {
+    const WHOLE_TX: &str = "010000000100000000000000111111111111111111111111111111111111111111111111111111111111111100000000630000000000000040278d0bb62a4361edb7ca8b02e5de07dfc7c43489bba6cab8a8a2c1cbf244ecf51ed17a9a895f803b564c1cd3b0e54d91a59e19a72b62fa2cbd9680ffbdeb3dcc210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980100000000000000c068780400000000751e76e8199196d454941c45d1b3a323f1433bd6000000000100000007000000000000006373642e6b65791dff318c4115043acd991f5f299e0883fcecc829c526ba24ce55ae8682dffeda1100000000000000736c682d6473612d736861322d313238738096980000000000";
+    const TEXTS: [&str; 6] = [
+        "534c482d4453412d534841322d31323873",
+        "736c682d6473612d736861322d3132387320",
+        "736c682d6473612d736861322d313238730a",
+        "736c682d6473612d736861322d3132387300",
+        "736c682d6473612d736861322d313238",
+        "736c682d6473612d736861322d31323866",
+    ];
+    let binding: Transaction = csd::codec::consensus_bincode().deserialize(&hex::decode(WHOLE_TX)?)?;
+    let key_a: Slh = slh_keypair_from_seed(&std::array::from_fn(|i| i as u8));
+    let key_b = slh(0xff);
+    let author: Hash20 = hex::decode("751e76e8199196d454941c45d1b3a323f1433bd6")?.try_into().unwrap();
+    let mut test_sk = [0u8; 32];
+    test_sk[31] = 1;
+    assert_eq!(old_addr(test_sk), author);
+
+    let a = old_addr(A_SK);
+    let h = 14;
+    let mut net = Net::new(h, &vec![a; 7])?;
+    // His invented coin: 1 unit at the outpoint 1111...11:0, owned by the test key's address.
+    let invented = OutPoint { txid: [0x11; 32], vout: 0 };
+    put_utxo(&net.db, &invented, &TxOut { value: COIN, script_pubkey: author })?;
+    put_utxo_meta(&net.db, &invented, &UtxoMeta { height: 1, coinbase: false })?;
+
+    // Before H a record with any of the six texts binds nothing and does not use up the first place.
+    for text in TEXTS {
+        let text = String::from_utf8(hex::decode(text)?)?;
+        let c = net.coin(a);
+        net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&key_a.1), &text), |t| old_sig(t, A_SK))], MIN_FEE_PROPOSE)?;
+        assert_eq!(get_key(&net.db, &a)?, None, "{text:?} before H");
+    }
+
+    // His transaction, byte for byte, is a valid block's transaction today, and binds its author.
+    net.block(vec![binding.clone()], 25_000_000).context("the binding transaction of section 3")?;
+    assert_eq!(get_key(&net.db, &author)?, Some(key_commitment(&key_a.1)));
+    net.mine_to(h)?;
+
+    // From H each of the six texts is refused.
+    let c = net.coin(a);
+    for text in TEXTS {
+        let text = String::from_utf8(hex::decode(text)?)?;
+        net.refused(vec![pay(c, MIN_FEE_TX, key_record(key_commitment(&key_a.1), &text), |t| old_sig(t, A_SK))], MIN_FEE_TX, "a wrong text from H");
+    }
+
+    // The rule everything rests on. The address is bound to the key of vector A.
+    let coin = OutPoint { txid: txid(&binding), vout: 0 };
+    let spend = |sign: &dyn Fn(&Transaction) -> Vec<u8>| {
+        let mut t = tx_of(&[coin], &[([0x77; 20], 75_000_000 - MIN_FEE_TX)], AppPayload::None);
+        t.inputs[0].script_sig = sign(&t);
+        t
+    };
+    net.refused(vec![spend(&|t| old_sig(t, test_sk))], MIN_FEE_TX, "the old form with the test key, which hashes to the address");
+    net.refused(vec![spend(&|t| new_sig(t, &key_b))], MIN_FEE_TX, "the new form with the key of vector B");
+    net.block(vec![spend(&|t| new_sig(t, &key_a))], MIN_FEE_TX).context("the new form with the key of vector A")?;
     Ok(())
 }
