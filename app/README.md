@@ -100,6 +100,12 @@ write without asking, up to 1 CSD a day, and stop that in Settings.
 - Sites never see the key. They ask at their own address (`/.doorway/write` on `<name>.localhost`),
   and only a site's own page can ask in its name.
 - Doorway signs records and attestations only: never a payment, and never more than 1 CSD at once.
+- The key has a new lock waiting. The network is moving to a kind of signature that today's can't be
+  broken into, and Settings can register your key's new lock for it: one record, made with today's
+  key, honoured from the day the network changes over. After that day only the new lock works, and
+  it comes from the secret in your key copy, so Doorway registers it only once you have copied your
+  key, checks first that the new lock signs on your computer, and leaves a key that has never
+  written anything until shortly before the change. A site can never ask for this record.
 - A site where people are there at the same moment (a game, a shared page) can ask to show that
   you're there too. Doorway asks you first; nothing is written or spent, it lasts a day, and you
   can let a site do it without asking and stop that in Settings.

@@ -508,6 +508,10 @@
         <div>Back it up<small>Whoever has the key can use your balance. Keep the copy somewhere safe.</small></div>
         <button id="walletBackup">Copy key</button>
       </div>
+      <div class="row" id="walletKeyRow" hidden>
+        <div style="min-width:0">Its new lock<small id="walletKeyNote"></small></div>
+        <button id="walletKeyBtn" hidden>Register</button>
+      </div>
       <form class="row" id="walletRestore">
         <input id="walletRestoreText" placeholder="Paste a key to use it here instead" spellcheck="false" autocomplete="off" style="flex:1;min-width:0;font:inherit;font-size:13px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)">
         <button>Use</button>
@@ -1376,7 +1380,60 @@
       }
     }
   }
+  // The key's new lock: the network is moving to a kind of signature that today's can't be broken
+  // into, and a key says in one record which new key it answers to (wallet.ts, "The new signing
+  // key"). Made with today's key, counted from the first one, honoured when the network changes
+  // over. After that only the new key works, and it comes from the secret, so the record is made
+  // only once the key has been copied with its secret; and only for a key that has written before,
+  // since the record shows the old key, which one that never wrote has never shown.
+  let keyLockAt = 0;
+  async function showKeyLock() {
+    const row = $("walletKeyRow"), note = $("walletKeyNote"), btn = $("walletKeyBtn");
+    if (!wallet?.secret) { row.hidden = true; return; }
+    row.hidden = false; btn.hidden = true;
+    let st;
+    try { st = await W.keyStanding(await readingNode(), wallet.address, wallet.secret); }
+    catch { if (!note.textContent) note.textContent = "Can't tell just now."; return; }
+    const sent = store.get("doorway.keyRecord");
+    if (st.state === "ours") {
+      store.set("doorway.keyRecord", null);
+      note.textContent = "Registered. It takes over when the network changes over. Keep your key copy safe: it is the only way to the new lock.";
+    } else if (st.state === "other") {
+      note.textContent = "This key's new lock was registered somewhere else. If you use this key in another app, that app did it, and after the change only that app can use the key. If you don't, someone else has your key: move what you hold to a new one.";
+    } else if (sent && sent.addr === wallet.address && Date.now() - sent.at < 30 * 60_000) {
+      note.textContent = "Registering. It's settled in a few minutes.";
+    } else if (!st.sent) {
+      note.textContent = "Nothing to do yet. This key has never written anything, so its old lock has never been shown. Its new lock can wait until shortly before the network changes over.";
+    } else {
+      const copied = store.get("doorway.keyCopied") === wallet.address;
+      note.textContent = "The network is moving to signatures that can't be broken the way today's might be. Registering your key's new lock now means it's honoured when the change comes. " + (copied ? "One post's worth, once." : "Copy your key first and keep the copy: after the change it is the only way to use this key.");
+      btn.hidden = false; btn.disabled = !copied;
+    }
+  }
+  async function registerKeyLock() {
+    const note = $("walletKeyNote"), btn = $("walletKeyBtn");
+    btn.disabled = true;
+    try {
+      note.textContent = "Checking your new lock\u2026";
+      await new Promise(r => setTimeout(r, 60));
+      // a record for a key that can't sign would shut this key out when the network changes over
+      if (!W.signingKeyWorks(wallet.secret)) { note.textContent = "Your new lock didn't check out on this computer, so nothing was registered. Nothing is lost."; return; }
+      const node = await readingNode();
+      // look first: a second record changes nothing and costs the same
+      if ((await W.keyStanding(node, wallet.address, wallet.secret)).state !== "none") return showKeyLock();
+      const tip = (await (await fetch(node + "/tip")).json()).height;
+      note.textContent = "Registering\u2026";
+      const txid = await send(node, wallet.key, W.keyRecordAsk(wallet.secret, tip));
+      store.set("doorway.keyRecord", { addr: wallet.address, txid, at: Date.now() });
+      showKeyLock(); showBalance();
+    } catch (err) {
+      note.textContent = /Not enough CSD/.test(String(err && err.message)) ? "Registering costs one post's worth, and there isn't that much left. Top up and try again." : "That didn't go through. Nothing is lost: try again in a moment.";
+      btn.disabled = false;
+    }
+  }
+
   async function showBalance() {
+    if (Date.now() - keyLockAt > 60_000) { keyLockAt = Date.now(); showKeyLock(); }
     try {
       const s = await W.spendable(await readingNode(), wallet.address, inFlight());
       store.set("doorway.inflight", s.waiting);
@@ -2523,7 +2580,8 @@
   if (store.get("doorway.buying")) setTimeout(watchBuying, 5000);
   $("walletCopy").onclick = () => navigator.clipboard.writeText(wallet.address).then(() => { $("walletCopy").textContent = "Copied"; setTimeout(() => $("walletCopy").textContent = "Copy address", 1500); }).catch(() => {});
   const copyKey = () => navigator.clipboard.writeText(W.backupOf(wallet)).then(() => { if (wallet.secret) store.set("doorway.keyCopied", wallet.address); return true; });
-  $("walletBackup").onclick = () => copyKey().then(() => { $("walletStatus").textContent = "Key copied. Keep it somewhere safe: whoever has it can use your balance and read your letters."; renderLetters(); }).catch(() => {});
+  $("walletBackup").onclick = () => copyKey().then(() => { $("walletStatus").textContent = "Key copied. Keep it somewhere safe: whoever has it can use your balance and read your letters."; renderLetters(); showKeyLock(); }).catch(() => {});
+  $("walletKeyBtn").onclick = registerKeyLock;
   $("walletRestore").onsubmit = async e => {
     e.preventDefault();
     const t = $("walletRestoreText").value.trim();
@@ -2538,6 +2596,7 @@
       store.set("doorway.keyCopied", b.secret ? address : null);
       $("walletRestoreText").value = "";
       $("walletAddr").textContent = address;
+      $("walletKeyNote").textContent = ""; keyLockAt = 0;
       $("walletStatus").textContent = b.secret ? "Using that key now. The one before is kept in Doorway's folder (wallet-….json)."
         : same ? "That's the key already in use here. What you pasted was copied before letters got their new lock: copy your key again and keep the new copy."
         : "Using that key now. It was copied before letters got their new lock, so it can't open letters sealed under that lock. Copy your key again and keep the new copy. The one before is kept in Doorway's folder (wallet-….json).";

@@ -139,4 +139,60 @@ ok(keyFromPrivate(hexToBytes(key as any)).addr20 === address, "and it's this add
   const c = await wallet.spendable("http://n", "0x" + "11".repeat(20) as any, [{ ...sent[0], at: Date.now() - 2 * 3600_000 }]);
   ok(c.waiting.length === 0, "a write that never landed stops counting after an hour");
 }
+
+// ── the new signing key and its key record ──
+const SEED_OF_5A = "6940a6f2b80b1ca12bda04b4ae74276092e5bec92192eeb4e5e94e6d443bbd7646d1d11f71567c4cbb8ae6eac920d9ab";
+const PUB_OF_5A = "46d1d11f71567c4cbb8ae6eac920d9abafd8a612e3a1dff0925f7b8a64071698";
+{
+  const hex = (b: Uint8Array) => bytesToHex(b).slice(2);
+  const { slh_dsa_sha2_128s } = await import("@noble/post-quantum/slh-dsa.js");
+
+  // Cairn's test values (key-record-draft-vectors-2026-12-04), which the node's own code gives too.
+  const pubA = slh_dsa_sha2_128s.keygen(Uint8Array.from({ length: 48 }, (_, i) => i)).publicKey;
+  ok(hex(pubA) === "202122232425262728292a2b2c2d2e2f990ce6298792b128846a8e4a3a68954c", "vector A's public key");
+  ok(hex(wallet.keyCommitment(pubA)) === "1dff318c4115043acd991f5f299e0883fcecc829c526ba24ce55ae8682dffeda", "its commitment, as the node computes it");
+  ok(wallet.newAddress(pubA) === "0x03fc4f4d486941c2f49ad355e968e44df4f3083e", "its new address");
+  const pubB = slh_dsa_sha2_128s.keygen(new Uint8Array(48).fill(0xff)).publicKey;
+  ok(hex(wallet.keyCommitment(pubB)) === "8cc84561f9078bb42a629f83b012650ae650a4d71783228c0be3dd24abf99a16" && wallet.newAddress(pubB) === "0xf697d1e335061babe39170795bec04016c98a75d", "vector B's commitment and address");
+
+  // The whole binding transaction of the vectors, byte for byte: the key record as Doorway writes
+  // it, in a transaction signed as the kit signs.
+  const k = keyFromPrivate(hexToBytes("0x" + "00".repeat(31) + "01"));
+  ok(k.addr20 === "0x751e76e8199196d454941c45d1b3a323f1433bd6", "the vectors' test key");
+  const app = { kind: "propose" as const, domain: wallet.KEY_TOPIC, uri: wallet.KEY_TEXT, payloadHash: wallet.keyCommitment(pubA), expiresEpoch: 10_000_000n };
+  const unsigned = { version: 1, inputs: [{ txid: ("0x" + "11".repeat(32)) as any, vout: 0, scriptSig: new Uint8Array(0) }], outputs: [{ value: 75_000_000n, addr20: k.addr20 }], locktime: 0, app };
+  const { signTx, sighash } = await import("../../../kit/src/core");
+  const signed = signTx(unsigned, k);
+  ok(txid(signed) === "0xecc7849813477114d2510cbd90163947bb6c1c5990571874fd0e2e8064bf430c", "its id");
+  ok(hex(sighash(signed)) === "1d92e53ba8c1a75dec09be8d1a8c29126fc812d78a99d5588a90e495d4cc2573", "its signing digest");
+  ok(hex(serializeTx(signed)) === "010000000100000000000000111111111111111111111111111111111111111111111111111111111111111100000000630000000000000040278d0bb62a4361edb7ca8b02e5de07dfc7c43489bba6cab8a8a2c1cbf244ecf51ed17a9a895f803b564c1cd3b0e54d91a59e19a72b62fa2cbd9680ffbdeb3dcc210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980100000000000000c068780400000000751e76e8199196d454941c45d1b3a323f1433bd6000000000100000007000000000000006373642e6b65791dff318c4115043acd991f5f299e0883fcecc829c526ba24ce55ae8682dffeda1100000000000000736c682d6473612d736861322d313238738096980000000000",
+    "all 279 bytes of it");
+
+  // Doorway's own key, out of the secret. FROZEN: these two values must never change.
+  const secret = ("0x" + "5a".repeat(32)) as any;
+  ok(hex(wallet.signingSeed(secret)) === SEED_OF_5A, "the 48 bytes a secret gives");
+  const mine = wallet.signingKey(secret);
+  ok(hex(mine.publicKey) === PUB_OF_5A, "and the key they give");
+  ok(hex(wallet.signingSeed(("0x" + "5b".repeat(32)) as any)) !== hex(wallet.signingSeed(secret)), "another secret, another key");
+  ok(wallet.signingKeyWorks(secret), "the key signs, and its signature checks under the transactions' label only");
+
+  const ask = wallet.keyRecordAsk(secret, 156_000);
+  ok(ask.app.kind === "propose" && ask.app.domain === "csd.key" && ask.app.uri === "slh-dsa-sha2-128s" && hex(ask.app.payloadHash) === hex(wallet.keyCommitment(mine.publicKey)), "the key record: the topic, the text, the commitment");
+  ok(ask.fee === 25_000_000n && ask.burn === 0n && ask.app.kind === "propose" && ask.app.expiresEpoch === 10_005_200n && ask.app.expiresEpoch < 2n ** 32n, "one post's worth, and an expiry that fits 32 bits");
+
+  // No site gets one signed.
+  ok(refused({ app: { kind: "propose", domain: "csd.key", uri: "slh-dsa-sha2-128s", payloadHash: "0x" + "22".repeat(32), expiresEpoch: "10005200" }, fee: "25000000" }), "a site asking for a key record: refused");
+
+  // Where an address stands.
+  const ours = bytesToHex(wallet.keyCommitment(mine.publicKey));
+  const rec = (txid: string, height: number, payload_hash: string, uri = "slh-dsa-sha2-128s") => ({ kind: "proposal", txid, height, domain: "csd.key", payload_hash, uri, value_delta: -25_000_000 });
+  const got = (acts: any[], made: string[]) => wallet.keyStandingFrom(acts, made, secret);
+  ok(got([{ kind: "transfer", txid: "0xa", height: 5, value_delta: 200_000_000 }], []).state === "none" && !got([{ kind: "transfer", txid: "0xa", height: 5, value_delta: 200_000_000 }], []).sent, "an address that only received: no record, and it has never sent");
+  ok(got([{ kind: "proposal", txid: "0xb", height: 6, domain: "csd.talk", value_delta: -25_000_000 }], []).sent, "one that wrote something has sent");
+  ok(got([rec("0xc", 9, ours)], ["0xc"]).state === "ours", "its own record");
+  ok(got([rec("0xd", 9, "0x" + "33".repeat(32))], ["0xd"]).state === "other", "a record for another key");
+  ok(got([rec("0xe", 12, ours), rec("0xd", 9, "0x" + "33".repeat(32))], ["0xd", "0xe"]).state === "other", "the first one counts, whatever came after");
+  ok(got([rec("0xf", 9, "0x" + "33".repeat(32), "slh-dsa-sha2-128S"), rec("0xe", 12, ours)], ["0xe", "0xf"]).state === "ours", "a record with other text is not one");
+  ok(got([rec("0xd", 9, "0x" + "33".repeat(32))], []).state === "none", "a record someone else wrote, which only paid this address, is not this address's");
+}
 console.log(failures ? `\n${failures} failed` : "\nall passed"); process.exit(failures ? 1 : 0);

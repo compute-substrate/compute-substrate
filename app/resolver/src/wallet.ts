@@ -2,7 +2,8 @@
 // write at their own address (/.doorway/write on <name>.localhost); the window shows what's asked,
 // and signs only once it's allowed. The key never reaches a site.
 import { connect, claimInvite, openInvites } from "../../../kit/src/index";
-import { buildAppTx, buildSplitTx, bytesToHex, concat, hexToBytes, keyFromPrivate, sha256d, utf8, EPOCH_LEN, MIN_FEE_ATTEST, MIN_FEE_PROPOSE, type AppPayload, type Hex } from "../../../kit/src/core";
+import { buildAppTx, buildSplitTx, bytesToHex, concat, hexToBytes, keyCommitment, keyFromPrivate, keyRecord, newAddress, sha256d, utf8, EPOCH_LEN, KEY_TEXT, KEY_TOPIC, MIN_FEE_ATTEST, MIN_FEE_PROPOSE, type AppPayload, type Hex } from "../../../kit/src/core";
+export { keyCommitment, newAddress, KEY_TEXT, KEY_TOPIC };
 import { DIRECTORY } from "./directory";
 import { nameProfile, nameSet, ZERO_ADDR, nameCommit, nameCommitRecord, nameClaim, nameFinalize, nameRenew, nameRegFee, finalizeWinnerCheck, resolve, TREASURY_ADDR, REG_COMMIT_MAX_BLOCKS, REG_FINALIZE_GRACE_BLOCKS, FINALIZE_TIP_MARGIN, NAME_TERM_EPOCHS, DOMAIN as CAIRNX } from "@inversealtruism/cairnx-core";
 import { keepRecord, keptSites, heightToDate, monthYear } from "../../../kit/src/keep";
@@ -10,6 +11,9 @@ import { signGrant } from "../../../kit/src/live";
 export { keptSites, heightToDate, monthYear };
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
+import { sha256 } from "@noble/hashes/sha2";
+import { hkdf } from "@noble/hashes/hkdf";
+import { slh_dsa_sha2_128s } from "@noble/post-quantum/slh-dsa.js";
 
 // the most one write may cost without the person typing it in somewhere else
 export const MAX_FEE = 100_000_000n; // 1 CSD
@@ -55,6 +59,9 @@ export function readAsk(body: any): Ask {
     // Cairn's records move names and tokens: a site never gets those signed, with or without asking.
     // Doorway's own window points names (pointAsk), with nothing in between.
     if (/^cairnx/i.test(domain.trim())) throw new Error("Doorway doesn't sign Cairn's records (names, tokens) for a site. Manage names in Doorway itself.");
+    // A key record says which key an address answers to from the day the network changes over. One
+    // signed for a site would hand the site this address. Only Doorway's own window makes one.
+    if (/^csd\.key/i.test(domain.trim())) throw new Error("Doorway doesn't sign a key record for a site.");
     const ph = hexToBytes(String(a.payloadHash ?? ""));
     if (ph.length !== 32) throw new Error("bad record");
     app = { kind: "propose", domain, uri, payloadHash: ph, expiresEpoch: BigInt(String(a.expiresEpoch ?? "0")) };
@@ -75,6 +82,100 @@ export function readAsk(body: any): Ask {
     if (burn % MIN_FEE_PROPOSE !== 0n || burn / MIN_FEE_PROPOSE > 999n) throw new Error("bad keep record");
   }
   return { app, fee, burn };
+}
+
+// ── The new signing key, and its key record ────────────────────────────────────────────────────
+// The network is moving its signatures off elliptic curves, to SLH-DSA-SHA2-128s (FIPS 205), which
+// rests on SHA-256 alone. An address stays what it is. A key record, an ordinary record in the topic
+// csd.key, says which new key the address answers to; it is signed with today's key, the first one
+// an address makes counts, and from the height the rules change only that new key spends from the
+// address. Until that height it protects nothing, and after it the address is lost to anyone who
+// cannot produce the new key again. So the new key comes from the secret, which the backup holds,
+// and Doorway checks that it signs before it posts its record.
+//
+// These bytes are fixed with the node (compute-substrate, branch pq: src/crypto/mod.rs
+// `key_commitment`, `hash160_new`, src/state/keys.rs) and with Cairn's test values
+// (tests/pq_key_record_vectors.rs there, test/wallet.test.mts here).
+const TX_CONTEXT = utf8("csd/tx/v1");
+
+// The 48 bytes the new key is made from (FIPS 205: SK.seed, SK.prf, PK.seed), out of the secret
+// under a label of their own, so nothing else that hangs on the secret shares a byte with them.
+// FROZEN: a key record already on the network commits to the key these bytes give.
+export const signingSeed = (secret: Hex): Uint8Array =>
+  hkdf(sha256, hexToBytes(secret), utf8("csd.sign"), utf8("csd.sign/v1 slh-dsa-sha2-128s"), 48);
+const madeKeys = new Map<string, { publicKey: Uint8Array; secretKey: Uint8Array }>();
+export function signingKey(secret: Hex): { publicKey: Uint8Array; secretKey: Uint8Array } {
+  // (making the key takes a quarter of a second, and the window asks for it often)
+  const id = secret.toLowerCase();
+  let k = madeKeys.get(id);
+  if (!k) { const g = slh_dsa_sha2_128s.keygen(signingSeed(secret)); k = { publicKey: g.publicKey, secretKey: g.secretKey }; madeKeys.set(id, k); }
+  return k;
+}
+// The record itself, at what a record costs today
+export function keyRecordAsk(secret: Hex, tip: number): Ask {
+  return { app: keyRecord(signingKey(secret).publicKey, BigInt(Math.floor(tip / EPOCH_LEN)) + 10_000_000n), fee: MIN_FEE_PROPOSE, burn: 0n };
+}
+
+// The new key signs and its signature checks, on this machine, with the code that will sign for it:
+// made twice from the secret with the same result, a signature under the transactions' own label
+// that verifies, and that does not verify without the label. Takes a second or two.
+export function signingKeyWorks(secret: Hex): boolean {
+  try {
+    // made a second time from the secret, not taken from what was made before
+    const a = signingKey(secret), b = slh_dsa_sha2_128s.keygen(signingSeed(secret));
+    if (bytesToHex(a.publicKey) !== bytesToHex(b.publicKey) || a.publicKey.length !== 32) return false;
+    const digest = crypto.getRandomValues(new Uint8Array(32));
+    const sig = slh_dsa_sha2_128s.sign(digest, a.secretKey, { context: TX_CONTEXT });
+    return sig.length === 7856
+      && slh_dsa_sha2_128s.verify(sig, digest, b.publicKey, { context: TX_CONTEXT })
+      && !slh_dsa_sha2_128s.verify(sig, digest, b.publicKey);
+  } catch { return false; }
+}
+
+// Where an address stands, read from what the node says it has done:
+//   "none"   no key record yet            "ours"   its key record commits to this secret's key
+//   "other"  its key record commits to another key: made by another wallet that holds this key,
+//            or by someone who has the key
+// `sent`: whether the address has ever sent or written anything. One that has not has never shown
+// its old key, and a key record would show it; it is better made shortly before the change.
+// The first exact record an address made is the one that counts (before the change).
+export type KeyStanding = { state: "none" | "ours" | "other"; sent: boolean; txid?: string; height?: number };
+type Act = { kind: string; txid: string; height: number; domain?: string; payload_hash?: string; uri?: string; value_delta?: number | string };
+export function keyStandingFrom(acts: Act[], mine: string[], secret: Hex): KeyStanding {
+  const sent = acts.some(a => Number(a.value_delta ?? 0) < 0);
+  const made = new Set(mine.map(t => t.toLowerCase()));
+  const recs = acts
+    .filter(a => a.kind === "proposal" && a.domain === KEY_TOPIC && a.uri === KEY_TEXT && made.has(String(a.txid).toLowerCase()))
+    .sort((x, y) => x.height - y.height);
+  if (!recs.length) return { state: "none", sent };
+  const ours = bytesToHex(keyCommitment(signingKey(secret).publicKey));
+  const first = recs[0];
+  return { state: String(first.payload_hash).toLowerCase() === ours ? "ours" : "other", sent: true, txid: first.txid, height: first.height };
+}
+export async function keyStanding(node: string, address: Hex, secret: Hex): Promise<KeyStanding> {
+  const api = connect({ node }).api;
+  const acts = (await api.activity(address, 500)) as Act[];
+  // a record in the topic shows under every address its transaction touched: only those this
+  // address wrote count, which the node says per record
+  const mine: string[] = [];
+  for (const a of acts) {
+    if (a.kind !== "proposal" || a.domain !== KEY_TOPIC) continue;
+    const p = await api.proposal(a.txid as Hex).catch(() => null);
+    if (p && String(p.proposer).toLowerCase() === address.toLowerCase()) mine.push(a.txid);
+  }
+  const st = keyStandingFrom(acts, mine, secret);
+  // The node lists an address's newest 500 doings. For a busier address an older record could be
+  // out of sight, so its own is looked for in the topic as well, by its commitment. (One made for
+  // another key, that far back, this cannot see.)
+  if (st.state === "none" && acts.length >= 500) {
+    const ours = bytesToHex(keyCommitment(signingKey(secret).publicKey));
+    for (const p of await api.proposalsIn(KEY_TOPIC, 500)) {
+      if (p.uri !== KEY_TEXT || String(p.payload_hash).toLowerCase() !== ours) continue;
+      const full = await api.proposal(p.proposal_id).catch(() => null);
+      if (full && String(full.proposer).toLowerCase() === address.toLowerCase()) return { state: "ours", sent: true, txid: p.proposal_id, height: p.height };
+    }
+  }
+  return st;
 }
 
 // Sign and send, through `node`. "Not enough CSD" is worded as the kit words it, so pages show

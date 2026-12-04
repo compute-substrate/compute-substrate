@@ -133,6 +133,29 @@ export function signerOf(tx: Tx): Hex | null {
   return bytesToHex(hash160(pub33));
 }
 
+// ── key records ─────────────────────────────────────────────────────────────
+// The network is moving its signatures to SLH-DSA-SHA2-128s. An address stays what it is; a key
+// record says which new key it answers to: an ordinary record in the topic csd.key whose
+// payload_hash commits to the key and whose text is exactly the algorithm's name. It is signed
+// with today's key, the first one an address makes counts, and from the height the rules change
+// only that key spends from the address. A record made for a key nobody can produce again shuts
+// its address for good, so whoever makes one must hold the key and have checked that it signs.
+// (compute-substrate, branch pq: src/crypto/mod.rs `key_commitment`, `hash160_new`,
+// src/state/keys.rs; checked against the node's values in Doorway's tests.)
+export const KEY_TOPIC = "csd.key";
+export const KEY_TEXT = "slh-dsa-sha2-128s";
+const taggedKey = (pub32: Bytes) => { if (pub32.length !== 32) throw new Error("bad key"); return concat(new Uint8Array([1]), pub32); };
+// what a key record commits to: the node's tagged hash, tag CSD/key/v1, over the byte 1 and the key
+export function keyCommitment(pub32: Bytes): Bytes {
+  const tag = sha256(utf8("CSD/key/v1"));
+  return sha256(concat(tag, tag, taggedKey(pub32)));
+}
+// the address of a key that never had an old one: the hash of the byte 1 and the key
+export const newAddress = (pub32: Bytes): Hex => bytesToHex(hash160(taggedKey(pub32)));
+// the record's payload, for the 32-byte public key of an SLH-DSA-SHA2-128s key
+export const keyRecord = (pub32: Bytes, expiresEpoch: bigint): AppPayload =>
+  ({ kind: "propose", domain: KEY_TOPIC, uri: KEY_TEXT, payloadHash: keyCommitment(pub32), expiresEpoch });
+
 export function sighash(tx: Tx): Bytes {
   const tag = sha256(utf8("CSD_SIG_V1"));
   return sha256d(sha256(concat(tag, tag, serializeTx(tx, true), CHAIN_ID_HASH)));
