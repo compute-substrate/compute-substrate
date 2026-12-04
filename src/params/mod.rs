@@ -154,6 +154,30 @@ pub fn pq_activation_height() -> u64 {
     PQ_ACTIVATION_HEIGHT
 }
 
+#[cfg(any(test, feature = "test-bypass"))]
+thread_local! {
+    static SIG_WORKERS_FOR_TESTS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests only: how many threads check a block's signatures, for the calling thread.
+#[cfg(any(test, feature = "test-bypass"))]
+pub fn set_sig_workers_for_tests(n: Option<usize>) {
+    SIG_WORKERS_FOR_TESTS.with(|c| c.set(n));
+}
+
+/// How many threads check a block's signatures from H: every core but one, eight at most, so a
+/// heavy block leaves room for the network and the miner. Not a rule: the verdict on a block is
+/// the same on one thread as on many.
+pub fn sig_workers() -> usize {
+    #[cfg(any(test, feature = "test-bypass"))]
+    {
+        if let Some(n) = SIG_WORKERS_FOR_TESTS.with(|c| c.get()) {
+            return n.max(1);
+        }
+    }
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).saturating_sub(1).clamp(1, 8)
+}
+
 /// Whether the block at `height` is checked under the new rules.
 pub fn pq_active(height: u64) -> bool {
     height >= pq_activation_height()

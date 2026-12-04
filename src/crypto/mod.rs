@@ -157,6 +157,12 @@ impl<'a> TxSigChecker<'a> {
         verify_sig_digest(&digest, sig64, pub33)
     }
 
+    /// The digest every input of this transaction signs, computed once.
+    pub fn digest(&mut self) -> Hash32 {
+        let tx = self.tx;
+        *self.digest.get_or_insert_with(|| sighash(tx))
+    }
+
     /// The new form's check against the same digest (`verify_slh_digest`).
     pub fn verify_slh(
         &mut self,
@@ -328,4 +334,53 @@ pub fn sig_tree_root_of(leaves: &[Hash32]) -> Hash32 {
 pub fn sig_tree_root(txs: &[Transaction]) -> Hash32 {
     let leaves: Vec<Hash32> = txs.iter().skip(1).map(|tx| sig_tree_leaf(&wtxid(tx))).collect();
     sig_tree_root_of(&leaves)
+}
+
+/// One signature check, put off until a block's transactions have all been read, so that a
+/// block's signatures can be checked on several cores. What it checks is exactly what
+/// `verify_sig_digest` and `verify_slh_digest` check.
+pub enum SigJob {
+    Old { digest: Hash32, sig64: [u8; 64], pub33: [u8; 33] },
+    New { digest: Hash32, sig: Box<[u8; SLH_SIG_BYTES]>, pub32: [u8; SLH_PUB_BYTES] },
+}
+
+impl SigJob {
+    pub fn check(&self) -> Result<()> {
+        match self {
+            SigJob::Old { digest, sig64, pub33 } => verify_sig_digest(digest, sig64, pub33),
+            SigJob::New { digest, sig, pub32 } => verify_slh_digest(digest, sig, pub32),
+        }
+    }
+}
+
+/// Checks every job, on up to `workers` threads. The verdict is the verdict of checking them one
+/// after another: all pass, or the error of the first that fails, by its place in the list.
+pub fn verify_sig_jobs(jobs: &[SigJob], workers: usize) -> Result<()> {
+    let workers = workers.max(1).min(jobs.len().max(1));
+    if workers == 1 {
+        for j in jobs {
+            j.check()?;
+        }
+        return Ok(());
+    }
+    let chunk = jobs.len().div_ceil(workers);
+    // Each thread reports its first failure, as (place in the whole list, error).
+    let firsts: Vec<Option<(usize, anyhow::Error)>> = std::thread::scope(|s| {
+        let handles: Vec<_> = jobs
+            .chunks(chunk)
+            .enumerate()
+            .map(|(c, part)| {
+                s.spawn(move || {
+                    part.iter()
+                        .enumerate()
+                        .find_map(|(i, j)| j.check().err().map(|e| (c * chunk + i, e)))
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("a signature check does not panic")).collect()
+    });
+    match firsts.into_iter().flatten().min_by_key(|(i, _)| *i) {
+        Some((_, e)) => Err(e),
+        None => Ok(()),
+    }
 }

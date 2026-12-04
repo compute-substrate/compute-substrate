@@ -17,12 +17,14 @@ use csd::crypto::{
 };
 use csd::net::mempool::Mempool;
 use csd::params::{
-    block_reward, pq_active, set_pq_activation_height_for_tests, COIN, COINBASE_MATURITY,
+    block_reward, pq_active, set_pq_activation_height_for_tests, set_sig_workers_for_tests, COIN,
+    COINBASE_MATURITY, MAX_BLOCK_INPUTS_PQ,
     HEADER_VERSION_PQ, KEY_RECORD_DOMAIN, KEY_RECORD_URI, MAX_BLOCK_BYTES, MIN_FEE_PROPOSE,
     MIN_FEE_TX,
 };
 use csd::state::app_state::{epoch_of, get_proposal};
-use csd::state::db::{k_block, put_utxo, put_utxo_meta, set_tip, Stores, UtxoMeta};
+use csd::state::db::{get_utxo_meta, k_block, put_utxo, put_utxo_meta, set_tip, Stores, UtxoMeta};
+use csd::state::fingerprint::{fingerprint, keys_root};
 use csd::state::keys::get_key;
 use csd::state::utxo::{undo_block, validate_and_apply_block, validate_tx_for_mempool};
 use csd::types::{AppPayload, Block, Hash20, Hash32, OutPoint, Transaction, TxIn, TxOut};
@@ -631,5 +633,144 @@ fn the_cairn_vectors_on_a_chain() -> Result<()> {
     net.refused(vec![spend(&|t| old_sig(t, test_sk))], MIN_FEE_TX, "the old form with the test key, which hashes to the address");
     net.refused(vec![spend(&|t| new_sig(t, &key_b))], MIN_FEE_TX, "the new form with the key of vector B");
     net.block(vec![spend(&|t| new_sig(t, &key_a))], MIN_FEE_TX).context("the new form with the key of vector A")?;
+    Ok(())
+}
+
+// From H a block's signatures are checked together on several cores. One core or many: the same
+// verdict on a block with a bad signature in it, and the same state after a good one.
+#[test]
+fn one_core_or_many_the_same_verdict_and_the_same_state() -> Result<()> {
+    let (a, b) = (old_addr(A_SK), old_addr(B_SK));
+    let n_key = slh(3);
+    let n = hash160_new(&n_key.1);
+    let h = 6;
+    let setup = || -> Result<Net> {
+        let mut net = Net::new(h, &[a, a, a, b, n, n])?;
+        net.mine_to(h)?;
+        Ok(net)
+    };
+    let (mut one, mut many) = (setup()?, setup()?);
+    assert_eq!(one.tip, many.tip, "two nodes at the same block");
+
+    let (a1, a2, a3, b1, n1, n2) = (one.coin(a), one.coin(a), one.coin(a), one.coin(b), one.coin(n), one.coin(n));
+    let mut sweep = tx_of(&[n1, n2], &[([0x77; 20], 2 * COIN - MIN_FEE_TX)], AppPayload::None);
+    sweep.inputs[0].script_sig = new_sig(&sweep, &n_key);
+    sweep.inputs[1].script_sig = vec![2u8];
+    let mut two = tx_of(&[a2, a3], &[([0x77; 20], 2 * COIN - MIN_FEE_TX)], AppPayload::None);
+    let s = old_sig(&two, A_SK);
+    two.inputs[0].script_sig = s.clone();
+    two.inputs[1].script_sig = s;
+    let txs = vec![
+        pay(a1, MIN_FEE_TX, note("csd.talk", "one", 1_000_000), |t| old_sig(t, A_SK)),
+        sweep,
+        pay(b1, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, B_SK)),
+        two,
+    ];
+    let fees = 4 * MIN_FEE_TX;
+    let good = one.assemble(txs.clone(), fees, |_, _| {})?;
+
+    // A bad signature in the third transaction, of each kind in turn, covered by the block's root.
+    for (which, at) in [(2usize, 10usize), (1, 4000)] {
+        let mut t = txs.clone();
+        t[which].inputs[0].script_sig[at] ^= 1;
+        let bad = one.assemble(t, fees, |_, _| {})?;
+        let before = (fingerprint(&one.db)?, keys_root(&one.db)?);
+        for workers in [1usize, 4] {
+            set_sig_workers_for_tests(Some(workers));
+            assert!(validate_and_apply_block(&one.db, &bad, epoch_of(one.next), one.next).is_err(), "{workers} threads");
+            assert_eq!(before, (fingerprint(&one.db)?, keys_root(&one.db)?), "a refused block leaves nothing behind");
+        }
+    }
+
+    set_sig_workers_for_tests(Some(1));
+    one.apply(good.clone())?;
+    set_sig_workers_for_tests(Some(4));
+    many.apply(good)?;
+    set_sig_workers_for_tests(None);
+    assert_eq!(fingerprint(&one.db)?, fingerprint(&many.db)?);
+    assert_eq!(keys_root(&one.db)?, keys_root(&many.db)?);
+    Ok(())
+}
+
+// From H a block spends at most MAX_BLOCK_INPUTS_PQ coins: that many is a block, one more is not.
+#[test]
+fn from_h_a_block_spends_a_bounded_number_of_coins() -> Result<()> {
+    let a = old_addr(A_SK);
+    let h = 7;
+    let mut net = Net::with_value(h, &vec![a; 114], COIN / 4)?;
+
+    // Before H: each of 114 coins becomes 512, more than the cap in all.
+    let (mut small, mut funding, mut fees) = (Vec::new(), Vec::new(), 0u64);
+    for _ in 0..114 {
+        let i = net.coins.iter().position(|c| c.0 == a).unwrap();
+        let (_, coin, value) = net.coins.remove(i);
+        let each = value / 512;
+        let outs: Vec<(Hash20, u64)> = (0..512).map(|_| (a, each)).collect();
+        let mut t = tx_of(&[coin], &outs, AppPayload::None);
+        t.inputs[0].script_sig = old_sig(&t, A_SK);
+        let id = txid(&t);
+        small.extend((0..512u32).map(|vout| (OutPoint { txid: id, vout }, each)));
+        fees += value - each * 512;
+        funding.push(t);
+    }
+    net.block(funding, fees).context("114 coins into 512 each, before H")?;
+    net.mine_to(h)?;
+    assert!(small.len() > MAX_BLOCK_INPUTS_PQ);
+
+    // `count` of them spent, 512 to a transaction, each transaction paying ten a byte and more.
+    let spend = |count: usize| -> (Vec<Transaction>, u64) {
+        let (mut txs, mut fees) = (Vec::new(), 0u64);
+        for chunk in small[..count].chunks(512) {
+            let total: u64 = chunk.iter().map(|c| c.1).sum();
+            let fee = 1_000_000.min(total - 10_000);
+            let ops: Vec<OutPoint> = chunk.iter().map(|c| c.0).collect();
+            let mut t = tx_of(&ops, &[([0x77; 20], total - fee)], AppPayload::None);
+            let s = old_sig(&t, A_SK);
+            for inp in t.inputs.iter_mut() {
+                inp.script_sig = s.clone();
+            }
+            fees += fee;
+            txs.push(t);
+        }
+        (txs, fees)
+    };
+    let (over, over_fees) = spend(MAX_BLOCK_INPUTS_PQ + 1);
+    let blk = net.assemble(over, over_fees, |_, _| {})?;
+    let err = net.apply(blk).expect_err("one coin more than a block may spend");
+    assert!(format!("{err:#}").contains("too many inputs"), "{err:#}");
+
+    let (at, at_fees) = spend(MAX_BLOCK_INPUTS_PQ);
+    net.block(at, at_fees).context("exactly as many coins as a block may spend")?;
+    Ok(())
+}
+
+// The one way a coinbase can still repeat: mined before H, when nothing checks its layout, and
+// already reading as the coinbase of a later block X. At X the same bytes are a valid coinbase.
+// The node overwrites the earlier reward and puts it back on undo, so every node ends in the same
+// state, with or without the repeat.
+#[test]
+fn a_coinbase_from_before_h_repeated_at_the_height_it_names() -> Result<()> {
+    let (h, x) = (6u64, 8u64);
+    let mut net = Net::new(h, &[])?;
+    let twin = coinbase_pq([0x99; 20], block_reward(x), x, &sig_tree_root(&[]), None);
+    let coin = OutPoint { txid: txid(&twin), vout: 0 };
+
+    let early = net.next;
+    assert!(early < h);
+    let blk = net.assemble(vec![], 0, |t, _| t[0] = twin.clone())?;
+    net.apply(blk).context("before H, a coinbase that names a later height")?;
+    net.mine_to(x)?;
+    assert_eq!(get_utxo_meta(&net.db, &coin)?.context("the early reward")?.height, early);
+    let before = (fingerprint(&net.db)?, keys_root(&net.db)?);
+    let parent = net.tip;
+
+    let again = net.assemble(vec![], 0, |t, _| t[0] = twin.clone())?;
+    let bh = net.apply(again).context("the same bytes at the height they name")?;
+    assert_eq!(get_utxo_meta(&net.db, &coin)?.context("the reward")?.height, x, "the repeat took the earlier reward's place");
+
+    undo_block(&net.db, &bh)?;
+    set_tip(&net.db, &parent)?;
+    assert_eq!(get_utxo_meta(&net.db, &coin)?.context("the early reward, back")?.height, early);
+    assert_eq!(before, (fingerprint(&net.db)?, keys_root(&net.db)?), "as if the repeat had never been seen");
     Ok(())
 }

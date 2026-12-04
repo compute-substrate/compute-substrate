@@ -460,6 +460,8 @@ last_tip_activity_unix,
         .route("/metrics", get(metrics))
         .route("/oracle", get(oracle))
         .route("/tip", get(tip))
+        .route("/rules", get(rules_get))
+        .route("/key/:addr20", get(key_get))
         .route("/headers/:from/:count", get(headers_get))
         .route("/events/:domain/:from/:count", get(domain_events_get))
         .route("/mempool", get(mempool_info))
@@ -1200,6 +1202,55 @@ async fn tip(State(st): State<ApiState>) -> Json<TipResp> {
         height: hi.height,
         chainwork: hi.chainwork.to_string(),
     })
+}
+
+/// GET /rules
+///
+/// What the next block is checked under, so a wallet need not carry these numbers: whether the
+/// post-quantum rules apply to it, the height they start at (null while none is set), and the
+/// least a transaction may pay. Amounts are in base units.
+async fn rules_get(State(st): State<ApiState>) -> Json<serde_json::Value> {
+    use crate::params::*;
+    let tip = get_tip(&st.db).ok().flatten().unwrap_or([0u8; 32]);
+    let next = get_hidx(&st.db, &tip).ok().flatten().map(|hi| hi.height + 1).unwrap_or(1);
+    let h = pq_activation_height();
+    let new = pq_active(next);
+    Json(serde_json::json!({
+        "ok": true,
+        "next_height": next,
+        "switch_on_height": if h == u64::MAX { None } else { Some(h) },
+        "new_rules": new,
+        "min_fee": if new { serde_json::json!({ "per_tx": MIN_FEE_TX, "per_byte": MIN_FEE_PER_BYTE }) }
+                   else { serde_json::json!({ "propose": MIN_FEE_PROPOSE, "attest": MIN_FEE_ATTEST }) },
+        "min_output": if new { MIN_OUTPUT_VALUE } else { 0 },
+        "max_block_bytes": max_block_bytes(next),
+        "reward_wait_blocks": if new { COINBASE_MATURITY } else { 0 },
+        "key_record": { "topic": KEY_RECORD_DOMAIN, "text": KEY_RECORD_URI },
+    }))
+}
+
+/// GET /key/:addr20
+///
+/// The key record an address is bound to, as this node's state has it: the commitment, and the
+/// record that set it. `key` is null for an address with none. Before the switch-on height this
+/// is the address's first exact record; from it, its newest.
+async fn key_get(Path(addr): Path<String>, State(st): State<ApiState>) -> Json<serde_json::Value> {
+    let a = match parse_addr20(&addr) {
+        Ok(a) => a,
+        Err(e) => return Json(serde_json::json!({ "ok": false, "err": e })),
+    };
+    match crate::state::keys::get_key_state(&st.db, &a) {
+        Ok(k) => Json(serde_json::json!({
+            "ok": true,
+            "address": format!("0x{}", hex::encode(a)),
+            "key": k.map(|k| serde_json::json!({
+                "commitment": format!("0x{}", hex::encode(k.commitment)),
+                "txid": format!("0x{}", hex::encode(k.txid)),
+                "height": k.height,
+            })),
+        })),
+        Err(e) => Json(serde_json::json!({ "ok": false, "err": e.to_string() })),
+    }
 }
 
 /// GET /block/:hash
@@ -4242,5 +4293,73 @@ mod display_gate_tests {
             tx_get(Path(format!("0x{}", "ab".repeat(32))), State(st.clone()))
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod pq_api_tests {
+    use super::*;
+    use crate::chain::index::{put_hidx, HeaderIndex};
+    use crate::state::app_state::AppUndo;
+    use crate::state::db::set_tip;
+    use crate::types::{AppPayload, Transaction};
+
+    fn tip_at(st: &ApiState, height: u64) {
+        let hi = HeaderIndex { hash: [height as u8 + 1; 32], parent: [0u8; 32], height, chainwork: height as u128, bits: 0, time: 0 };
+        put_hidx(&st.db, &hi).unwrap();
+        set_tip(&st.db, &hi.hash).unwrap();
+    }
+
+    // What a wallet reads instead of carrying the numbers: today's floors while the next block is
+    // under the old rules, the new ones from the block before the switch-on height.
+    #[tokio::test]
+    async fn the_rules_of_the_next_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = test_api_state(&dir);
+        tip_at(&st, 8);
+
+        let Json(v) = rules_get(State(st.clone())).await;
+        assert_eq!((v["new_rules"].as_bool(), v["switch_on_height"].is_null(), v["next_height"].as_u64()), (Some(false), true, Some(9)));
+        assert_eq!((v["min_fee"]["propose"].as_u64(), v["min_fee"]["attest"].as_u64()), (Some(25_000_000), Some(5_000_000)));
+        assert_eq!(v["max_block_bytes"].as_u64(), Some(2 * 1024 * 1024));
+
+        crate::params::set_pq_activation_height_for_tests(Some(10));
+        let Json(v) = rules_get(State(st.clone())).await;
+        assert_eq!((v["new_rules"].as_bool(), v["switch_on_height"].as_u64()), (Some(false), Some(10)), "two blocks before");
+        tip_at(&st, 9);
+        let Json(v) = rules_get(State(st.clone())).await;
+        crate::params::set_pq_activation_height_for_tests(None);
+        assert_eq!((v["new_rules"].as_bool(), v["next_height"].as_u64()), (Some(true), Some(10)), "the next block is the first under the new rules");
+        assert_eq!((v["min_fee"]["per_tx"].as_u64(), v["min_fee"]["per_byte"].as_u64(), v["min_output"].as_u64()), (Some(100_000), Some(10), Some(10_000)));
+        assert_eq!((v["max_block_bytes"].as_u64(), v["reward_wait_blocks"].as_u64()), (Some(8 * 1024 * 1024), Some(100)));
+        assert_eq!((v["key_record"]["topic"].as_str(), v["key_record"]["text"].as_str()), (Some("csd.key"), Some("slh-dsa-sha2-128s")));
+    }
+
+    // An address's key record, as the node's own state has it.
+    #[tokio::test]
+    async fn an_addresss_key_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = test_api_state(&dir);
+        let addr = [0x51u8; 20];
+        let path = format!("0x{}", hex::encode(addr));
+
+        let Json(v) = key_get(Path(path.clone()), State(st.clone())).await;
+        assert_eq!((v["ok"].as_bool(), v["key"].is_null()), (Some(true), true), "no record yet");
+
+        let tx = Transaction {
+            version: 1,
+            inputs: vec![],
+            outputs: vec![],
+            locktime: 0,
+            app: AppPayload::Propose { domain: "csd.key".into(), payload_hash: [0xC0; 32], uri: "slh-dsa-sha2-128s".into(), expires_epoch: 10_000_000 },
+        };
+        let mut undos: Vec<AppUndo> = vec![];
+        crate::state::keys::apply_key_record(&st.db, &tx, &addr, 77, &[0xDD; 32], &mut undos).unwrap();
+        let Json(v) = key_get(Path(path), State(st.clone())).await;
+        assert_eq!(v["key"]["commitment"].as_str(), Some(format!("0x{}", "c0".repeat(32)).as_str()));
+        assert_eq!((v["key"]["txid"].as_str(), v["key"]["height"].as_u64()), (Some(format!("0x{}", "dd".repeat(32)).as_str()), Some(77)));
+
+        let Json(v) = key_get(Path("not an address".into()), State(st)).await;
+        assert_eq!(v["ok"].as_bool(), Some(false));
     }
 }

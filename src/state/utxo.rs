@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use crate::crypto::{
-    hash160, hash160_new, key_commitment, sha256d, sig_tree_root, txid, TxSigChecker,
+    hash160, hash160_new, key_commitment, sha256d, sig_tree_root, txid, verify_sig_jobs, SigJob,
+    TxSigChecker,
 };
 use crate::params::{
     max_block_bytes, pq_active, COINBASE_FIXED_BYTES_PQ, COINBASE_MATURITY, COINBASE_VERSION_PQ,
@@ -424,6 +425,7 @@ if pq_block {
     // From H the author of a payload is the owner of the coin its first input spends. Before H it
     // is named as it always was (None), and for every such block the two are the same address.
     let pq = pq_active(height);
+    let mut sig_jobs: Vec<SigJob> = Vec::new();
 
     for (i, tx) in block.txs.iter().enumerate() {
         if i == 0 {
@@ -436,7 +438,15 @@ if pq_block {
         }
 
         validate_tx_structure_noncoinbase(tx, height)?;
-        let (_in_sum, _out_sum, fee, author) = validate_tx_inputs_outputs(db, tx, height)?;
+        // From H the signatures of a block are checked together, on several cores, once its
+        // transactions have all been read in order (`sig_jobs`, below the loop). Everything else
+        // about an input is decided here, in order: its coin, its address, the key that address
+        // has at this place in the block, and which form it may carry.
+        let (_in_sum, _out_sum, fee, author) = if pq {
+            check_inputs_pq(db, tx, height, Verify::Later(&mut sig_jobs))?
+        } else {
+            validate_tx_inputs_outputs(db, tx, height)?
+        };
         enforce_app_fee_floor(tx, fee, height)?;
         validate_app_sanity(tx, height)?;
 
@@ -495,6 +505,13 @@ if pq_block {
         apply_key_record(db, tx, &author, height, &txh, &mut undo.app_undo)?;
 
         applied_txs.push((tx.clone(), txh, fee, author));
+    }
+
+    // The block's signatures, all of them, before anything is built on its transactions. A block
+    // with one bad signature is refused here and its writes above are undone, as for any other
+    // refusal. The verdict is that of checking each signature where it stood.
+    if pq {
+        verify_sig_jobs(&sig_jobs, crate::params::sig_workers())?;
     }
 
     // Phase 1: proposals
@@ -831,7 +848,18 @@ fn validate_tx_inputs_outputs_pq(
     tx: &Transaction,
     height: u64,
 ) -> Result<(u64, u64, u64, Hash20)> {
-    check_inputs_pq(db, tx, height, true)
+    check_inputs_pq(db, tx, height, Verify::Now)
+}
+
+/// What `check_inputs_pq` does with a signature once its form and its key are settled.
+enum Verify<'a> {
+    /// Check it at once: a transaction on its own.
+    Now,
+    /// It was checked when the transaction was admitted, and a signature that verified keeps
+    /// verifying.
+    Skip,
+    /// Put it with the block's other signatures, to be checked together.
+    Later(&'a mut Vec<SigJob>),
 }
 
 /// What a block can change about a waiting transaction, checked again for the next block without
@@ -845,7 +873,7 @@ pub fn recheck_tx_for_next_block(db: &Stores, tx: &Transaction) -> Result<()> {
         return Ok(());
     }
     validate_tx_structure_noncoinbase(tx, height)?;
-    check_inputs_pq(db, tx, height, false)?;
+    check_inputs_pq(db, tx, height, Verify::Skip)?;
     validate_app_sanity(tx, height)
 }
 
@@ -853,7 +881,7 @@ fn check_inputs_pq(
     db: &Stores,
     tx: &Transaction,
     height: u64,
-    verify: bool,
+    mut verify: Verify<'_>,
 ) -> Result<(u64, u64, u64, Hash20)> {
     let mut coins: Vec<TxOut> = Vec::with_capacity(tx.inputs.len());
     let mut in_sum: u64 = 0;
@@ -914,8 +942,14 @@ fn check_inputs_pq(
                             }
                         }
                     }
-                    if verify {
-                        sigs.verify_slh(&sig_bytes, &pub32)?;
+                    match &mut verify {
+                        Verify::Now => sigs.verify_slh(&sig_bytes, &pub32)?,
+                        Verify::Skip => {}
+                        Verify::Later(jobs) => jobs.push(SigJob::New {
+                            digest: sigs.digest(),
+                            sig: Box::new(sig_bytes),
+                            pub32,
+                        }),
                     }
                     first.insert(addr, SigForm::New);
                 } else if sig.len() == MAX_SCRIPTSIG_BYTES {
@@ -926,8 +960,10 @@ fn check_inputs_pq(
                     if hash160(&pub33) != addr {
                         bail!("pubkey hash mismatch");
                     }
-                    if verify {
-                        sigs.verify(&sig64, &pub33)?;
+                    match &mut verify {
+                        Verify::Now => sigs.verify(&sig64, &pub33)?,
+                        Verify::Skip => {}
+                        Verify::Later(jobs) => jobs.push(SigJob::Old { digest: sigs.digest(), sig64, pub33 }),
                     }
                     first.insert(addr, SigForm::Old);
                 } else {
@@ -942,8 +978,10 @@ fn check_inputs_pq(
                 if hash160(&pub33) != addr {
                     bail!("pubkey hash mismatch");
                 }
-                if verify {
-                    sigs.verify(&sig64, &pub33)?;
+                match &mut verify {
+                    Verify::Now => sigs.verify(&sig64, &pub33)?,
+                    Verify::Skip => {}
+                    Verify::Later(jobs) => jobs.push(SigJob::Old { digest: sigs.digest(), sig64, pub33 }),
                 }
             }
             Some(SigForm::New) => {

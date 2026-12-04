@@ -11,7 +11,8 @@ use std::collections::HashMap;
 
 use csd::crypto::{
     hash160, hash160_new, key_commitment, sha256, sha256d, sig_tree_leaf, sig_tree_root,
-    sig_tree_root_of, sign_slh_digest, slh_keypair_from_seed, txid, verify_slh_digest, wtxid,
+    sig_tree_root_of, sign_slh_digest, slh_keypair_from_seed, txid, verify_sig_jobs,
+    verify_slh_digest, wtxid, SigJob,
 };
 use csd::params::{SLH_PUB_BYTES, SLH_SIG_BYTES};
 use csd::types::{AppPayload, OutPoint, Transaction, TxIn, TxOut};
@@ -221,4 +222,44 @@ fn nists_published_values() {
         }
     }
     assert_eq!((accepted, refused), (2, 12));
+}
+
+// A block's signatures are checked together, on one thread or on several. The verdict is the same
+// either way: all pass, or the error of the first that fails, by its place in the list.
+#[test]
+fn many_threads_give_the_verdict_of_one() {
+    let m = fixture();
+    let digest: [u8; 32] = arr(&m["digest"]);
+    let pk: [u8; SLH_PUB_BYTES] = arr(&m["pub"]);
+    let good = || SigJob::New { digest, sig: Box::new(arr(&m["sig_det"])), pub32: pk };
+    let bad_new = || {
+        let mut sig: [u8; SLH_SIG_BYTES] = arr(&m["sig_hedged"]);
+        sig[4000] ^= 1;
+        SigJob::New { digest, sig: Box::new(sig), pub32: pk }
+    };
+    let bad_old = || SigJob::Old { digest, sig64: [7u8; 64], pub33: [2u8; 33] };
+
+    let all_good: Vec<SigJob> = (0..9).map(|_| good()).collect();
+    for workers in [1, 2, 4, 16] {
+        verify_sig_jobs(&all_good, workers).expect("nine good signatures");
+        verify_sig_jobs(&[], workers).expect("no signatures at all");
+    }
+
+    // Two that fail, of different kinds: the one that stands first is the one reported.
+    let mixed = |first_old: bool| -> Vec<SigJob> {
+        let (x, y) = if first_old { (bad_old(), bad_new()) } else { (bad_new(), bad_old()) };
+        vec![good(), good(), x, good(), good(), good(), y, good(), good()]
+    };
+    for first_old in [true, false] {
+        let want = verify_sig_jobs(&mixed(first_old), 1).expect_err("a bad signature").to_string();
+        for workers in [2, 3, 4, 9, 16] {
+            let got = verify_sig_jobs(&mixed(first_old), workers).expect_err("a bad signature").to_string();
+            assert_eq!(got, want, "{workers} threads");
+        }
+    }
+    assert_ne!(
+        verify_sig_jobs(&mixed(true), 4).unwrap_err().to_string(),
+        verify_sig_jobs(&mixed(false), 4).unwrap_err().to_string(),
+        "the two kinds fail with different words, so the order is really what is tested"
+    );
 }
