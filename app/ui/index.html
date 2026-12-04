@@ -117,6 +117,12 @@
   .lfoot { display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
   .lseal { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
   .lseal svg { width: 14px; height: 14px; flex: none; color: var(--accent); }
+  .lnew { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .lnew svg { width: 15px; height: 15px; flex: none; color: var(--accent); }
+  .lnew p { flex: 1 1 260px; min-width: 0; margin: 0; color: var(--muted); }
+  .lnew p b { color: var(--ink); font-weight: 600; }
+  .lnew small { color: var(--muted); font-size: 12px; }
+  .lnew button:disabled { opacity: .45; cursor: default; }
   .lc { padding: 6px 16px 16px; }
   .lc .head { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 8px; }
   .lc .head b { font: 650 15px/1.2 var(--display); }
@@ -1341,6 +1347,12 @@
       await invoke("wallet_set", k);
       wallet = k;
     }
+    // a key from before letters hung on a secret of their own: it gets one now, kept beside it. The
+    // backup copied before doesn't hold it, which Letters says when it matters (renewNote).
+    else if (!wallet.secret) {
+      try { const secret = W.newSecret(); await invoke("wallet_set", { key: wallet.key, address: wallet.address, secret }); wallet = { ...wallet, secret }; store.set("doorway.keyCopied", null); }
+      catch (err) { console.warn("wallet:", err); }
+    }
     $("walletAddr").textContent = wallet.address;
     showBalance();
   }
@@ -1540,6 +1552,7 @@
   // whether this key's letterbox is open: seen in the records, or sent from here in the last half
   // hour and not in a block yet. (Its own key: the first test build kept a flag of the same name for
   // a letterbox in an older format, which made a letterbox look open that the network didn't have.)
+  const openedHere = new Map(); // conversations opened from here, until their records are read back: address -> { conv, at }
   const boxOpen = () => { const b = store.get("doorway.letterbox2"); return !!b && b.addr === wallet?.address && (b.seen || Date.now() - b.at < 30 * 60_000); };
 
   // the letters' records, read from the network and kept here (they're public), each time from
@@ -1598,9 +1611,18 @@
     try {
       if (!wallet) await loadWallet();
       const r = await letterRecords();
-      if (!LT.letterboxes(r.box).has(wallet.address.toLowerCase())) {
-        letterSay("Opening your letterbox…");
-        await writeRecords(r.node, r.tip, LT.LETTERBOX, LT.letterboxUris(LT.letterKeys(wallet.key)));
+      // (a letterbox from before, whose keys came from the signing key, is renewed: a new one is
+      // put up beside it, with keys from the secret, and is the one people write to from then on)
+      const had = LT.letterboxes(r.box).get(wallet.address.toLowerCase()), renew = !!had && had.v !== 3 && !!wallet.secret;
+      if (!had || renew) {
+        letterSay(renew ? "Renewing your letterbox…" : "Opening your letterbox…");
+        await writeRecords(r.node, r.tip, LT.LETTERBOX, LT.letterboxUris(wallet));
+      }
+      if (renew) {
+        store.set("doorway.letterbox2", { ...store.get("doorway.letterbox2"), addr: wallet.address, seen: true, old: true, renewed: Date.now() });
+        letterSay("Your letterbox is being renewed. It's ready in a few minutes.");
+        renderLetters(); setTimeout(showBalance, 3000); setTimeout(checkLetters, 180_000); setTimeout(checkLetters, 360_000);
+        lbusy = false; return;
       }
       store.set("doorway.letterbox2", { addr: wallet.address, at: Date.now(), seen: false });
       const nm = (store.get("doorway.names") ?? [])[0];
@@ -1608,7 +1630,7 @@
       renderLetters(); setTimeout(showBalance, 3000); setTimeout(checkLetters, 180_000); setTimeout(checkLetters, 360_000);
     } catch (err) {
       const m = String(err && err.message || err);
-      if (/Not enough CSD/.test(m)) needMore($("letterStatus"), "Opening your letterbox takes four posts' worth, and there isn't enough left."); else letterSay(m);
+      if (/Not enough CSD/.test(m)) needMore($("letterStatus"), "A letterbox takes four posts' worth, and there isn't enough left."); else letterSay(m);
     }
     lbusy = false;
   }
@@ -1735,20 +1757,20 @@
           }
           const members = mode === "add" ? [...new Set([...others, ...people.map(p => p.addr)])] : people.map(p => p.addr);
           if (members.length + 1 > LT.GROUP_MAX) throw new Error(`A group holds up to ${LT.GROUP_MAX} people, you included.`);
-          const conv = mode === "add" ? { ...asGroup(g), group: { ...asGroup(g).group, members: [me, ...members] } } : LT.newGroup(wallet.key, title, members, mode === "without" ? g.id : undefined);
+          const conv = mode === "add" ? { ...asGroup(g), group: { ...asGroup(g).group, members: [me, ...members] } } : LT.newGroup(wallet, title, members, mode === "without" ? g.id : undefined);
           // an invitation to everyone in it (when adding, the others get the longer list too, or
           // they wouldn't count the newcomers' messages)
           const r = await letterRecords();
-          const convs = await LT.conversations(wallet.key, r.let);
+          const convs = await LT.conversations(wallet, r.let);
           const mine = (store.get("doorway.names") ?? [])[0];
           const uris = [];
           for (const addr of members) {
-            let pair = convs.filter(c => c.a === addr || c.b === addr).sort((x, y) => x.height - y.height)[0];
+            const box = LT.letterboxes(r.box).get(addr);
+            let pair = LT.pairWith(wallet, convs, addr, box);
             if (!pair) {
-              const box = LT.letterboxes(r.box).get(addr);
               const who = people.find(p => p.addr === addr)?.name ?? whoIs(addr);
               if (!box) throw new Error(`${who} can't get letters yet: they need to open their letterbox first, in Doorway under Letters.`);
-              const o = await LT.openingUris(wallet.key, addr, box);
+              const o = await LT.openingUris(wallet, addr, box);
               pair = o.conversation; uris.push(...o.uris);
             }
             uris.push(...await LT.inviteUris(pair, conv, mine));
@@ -1828,7 +1850,10 @@
       const l = held().get(lview);
       if (!l) { lview = null; return renderLetters(); }
       const me = wallet.address.toLowerCase(), mineSent = l.from === me, other = mineSent ? l.to : l.from;
-      const answers = l.re && [...held().values()].find(x => x.conversation === l.conversation && LT.shortId(x) === l.re);
+      // (the letter it answers may be in an older conversation with the same person: the two were
+      // opened under different locks)
+      const pairOf = x => x.group || x.conversation === "diary" ? null : [x.from, x.to].sort().join("|");
+      const answers = l.re && [...held().values()].find(x => (x.conversation === l.conversation || (pairOf(x) && pairOf(x) === pairOf(l))) && LT.shortId(x) === l.re);
       v.innerHTML = `<div class="lread">
         <div class="head"><button class="lback" type="button" id="lback" aria-label="Back">${BACK}</button>${avatar(other)}
           <div class="who"><b>${mineSent ? "To " : ""}${whoHtml(other)}</b><small>${esc(new Date(l.at).toLocaleString([], { dateStyle: "long", timeStyle: "short" }))}</small></div></div>
@@ -1852,15 +1877,30 @@
       else
         v.innerHTML = `<div class="lempty">${ENVELOPE}<b>Nothing sent yet</b><p>Write to someone by their name. Only they can open it.</p></div>`;
       if ($("lopen")) $("lopen").onclick = openBox;
+      v.insertAdjacentHTML("afterbegin", renewNote()); renewWire();
       return;
     }
-    v.innerHTML = list.map(l => {
+    v.innerHTML = renewNote() + list.map(l => {
       const other = ltab === "in" ? l.from : l.to, isNew = ltab === "in" && !seen.has(l.id);
       return `<button class="lrow${isNew ? " new" : ""}" type="button" data-l="${esc(l.id)}">${avatar(other)}
         <span class="mid"><span class="ltop"><span class="who">${whoHtml(other)}</span>${l.pending ? `<span class="when going">${l.live ? "Just said" : "Sending"}</span>` : `<span class="when">${esc(whenSaid(l.at))}</span>`}</span>
         <span class="line"><b>${esc(l.subject || "(no subject)")}</b>  ${esc(l.body.slice(0, 160))}</span></span></button>`;
     }).join("");
     v.querySelectorAll("[data-l]").forEach(b => b.onclick = () => { lview = b.dataset.l; renderLetters(); });
+    renewWire();
+  }
+  // A letterbox from before, whose keys came from the signing key (resolver/src/letters.ts): said at
+  // the top of the inbox until it's renewed. The key is copied again first, because the copy kept
+  // before doesn't hold the secret the new letterbox hangs on.
+  const renewDue = () => { const b = store.get("doorway.letterbox2"); return !!wallet?.secret && !!b && b.addr === wallet.address && !!b.seen && !!b.old && !(b.renewed && Date.now() - b.renewed < 30 * 60_000); };
+  function renewNote() {
+    if (ltab !== "in" || !renewDue()) return "";
+    const copied = store.get("doorway.keyCopied") === wallet.address;
+    return `<div class="lnew">${LOCK}<p><b>Letters have a stronger lock now.</b> Renew your letterbox to use it.${copied ? "" : " Copy your key again first and keep the new copy: the one you kept before can't open letters sealed under the new lock."}</p>${copied ? "" : `<button type="button" id="lkey">Copy key</button>`}<button class="primary" type="button" id="lrenew"${copied ? "" : " disabled"}>Renew my letterbox</button><small>Four posts' worth, once.</small></div>`;
+  }
+  function renewWire() {
+    if ($("lkey")) $("lkey").onclick = () => copyKey().then(() => { letterSay("Key copied. Keep it somewhere safe: whoever has it can use your balance and read your letters."); renderLetters(); }).catch(() => {});
+    if ($("lrenew")) $("lrenew").onclick = openBox;
   }
   document.querySelectorAll("[data-ltab]").forEach(b => b.onclick = () => { ltab = b.dataset.ltab; lview = null; renderLetters(); });
   $("letterNew").onclick = () => { if (ltab === "groups") ltab = "in"; openWrite({}); };
@@ -1912,13 +1952,17 @@
         if (addr === wallet.address.toLowerCase()) throw new Error("That's you.");
         letterSay("Getting it ready…");
         const r = await letterRecords();
-        const convs = await LT.conversations(wallet.key, r.let);
-        let conv = convs.filter(c => c.a === addr || c.b === addr).sort((x, y) => x.height - y.height)[0], uris = [];
+        const convs = await LT.conversations(wallet, r.let);
+        // (a conversation under the new lock if there is one; a new one when both now have a new letterbox)
+        const box = LT.letterboxes(r.box).get(addr);
+        let conv = LT.pairWith(wallet, convs, addr, box), uris = [];
+        // (one opened from here in the last half hour, whose records aren't read back yet, is used again: not opened twice)
+        const just = openedHere.get(addr);
+        if (!conv && just && Date.now() - just.at < 30 * 60_000) conv = just.conv;
         if (!conv) {
-          const box = LT.letterboxes(r.box).get(addr);
           if (!box && LT.letterboxesComing(r.box).has(addr)) throw new Error(`${name ? name + " is" : "They're"} still opening their letterbox. Try again in a few minutes.`);
           if (!box) throw new Error(`${name ? name  : "They"} can't get letters yet. They need to open their letterbox first, in Doorway under Letters.`);
-          const o = await LT.openingUris(wallet.key, addr, box);
+          const o = await LT.openingUris(wallet, addr, box);
           conv = o.conversation; uris = o.uris;
         }
         const mine = (store.get("doorway.names") ?? [])[0];
@@ -1932,7 +1976,7 @@
         let shown = false;
         const show = async () => {
           if (shown) return; shown = true;
-          if (known) liveSend(conv, writing, stamp);
+          if (known) liveSend(conv, writing, stamp); else openedHere.set(addr, { conv, at: Date.now() });
           if (name) store.set("doorway.contacts", { ...contacts(), [addr]: name });
           const me = wallet.address.toLowerCase();
           const mine = await LT.letters([conv], uris.map((uri, i) => ({ id: "local" + i, proposer: me, uri, height: r.tip + 1, pos: i }))).catch(() => []);
@@ -2019,20 +2063,21 @@
       if (!wallet) await loadWallet();
       const r = await letterRecords(), me = wallet.address.toLowerCase();
       const prev = store.get("doorway.letterbox2");
-      if (LT.letterboxes(r.box).has(me)) {
+      const myBox = LT.letterboxes(r.box).get(me);
+      if (myBox) {
         if (!prev?.seen && /letterbox is opening/.test($("letterStatus").textContent)) { const nm = (store.get("doorway.names") ?? [])[0]; letterSay(`Your letterbox is open. Anyone can write to you${nm ? " at " + nm  : " once you have a name"}.`); }
-        store.set("doorway.letterbox2", { addr: wallet.address, at: prev?.at ?? Date.now(), seen: true });
+        store.set("doorway.letterbox2", { addr: wallet.address, at: prev?.at ?? Date.now(), seen: true, old: myBox.v !== 3, ...(myBox.v !== 3 && prev?.renewed ? { renewed: prev.renewed } : {}) });
       }
       else if (prev?.seen) store.set("doorway.letterbox2", { ...prev, seen: false });
       await resendMissing(r).catch(() => {});
-      const convs = await LT.conversations(wallet.key, r.let);
+      const convs = await LT.conversations(wallet, r.let);
       const found = await LT.groups(convs, r.let);
       const here = groupsHere();
       store.set("doorway.groups", [
         ...found.map(g => groupRow(g, { at: here.find(x => x.id === g.id)?.at ?? Date.now() })),
         ...here.filter(x => x.pending && !found.some(g => g.id === x.id) && Date.now() - x.at < 7 * DAY),
       ]);
-      const got = [...await LT.letters(convs, r.let), ...await LT.letters(groupsHere().map(asGroup), r.let), ...await LT.letters([LT.diary(wallet.key)], r.let)];
+      const got = [...await LT.letters(convs, r.let), ...await LT.letters(groupsHere().map(asGroup), r.let), ...await LT.letters(LT.diaries(wallet), r.let)];
       keepLetters(got);
       liveForget();
       liveConvs = [...convs, ...groupsHere().filter(x => !groupsLeft().has(x.id)).map(asGroup)];
@@ -2073,7 +2118,7 @@
     lbusy = true; $("dkeep").disabled = true; $("dtext").readOnly = true; $("dkeep").querySelector("span").textContent = "Keeping…";
     try {
       if (!wallet) await loadWallet();
-      const r = await letterRecords(), me = wallet.address.toLowerCase(), d = LT.diary(wallet.key);
+      const r = await letterRecords(), me = wallet.address.toLowerCase(), d = LT.diary(wallet);
       const uris = await LT.noteUris(d, { subject: "", body: text });
       let shown = false;
       const show = async () => {
@@ -2477,18 +2522,25 @@
   }
   if (store.get("doorway.buying")) setTimeout(watchBuying, 5000);
   $("walletCopy").onclick = () => navigator.clipboard.writeText(wallet.address).then(() => { $("walletCopy").textContent = "Copied"; setTimeout(() => $("walletCopy").textContent = "Copy address", 1500); }).catch(() => {});
-  $("walletBackup").onclick = () => navigator.clipboard.writeText(wallet.key).then(() => { $("walletStatus").textContent = "Key copied. Keep it somewhere safe: whoever has it can use your balance."; }).catch(() => {});
+  const copyKey = () => navigator.clipboard.writeText(W.backupOf(wallet)).then(() => { if (wallet.secret) store.set("doorway.keyCopied", wallet.address); return true; });
+  $("walletBackup").onclick = () => copyKey().then(() => { $("walletStatus").textContent = "Key copied. Keep it somewhere safe: whoever has it can use your balance and read your letters."; renderLetters(); }).catch(() => {});
   $("walletRestore").onsubmit = async e => {
     e.preventDefault();
     const t = $("walletRestoreText").value.trim();
     try {
-      const address = W.addressOf(t);
-      const key = "0x" + t.replace(/^0x/i, "").toLowerCase();
-      await invoke("wallet_set", { key, address });   // the key before is kept in Doorway's folder
-      wallet = { key, address };
+      const b = W.readBackup(t), { key, address } = b;
+      // a backup from before there was a secret: the secret this key has here stays if it's the same
+      // key, and otherwise it gets a new one, which can't open letters sealed to the one it had
+      const same = !b.secret && !!wallet && wallet.key === key && !!wallet.secret;
+      const secret = b.secret ?? (same ? wallet.secret : W.newSecret());
+      await invoke("wallet_set", { key, address, secret });   // the key before is kept in Doorway's folder
+      wallet = { key, address, secret };
+      store.set("doorway.keyCopied", b.secret ? address : null);
       $("walletRestoreText").value = "";
       $("walletAddr").textContent = address;
-      $("walletStatus").textContent = "Using that key now. The one before is kept in Doorway's folder (wallet-….json).";
+      $("walletStatus").textContent = b.secret ? "Using that key now. The one before is kept in Doorway's folder (wallet-….json)."
+        : same ? "That's the key already in use here. What you pasted was copied before letters got their new lock: copy your key again and keep the new copy."
+        : "Using that key now. It was copied before letters got their new lock, so it can't open letters sealed under that lock. Copy your key again and keep the new copy. The one before is kept in Doorway's folder (wallet-….json).";
       showBalance();
     } catch (err) { $("walletStatus").textContent = String(err && err.message || err); }
   };

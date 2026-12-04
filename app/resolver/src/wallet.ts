@@ -14,14 +14,29 @@ import { keccak_256 } from "@noble/hashes/sha3";
 // the most one write may cost without the person typing it in somewhere else
 export const MAX_FEE = 100_000_000n; // 1 CSD
 
-export function newKey(): { key: Hex; address: Hex } {
+// Doorway keeps two things for a person. The key signs: it is what the network knows them by, and
+// its public half is on the network with everything it signs. The secret is 32 random bytes that
+// nothing public leads to; what has to stay sealed whatever becomes of the key hangs on it (letters,
+// resolver/src/letters.ts). It is never derived from the key: anyone who worked the key out of its
+// public half would then have the secret too.
+export const newSecret = (): Hex => bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+export function newKey(): { key: Hex; address: Hex; secret: Hex } {
   const key = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
-  return { key, address: keyFromPrivate(hexToBytes(key)).addr20 };
+  return { key, address: keyFromPrivate(hexToBytes(key)).addr20, secret: newSecret() };
 }
-export function addressOf(key: string): Hex {
-  if (!/^(0x)?[0-9a-f]{64}$/i.test(key.trim())) throw new Error("That isn't a key backup: it's 64 hex characters.");
-  return keyFromPrivate(hexToBytes(("0x" + key.trim().replace(/^0x/i, "")) as Hex)).addr20;
+
+// A backup: the key and then the secret, 128 hex characters. A backup copied before there was a
+// secret is the key alone, 64 characters, and is still taken: it restores the key and everything
+// the key alone could read, and not the letters sealed to a secret it doesn't hold.
+export const backupOf = (w: { key: string; secret?: string | null }): string =>
+  w.key.replace(/^0x/i, "").toLowerCase() + (w.secret ? w.secret.replace(/^0x/i, "").toLowerCase() : "");
+export function readBackup(text: string): { key: Hex; address: Hex; secret: Hex | null } {
+  const t = text.replace(/\s+/g, "").replace(/^0x/i, "").toLowerCase();
+  if (!/^([0-9a-f]{64}|[0-9a-f]{128})$/.test(t)) throw new Error("That isn't a key backup: it's 128 hex characters, or 64 if it was copied before letters got their new lock.");
+  const key = ("0x" + t.slice(0, 64)) as Hex;
+  return { key, address: keyFromPrivate(hexToBytes(key)).addr20, secret: t.length === 128 ? (("0x" + t.slice(64)) as Hex) : null };
 }
+export const addressOf = (backup: string): Hex => readBackup(backup).address;
 
 // What a site asked for, read strictly: a record (propose) or an attestation, and its fee
 // `burn`: CSD sent to the all-zero address, which nobody can spend; only for keeping a site

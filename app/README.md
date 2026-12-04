@@ -106,6 +106,12 @@ write without asking, up to 1 CSD a day, and stop that in Settings.
 - The first time, it takes one of the invites people leave for newcomers, so writing just works.
 - *Settings* shows the key's address and balance, copies the key to back it up, and takes a key to
   use instead (the one before is kept in Doorway's folder as `wallet-….json`).
+- A backup is two things, copied together as 128 hex characters: the key, which signs, and a
+  secret that letters hang on. The key's public half is on the network with everything it signs;
+  nothing public leads to the secret, and it's never derived from the key. So whatever becomes of
+  the key, letters sealed to the secret stay sealed. A backup copied before there was a secret is
+  the key alone, 64 characters: it's still taken, and restores everything but those letters. A
+  letterbox opened before then is renewed once, in Letters, after the key is copied again.
 - Sites built with the kit use it by themselves (`writingKey()`); opened anywhere else, they keep a
   key in the browser as before.
 

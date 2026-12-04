@@ -37,6 +37,20 @@ ok(refused({ app: keep, fee: "25000000", burn: "1000" }), "only whole years");
 ok(refused({ app: keep, fee: "25000000", burn: String(1000n * 25_000_000n) }), "at most 1000 years");
 const { key, address } = wallet.newKey();
 ok(wallet.addressOf(key) === address, "a key's address");
+{
+  // the backup: the key and the secret together; one from before is the key alone
+  const w = wallet.newKey(), b = wallet.backupOf(w);
+  ok(/^0x[0-9a-f]{64}$/.test(w.secret) && w.secret !== w.key && wallet.newKey().secret !== w.secret, "a new key comes with a secret of its own, random each time");
+  ok(/^[0-9a-f]{128}$/.test(b), "a backup is 128 hex characters");
+  const r = wallet.readBackup(b);
+  ok(r.key === w.key && r.address === w.address && r.secret === w.secret, "and gives back the key, its address and the secret");
+  ok(wallet.readBackup(`  0x${b.slice(0, 70)}\n${b.slice(70).toUpperCase()} `).secret === w.secret, "however it was pasted");
+  const before = wallet.readBackup(w.key);
+  ok(before.key === w.key && before.address === w.address && before.secret === null, "a backup from before there was a secret restores the key, and says it holds no secret");
+  ok(wallet.backupOf({ key: w.key }) === w.key.slice(2) && wallet.addressOf(b) === w.address, "a key with no secret backs up as it always did");
+  const bad = (t: string) => { try { wallet.readBackup(t); return false; } catch { return true; } };
+  ok(bad("") && bad(b.slice(1)) && bad(b + "00") && bad(b.replace(/.$/, "g")) && bad(w.key.slice(0, 40)), "anything else isn't a backup");
+}
 const authHash = "0x" + "22".repeat(32);
 const p = wallet.prove(key as any, authHash);
 const digest = keccak_256(concat(utf8("AON CSD/USDC: I control this CSD address for trade "), hexToBytes(authHash as any)));

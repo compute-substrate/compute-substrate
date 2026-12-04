@@ -802,28 +802,50 @@ fn answer_ask(asks: tauri::State<'_, Arc<Asks>>, id: u64, ok: Option<serde_json:
     }
 }
 
-// The key itself, for the window alone (a site can't call commands; it only reaches the server above)
-#[tauri::command]
-fn wallet_get(app: tauri::AppHandle) -> Option<serde_json::Value> {
-    serde_json::from_str(&fs::read_to_string(wallet_file(&app).ok()?).ok()?).ok()
-}
-
-#[tauri::command]
-fn wallet_set(app: tauri::AppHandle, key: String, address: String) -> Result<(), String> {
+// What the key file holds for (key, address, secret), given what it held before
+fn wallet_json(key: &str, address: &str, secret: Option<&str>, had: Option<&serde_json::Value>) -> Result<serde_json::Value, String> {
     let key = key.trim().to_ascii_lowercase();
     let address = address.trim().to_ascii_lowercase();
     let hex = |s: &str, n: usize| s.len() == n + 2 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit());
     if !hex(&key, 64) || !hex(&address, 40) {
         return Err("That isn't a key.".into());
     }
+    let secret = match secret.map(|s| s.trim().to_ascii_lowercase()) {
+        Some(s) if hex(&s, 64) => Some(s),
+        Some(_) => return Err("That isn't a key.".into()),
+        None => had
+            .filter(|h| h.get("key").and_then(|k| k.as_str()) == Some(key.as_str()))
+            .and_then(|h| h.get("secret").and_then(|s| s.as_str()))
+            .filter(|s| hex(s, 64))
+            .map(str::to_string),
+    };
+    Ok(match secret {
+        Some(s) => serde_json::json!({ "key": key, "address": address, "secret": s }),
+        None => serde_json::json!({ "key": key, "address": address }),
+    })
+}
+
+// The key itself, for the window alone (a site can't call commands; it only reaches the server above)
+#[tauri::command]
+fn wallet_get(app: tauri::AppHandle) -> Option<serde_json::Value> {
+    serde_json::from_str(&fs::read_to_string(wallet_file(&app).ok()?).ok()?).ok()
+}
+
+// `secret`: the 32 bytes letters hang on (resolver/src/wallet.ts), kept beside the key. Given none
+// for the key the file already holds, the secret it holds stays: a write that only knows the key
+// must never lose it.
+#[tauri::command]
+fn wallet_set(app: tauri::AppHandle, key: String, address: String, secret: Option<String>) -> Result<(), String> {
     let file = wallet_file(&app)?;
+    let had: Option<serde_json::Value> = fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let kept = wallet_json(&key, &address, secret.as_deref(), had.as_ref())?;
     fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
     // the old one, if any, is kept beside it: replacing a key must never lose the one before
     if file.exists() {
         let _ = fs::copy(&file, file.with_file_name(format!("wallet-{}.json", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))));
     }
     let tmp = file.with_extension("part");
-    fs::write(&tmp, serde_json::to_vec_pretty(&serde_json::json!({ "key": key, "address": address })).unwrap()).map_err(|e| e.to_string())?;
+    fs::write(&tmp, serde_json::to_vec_pretty(&kept).unwrap()).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1682,6 +1704,27 @@ mod tests {
         assert!(!valid_peer("/ip4/1.2.3.4/tcp/17999/p2p/12D3KooWHKcjL8M5snr3GniC8xRtGJGbGhPSdGiqtZNRz6UFj1t3,/ip4/5.6.7.8"));
         assert!(!valid_peer("/ip4/1.2.3.4/tcp/17999"));
         assert!(!valid_peer("--rpc 0.0.0.0:8789"));
+    }
+
+    #[test]
+    fn the_key_file_keeps_its_secret() {
+        let (key, addr, secret) = (format!("0x{}", "ab".repeat(32)), format!("0x{}", "cd".repeat(20)), format!("0x{}", "12".repeat(32)));
+        // a key with a secret is kept with it
+        let with = wallet_json(&key, &addr, Some(&secret), None).unwrap();
+        assert_eq!(with["secret"], secret.as_str());
+        assert_eq!(with["key"], key.as_str());
+        // a write that only knows the key leaves the secret the file holds for that key
+        let again = wallet_json(&key.to_uppercase().replace("0X", "0x"), &addr, None, Some(&with)).unwrap();
+        assert_eq!(again["secret"], secret.as_str());
+        // another key never inherits it
+        let other = wallet_json(&format!("0x{}", "ef".repeat(32)), &addr, None, Some(&with)).unwrap();
+        assert!(other.get("secret").is_none());
+        // a key file from before there was a secret reads as it always did
+        let before = wallet_json(&key, &addr, None, None).unwrap();
+        assert!(before.get("secret").is_none());
+        // and what isn't a key, or a secret, is refused
+        assert!(wallet_json("0x1234", &addr, None, None).is_err());
+        assert!(wallet_json(&key, &addr, Some("0x1234"), None).is_err());
     }
 
     #[test]

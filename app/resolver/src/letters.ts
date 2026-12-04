@@ -27,7 +27,24 @@
 // is public (the network records its writer), and so is when; who it's for and what it says aren't.
 // Letters can't be unsent, and a key that leaks later opens every letter it could read.
 //
-// The letter keys come from Doorway's key, so a key's backup restores its letters too.
+// Where the letter keys come from, and why there are two kinds of letterbox and opening.
+//
+// At first (lb2, lo2) the letter keys were derived from Doorway's signing key. That key's public
+// half is on the network with every record it signs, so whoever can one day work a signing key out
+// of its public half gets the letter keys with it, ML-KEM's included, and every letter that key
+// could read. The tag on an opening came from the X25519 exchange alone, so the same person could
+// also tell who each conversation was with.
+//
+// Now (lb3, lo3) the letter keys come from a secret of their own: 32 random bytes Doorway keeps
+// beside the signing key, which no public value leads to. And an opening's tag comes from both
+// shared secrets, so finding one's own openings takes the ML-KEM key too. Notes are as they were:
+// what seals them is the conversation's secret, and that is what changed.
+//
+// Old letterboxes and openings are still read, with the old keys, so nothing written before is
+// lost. They stay as exposed as they were: a record can't be taken back. A conversation is opened
+// the new way when both sides have a new letterbox, and written to from then on.
+//
+// A backup is the signing key and the secret together (wallet.ts), so it restores letters too.
 import { x25519 } from "@noble/curves/ed25519";
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { hkdf } from "@noble/hashes/hkdf";
@@ -49,7 +66,7 @@ export const NOTE_TEXT = NOTE_PLAIN - NOTE_HEAD;
 
 const b64u = (b: Uint8Array) => { let s = ""; for (const x of b) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
 const unb64u = (s: string) => { const t = s.replace(/-/g, "+").replace(/_/g, "/"); return Uint8Array.from(atob(t + "=".repeat((4 - t.length % 4) % 4)), c => c.charCodeAt(0)); };
-const info = (s: string) => utf8(`csd.letters/v2 ${s}`);
+const info = (s: string, v: 2 | 3 = 2) => utf8(`csd.letters/v${v} ${s}`);
 const eq = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 const rand = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 const low = (a: string) => a.toLowerCase() as Hex;
@@ -62,13 +79,23 @@ async function gcm(key: Uint8Array, nonce: Uint8Array, data: Uint8Array, open: b
 
 // ── Keys ───────────────────────────────────────────────────────────────────────────────────────
 export type LetterKeys = { x: { secret: Uint8Array; public: Uint8Array }; kem: { secretKey: Uint8Array; publicKey: Uint8Array }; self: Uint8Array };
-export type Letterbox = { x25519: Uint8Array; mlkem: Uint8Array };
+// `v`: 3 for a letterbox whose keys come from the secret, 2 for one from before
+export type Letterbox = { x25519: Uint8Array; mlkem: Uint8Array; v: 2 | 3 };
+// Who is reading or writing: Doorway's signing key, and its secret (none in a Doorway from before
+// there was one). A bare key is taken as a key with no secret.
+export type Me = { key: Hex; secret?: Hex | null };
+const meOf = (m: Hex | Me): Me => typeof m === "string" ? { key: m } : m;
+const addrOf = (m: Me) => low(keyFromPrivate(hexToBytes(m.key)).addr20);
 
-export function letterKeys(key: Hex): LetterKeys {
-  const seed = hkdf(sha256, hexToBytes(key), utf8("csd.letters"), info("keys"), 128);
+const keysFrom = (root: Hex, v: 2 | 3): LetterKeys => {
+  const seed = hkdf(sha256, hexToBytes(root), utf8("csd.letters"), info("keys", v), 128);
   const xs = seed.slice(0, 32);
   return { x: { secret: xs, public: x25519.getPublicKey(xs) }, kem: ml_kem768.keygen(seed.slice(32, 96)), self: seed.slice(96, 128) };
-}
+};
+// The letter keys from before, derived from the signing key: for reading what was sent to them
+export const letterKeys = (key: Hex): LetterKeys => keysFrom(key, 2);
+// The letter keys now, derived from the secret and from nothing else
+export const letterKeys3 = (secret: Hex): LetterKeys => keysFrom(secret, 3);
 
 // ── Records: what goes in a uri ────────────────────────────────────────────────────────────────
 // a multi-part record: <kind>.<group>.<part>.<parts>.<data>
@@ -76,7 +103,7 @@ function parts(kind: string, group: string, data: Uint8Array): string[] {
   const s = b64u(data), n = Math.ceil(s.length / CHUNK);
   return Array.from({ length: n }, (_, i) => `${kind}.${group}.${i}.${n}.${s.slice(i * CHUNK, (i + 1) * CHUNK)}`);
 }
-const PART = /^(lb2|lo2)\.([A-Za-z0-9_-]{11})\.(\d)\.(\d)\.([A-Za-z0-9_-]+)$/;
+const PART = /^(lb2|lo2|lb3|lo3)\.([A-Za-z0-9_-]{11})\.(\d)\.(\d)\.([A-Za-z0-9_-]+)$/;
 
 export type Rec = { id: string; proposer: Hex; uri: string; height: number; pos: number };
 
@@ -101,69 +128,105 @@ function joined(recs: Rec[], kind: string): { proposer: Hex; group: string; data
   return out;
 }
 
-// A letterbox: its records
-export function letterboxUris(k: LetterKeys): string[] {
-  return parts("lb2", b64u(rand(8)), concat(k.x.public, k.kem.publicKey));
+// A letterbox: its records. With a secret it's the new kind, with its keys from the secret; given
+// letter keys as they were (or a bare signing key), the kind from before.
+export function letterboxUris(who: LetterKeys | Hex | Me): string[] {
+  if (typeof who !== "string" && "x" in who) return parts("lb2", b64u(rand(8)), concat(who.x.public, who.kem.publicKey));
+  const m = meOf(who), k = m.secret ? letterKeys3(m.secret) : letterKeys(m.key);
+  return parts(m.secret ? "lb3" : "lb2", b64u(rand(8)), concat(k.x.public, k.kem.publicKey));
 }
-// Every key's newest letterbox, from csd.letterbox records
+// Every key's letterbox, from csd.letterbox records: its newest of the new kind if it has one, else
+// its newest from before
 export function letterboxes(recs: Rec[]): Map<Hex, Letterbox> {
   const out = new Map<Hex, Letterbox & { at: number }>();
-  for (const g of joined(recs, "lb2")) {
+  for (const v of [2, 3] as const) for (const g of joined(recs, `lb${v}`)) {
     if (g.data.length !== 32 + 1184) continue;
     const at = g.height * 1e6 + g.pos, had = out.get(g.proposer);
-    if (!had || had.at < at) out.set(g.proposer, { x25519: g.data.slice(0, 32), mlkem: g.data.slice(32), at });
+    if (!had || had.v < v || (had.v === v && had.at < at)) out.set(g.proposer, { x25519: g.data.slice(0, 32), mlkem: g.data.slice(32), v, at });
   }
-  return new Map([...out].map(([a, b]) => [a, { x25519: b.x25519, mlkem: b.mlkem }]));
+  return new Map([...out].map(([a, b]) => [a, { x25519: b.x25519, mlkem: b.mlkem, v: b.v }]));
 }
 
 // Keys with a letterbox on its way: some of its records are in blocks, not yet all
 export function letterboxesComing(recs: Rec[]): Set<Hex> {
   const done = letterboxes(recs), out = new Set<Hex>();
-  for (const r of recs) if (r.uri.startsWith("lb2.") && !done.has(r.proposer)) out.add(r.proposer);
+  for (const r of recs) if (/^lb[23]\./.test(r.uri) && !done.has(r.proposer)) out.add(r.proposer);
   return out;
 }
 
 // A conversation between two keys: who started it, who it's with, and the secret they share
-export type Conversation = { id: string; a: Hex; b: Hex; secret: Uint8Array; height: number; group?: { title: string; members: Hex[]; by: Hex; prev?: string } };
+// `v`: 3 for a conversation opened the new way (its secret hangs on the two secrets, not on a signing key)
+export type Conversation = { id: string; a: Hex; b: Hex; secret: Uint8Array; height: number; v?: 3; group?: { title: string; members: Hex[]; by: Hex; prev?: string } };
 
-const secretOf = (xs: Uint8Array, ks: Uint8Array, group: string, a: Hex, b: Hex) =>
-  hkdf(sha256, concat(xs, ks), utf8(group), info(`conversation ${low(a)} ${low(b)}`), 32);
+const secretOf = (xs: Uint8Array, ks: Uint8Array, group: string, a: Hex, b: Hex, v: 2 | 3 = 2) =>
+  hkdf(sha256, concat(xs, ks), utf8(group), info(`conversation ${low(a)} ${low(b)}`, v), 32);
+// The tag that lets the one it's for recognise an opening. Before: from the X25519 secret alone.
+// Now: from both shared secrets, so it takes the ML-KEM key to compute as well.
+const openingTag = (xs: Uint8Array, ks: Uint8Array, v: 2 | 3) =>
+  v === 3 ? hkdf(sha256, concat(xs, ks), undefined, info("opening tag", 3), 9) : hkdf(sha256, xs, undefined, info("opening tag"), 9);
 
-// Starting a conversation with `to`: its records, and the conversation (for the notes that follow)
-export async function openingUris(key: Hex, to: Hex, box: Letterbox): Promise<{ uris: string[]; conversation: Conversation }> {
-  const me = low(keyFromPrivate(hexToBytes(key)).addr20), k = letterKeys(key), group = b64u(rand(8));
+// Starting a conversation with `to`: its records, and the conversation (for the notes that follow).
+// The new way when their letterbox is the new kind; to a letterbox from before, as before.
+export async function openingUris(who: Hex | Me, to: Hex, box: Letterbox): Promise<{ uris: string[]; conversation: Conversation }> {
+  const m = meOf(who), me = addrOf(m), group = b64u(rand(8));
+  if (box.v === 3 && !m.secret) throw new Error("That letterbox is a newer kind than this Doorway can write to.");
+  const v = box.v === 3 ? 3 : 2, k = v === 3 ? letterKeys3(m.secret!) : letterKeys(m.key);
   const es = x25519.utils.randomPrivateKey(), eph = x25519.getPublicKey(es);
   const xs = x25519.getSharedSecret(es, box.x25519);
   const { cipherText, sharedSecret } = ml_kem768.encapsulate(box.mlkem);
-  const secret = secretOf(xs, sharedSecret, group, me, low(to));
+  const secret = secretOf(xs, sharedSecret, group, me, low(to), v);
   // the secret, and who it's with, sealed for the writer: recoverable from the records with the
-  // writer's key alone
+  // writer's own letter keys alone
   const n = rand(12), mine = concat(n, await gcm(k.self, n, concat(secret, hexToBytes(low(to))), false));
-  const tag = hkdf(sha256, xs, undefined, info("opening tag"), 9);
   // eph 32 | tag 9 | sealed for the writer 80 | ML-KEM ciphertext 1088
-  return { uris: parts("lo2", group, concat(eph, tag, mine, cipherText)), conversation: { id: group, a: me, b: low(to), secret, height: 0 } };
+  return { uris: parts(`lo${v}`, group, concat(eph, openingTag(xs, sharedSecret, v), mine, cipherText)), conversation: { id: group, a: me, b: low(to), secret, height: 0, ...(v === 3 ? { v: 3 as const } : {}) } };
 }
 
+// What an opening someone else wrote turned out to be for these letter keys: a conversation's
+// secret, or nothing. Kept, because the new kind takes an ML-KEM decapsulation to tell, for every
+// opening on the network, each time the letters are read.
+const tried = new Map<string, Uint8Array | null>();
+
 // The conversations this key is in, from csd.letters records: those it started (its own sealed
-// copy of the secret) and those started with it (its tag, then its keys)
-export async function conversations(key: Hex, recs: Rec[]): Promise<Conversation[]> {
-  const me = low(keyFromPrivate(hexToBytes(key)).addr20), k = letterKeys(key), out: Conversation[] = [];
-  for (const g of joined(recs, "lo2")) {
-    if (g.data.length !== 32 + 9 + 80 + 1088) continue;
-    const eph = g.data.slice(0, 32), tag = g.data.slice(32, 41), mine = g.data.slice(41, 121), ct = g.data.slice(121);
-    try {
-      if (g.proposer === me) {
-        const opened = await gcm(k.self, mine.slice(0, 12), mine.slice(12), true);
-        out.push({ id: g.group, a: me, b: low(bytesToHex(opened.slice(32, 52))), secret: opened.slice(0, 32), height: g.height });
-        continue;
-      }
-      const xs = x25519.getSharedSecret(k.x.secret, eph);
-      if (!eq(hkdf(sha256, xs, undefined, info("opening tag"), 9), tag)) continue;
-      const ks = ml_kem768.decapsulate(ct, k.kem.secretKey);
-      out.push({ id: g.group, a: g.proposer, b: me, secret: secretOf(xs, ks, g.group, g.proposer, me), height: g.height });
-    } catch {}
+// copy of the secret) and those started with it (its keys, then its tag), of both kinds
+export async function conversations(who: Hex | Me, recs: Rec[]): Promise<Conversation[]> {
+  const m = meOf(who), me = addrOf(m), out: Conversation[] = [];
+  for (const v of [2, 3] as const) {
+    if (v === 3 && !m.secret) continue;
+    const k = v === 3 ? letterKeys3(m.secret!) : letterKeys(m.key), mark = b64u(k.x.public);
+    for (const g of joined(recs, `lo${v}`)) {
+      if (g.data.length !== 32 + 9 + 80 + 1088) continue;
+      const eph = g.data.slice(0, 32), tag = g.data.slice(32, 41), mine = g.data.slice(41, 121), ct = g.data.slice(121);
+      const more = v === 3 ? { v: 3 as const } : {};
+      try {
+        if (g.proposer === me) {
+          const opened = await gcm(k.self, mine.slice(0, 12), mine.slice(12), true);
+          out.push({ id: g.group, a: me, b: low(bytesToHex(opened.slice(32, 52))), secret: opened.slice(0, 32), height: g.height, ...more });
+          continue;
+        }
+        const at = `${mark}|${g.proposer}|${g.group}|${b64u(sha256(g.data))}`;
+        let secret = tried.get(at);
+        if (secret === undefined) {
+          secret = null;
+          const xs = x25519.getSharedSecret(k.x.secret, eph);
+          if (v === 2) { if (eq(openingTag(xs, xs, 2), tag)) secret = secretOf(xs, ml_kem768.decapsulate(ct, k.kem.secretKey), g.group, g.proposer, me); }
+          else { const ks = ml_kem768.decapsulate(ct, k.kem.secretKey); if (eq(openingTag(xs, ks, 3), tag)) secret = secretOf(xs, ks, g.group, g.proposer, me, 3); }
+          if (tried.size > 50_000) tried.clear();
+          tried.set(at, secret);
+        }
+        if (secret) out.push({ id: g.group, a: g.proposer, b: me, secret, height: g.height, ...more });
+      } catch {}
+    }
   }
   return out;
+}
+
+// The conversation to write to `addr` in, among those this key is in. One opened the new way if
+// there is one. None, so that a new one is opened, when the only ones are from before and both
+// sides now have a new letterbox (`box` is theirs). Otherwise the oldest.
+export function pairWith(who: Hex | Me, convs: Conversation[], addr: Hex, box?: Letterbox): Conversation | undefined {
+  const a = low(addr), all = convs.filter(c => !c.group && (c.a === a || c.b === a)).sort((x, y) => x.height - y.height);
+  return all.find(c => c.v === 3) ?? (meOf(who).secret && box?.v === 3 ? undefined : all[0]);
 }
 
 // ── Notes ──────────────────────────────────────────────────────────────────────────────────────
@@ -311,10 +374,10 @@ const trimmed = (plain: Uint8Array) => { let end = plain.length; while (end > NO
 export const liveSpeaker = (): CsdKey => keyFromPrivate(rand(32));
 
 // The pieces to say for a letter: each LIVE_TEXT_MAX characters. None when it's too long to say live.
-export async function liveSaid(c: Conversation, key: Hex, letter: Writing, stamp: Stamp): Promise<string[]> {
+export async function liveSaid(c: Conversation, who: Hex | Me, letter: Writing, stamp: Stamp): Promise<string[]> {
   const notes = notePlains(letter, stamp).map(trimmed);
   const body = concat(Uint8Array.of(notes.length), ...notes.flatMap(n => [Uint8Array.of(n.length & 255, n.length >> 8), n]));
-  const sig = secp256k1.sign(liveDigest(c, body), hexToBytes(key), { lowS: true });
+  const sig = secp256k1.sign(liveDigest(c, body), hexToBytes(meOf(who).key), { lowS: true });
   const nonce = rand(12);
   const sealed = concat(liveTag(c, nonce), nonce, await gcm(liveKey(c), nonce, concat(sig.toCompactRawBytes(), Uint8Array.of(sig.recovery), body), false));
   const wire = concat(Uint8Array.of(sealed.length & 255, sealed.length >> 8), sealed);
@@ -380,13 +443,23 @@ export const liveDoorsFor = (node: string, also: string[] = []) => liveDoors(con
 export { live };
 
 // ── The diary ─────────────────────────────────────────────────────────────────────────────────
-// Entries only their writer can read: notes (as above) in a conversation with themselves, sealed
-// with a secret derived from their key alone. They sit among letters, the same size and shape, so
-// nobody can tell a diary entry from a letter; with only the key and the records, every entry comes
-// back. info "csd.letters/v2 diary", salt "csd.letters", 32 bytes, from the key.
-export function diary(key: Hex): Conversation {
-  const me = low(keyFromPrivate(hexToBytes(key)).addr20);
-  return { id: "diary", a: me, b: me, secret: hkdf(sha256, hexToBytes(key), utf8("csd.letters"), info("diary"), 32), height: 0 };
+// Entries only their writer can read: notes (as above) in a conversation with themselves. They sit
+// among letters, the same size and shape, so nobody can tell a diary entry from a letter; with only
+// the backup and the records, every entry comes back.
+//
+// The diary's secret came from the signing key at first (info "csd.letters/v2 diary", salt
+// "csd.letters", 32 bytes), which left it open to whoever works that key out of its public half.
+// With a secret, it comes from the secret (info "csd.letters/v3 diary"). `diary` is the one to
+// write in; `diaries` are the ones to read: that one, and the one from before.
+const diaryOf = (m: Me, v: 2 | 3): Conversation =>
+  ({ id: "diary", a: addrOf(m), b: addrOf(m), secret: hkdf(sha256, hexToBytes(v === 3 ? m.secret! : m.key), utf8("csd.letters"), info("diary", v), 32), height: 0, ...(v === 3 ? { v: 3 as const } : {}) });
+export function diary(who: Hex | Me): Conversation {
+  const m = meOf(who);
+  return diaryOf(m, m.secret ? 3 : 2);
+}
+export function diaries(who: Hex | Me): Conversation[] {
+  const m = meOf(who);
+  return m.secret ? [diaryOf(m, 3), diaryOf(m, 2)] : [diaryOf(m, 2)];
 }
 
 // ── Groups ─────────────────────────────────────────────────────────────────────────────────────
@@ -396,8 +469,8 @@ const GROUP_ID = /^[A-Za-z0-9_-]{11}$/;
 // A new group: its id and secret (members are given them by invitations). `prev`: the group this
 // one continues from, when it carries on without someone (nobody is ever taken out of a group: what
 // they read, they read; a group carries on as a new one instead)
-export function newGroup(key: Hex, title: string, members: Hex[], prev?: string): Conversation {
-  const me = low(keyFromPrivate(hexToBytes(key)).addr20);
+export function newGroup(who: Hex | Me, title: string, members: Hex[], prev?: string): Conversation {
+  const me = addrOf(meOf(who));
   const all = [...new Set([me, ...members.map(low)])];
   if (all.length < 2) throw new Error("A group needs someone besides you.");
   if (all.length > GROUP_MAX) throw new Error(`A group holds up to ${GROUP_MAX} people.`);

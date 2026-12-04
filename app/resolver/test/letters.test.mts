@@ -219,5 +219,95 @@ ok(L.costOf(4) === 1 && L.costOf(1) === 0.25, "a record costs a post (0.25)");
   ok((await hearAll(inv, [bobConv])).length === 0, "an invitation is never taken from the live channel, only from its records");
 }
 
+// ── Letters hung on a secret of their own, not on the signing key ──────────────────────────────
+// The letter keys used to come from the signing key, whose public half is on the network. Whoever
+// worked a signing key out of that would have had every letter it could read. Now they come from a
+// secret nothing public leads to. What's checked: the new kinds work both ways; everything from
+// before is still read; and a signing key alone, with every record there is, opens nothing new.
+{
+  const { x25519 } = await import("@noble/curves/ed25519");
+  const { hkdf } = await import("@noble/hashes/hkdf");
+  const { sha256 } = await import("@noble/hashes/sha256");
+  const { ml_kem768 } = await import("@noble/post-quantum/ml-kem.js");
+  const unb64u = (s: string) => { const t = s.replace(/-/g, "+").replace(/_/g, "/"); return Uint8Array.from(atob(t + "=".repeat((4 - t.length % 4) % 4)), c => c.charCodeAt(0)); };
+  const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const utf8 = (s: string) => new TextEncoder().encode(s);
+  const cat = (...p: Uint8Array[]) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+  const me = (key: Hex): L.Me => ({ key, secret: newKey() });
+  const ann = me(newKey()), ben = me(newKey()), old = newKey();        // `old`: a Doorway from before, a signing key and nothing else
+
+  // keys
+  const k3 = L.letterKeys3(ann.secret as Hex), k2 = L.letterKeys(ann.key);
+  ok(!same(k3.x.public, k2.x.public) && !same(k3.kem.publicKey, k2.kem.publicKey) && !same(k3.self, k2.self), "the new letter keys share nothing with the ones from the signing key");
+  ok(same(L.letterKeys3(ann.secret as Hex).kem.publicKey, k3.kem.publicKey) && !same(L.letterKeys3(newKey()).x.public, k3.x.public), "they come from the secret, the same each time, and from nothing else");
+
+  // letterboxes
+  const benBox3 = L.letterboxUris(ben);
+  ok(benBox3.length === 4 && fits(benBox3) && benBox3.every(u => u.startsWith("lb3.")), "a new letterbox is four records of the new kind, each within 512 bytes");
+  const benBoxes = [...recs(ben.key, L.letterboxUris(L.letterKeys(ben.key))), ...recs(ben.key, benBox3)];
+  const box3 = L.letterboxes(benBoxes).get(addr(ben.key))!;
+  ok(box3.v === 3 && same(box3.mlkem, L.letterKeys3(ben.secret as Hex).kem.publicKey), "with both kinds on the network, the new letterbox is the one used");
+  ok(L.letterboxes([...recs(ben.key, benBox3), ...recs(ben.key, L.letterboxUris(L.letterKeys(ben.key)))]).get(addr(ben.key))!.v === 3, "whichever was posted last");
+  const box2 = L.letterboxes(benBoxes.slice(0, 4)).get(addr(ben.key))!;
+  ok(box2.v === 2, "a letterbox from before is still a letterbox");
+  ok(L.letterboxesComing(recs(ben.key, benBox3).slice(0, 2)).has(addr(ben.key)), "a new letterbox with records still to come counts as on its way");
+
+  // an opening the new way
+  const o3 = await L.openingUris(ann, addr(ben.key), box3);
+  ok(o3.uris.length === 4 && fits(o3.uris) && o3.uris.every(u => u.startsWith("lo3.")) && o3.conversation.v === 3, "to a new letterbox, an opening is four records of the new kind");
+  const open3 = recs(ann.key, o3.uris);
+  const [annC] = await L.conversations(ann, open3), [benC] = await L.conversations(ben, open3);
+  ok(annC && benC && same(annC.secret, benC.secret) && same(annC.secret, o3.conversation.secret) && annC.v === 3 && benC.v === 3, "both get the same secret from the records, and know it was opened the new way");
+  ok(annC.b === addr(ben.key) && benC.a === addr(ann.key), "and who it's with");
+
+  // the property: the signing keys alone open nothing
+  ok((await L.conversations(ann.key, open3)).length === 0 && (await L.conversations(ben.key, open3)).length === 0, "with the signing keys alone, and every record, neither side's conversation can be found");
+  ok((await L.conversations({ key: ben.key, secret: newKey() }, open3)).length === 0, "nor with the signing key and a different secret");
+  ok((await L.conversations(me(eve), open3)).length === 0, "nor by anyone else");
+  {
+    // the tag takes the ML-KEM secret to compute, not just the X25519 one
+    const data = unb64u(open3.map(r => r.uri.split(".")[4]).join(""));
+    const eph = data.slice(0, 32), tag = data.slice(32, 41), ct = data.slice(121);
+    const kb = L.letterKeys3(ben.secret as Hex), xs = x25519.getSharedSecret(kb.x.secret, eph), ks = ml_kem768.decapsulate(ct, kb.kem.secretKey);
+    ok(same(hkdf(sha256, cat(xs, ks), undefined, utf8("csd.letters/v3 opening tag"), 9), tag), "the tag on a new opening comes from both shared secrets");
+    ok(!same(hkdf(sha256, xs, undefined, utf8("csd.letters/v3 opening tag"), 9), tag) && !same(hkdf(sha256, xs, undefined, utf8("csd.letters/v2 opening tag"), 9), tag), "so the X25519 secret alone no longer says who a conversation is with");
+  }
+
+  // letters in it
+  const n3 = recs(ann.key, await L.noteUris(annC, { subject: "Under the new lock", body: "Only the two secrets open this." }));
+  const [got3] = await L.letters([benC], n3);
+  ok(got3?.body === "Only the two secrets open this." && got3.from === addr(ann.key), "a letter written in it is read by the other side");
+  const back = recs(ben.key, await L.noteUris(benC, { subject: "Re", body: "And back." }));
+  ok((await L.letters([annC], back))[0]?.body === "And back.", "and answered");
+  ok(n3[0].uri.length === hello[0].length, "a note is the same size and shape as ever");
+
+  // someone on a Doorway from before
+  ok(await L.openingUris(old, addr(ben.key), box3).then(() => false, () => true), "a Doorway with no secret can't write to a new letterbox, and says so");
+  const o2 = await L.openingUris(old, addr(ben.key), box2);
+  ok(o2.uris.every(u => u.startsWith("lo2.")) && !o2.conversation.v, "to Ben's letterbox from before, it writes as before");
+  const open2 = recs(old, o2.uris);
+  const [benOld] = await L.conversations(ben, open2);
+  ok(benOld && same(benOld.secret, o2.conversation.secret) && !benOld.v, "and Ben, who has a secret now, still finds that conversation and reads it");
+  const all = await L.conversations(ben, [...open2, ...open3]);
+  ok(all.length === 2 && all.filter(c => c.v === 3).length === 1, "old and new conversations are found side by side");
+
+  // which conversation a letter goes in
+  const annOld = { id: "AAAAAAAAAAA", a: addr(ann.key), b: addr(ben.key), secret: new Uint8Array(32), height: 149_100 } as L.Conversation;
+  ok(L.pairWith(ann, [annOld], addr(ben.key), box3) === undefined, "an old conversation, and both sides now with a new letterbox: a new one is opened");
+  ok(L.pairWith(ann, [annOld, annC], addr(ben.key), box3) === annC && L.pairWith(ann, [annC, annOld], addr(ben.key), box2) === annC, "a conversation under the new lock is the one written to, once there is one");
+  ok(L.pairWith(ann, [annOld], addr(ben.key), box2) === annOld && L.pairWith(ann, [annOld], addr(ben.key)) === annOld, "while they still have only a letterbox from before, the old conversation goes on");
+  ok(L.pairWith(ann.key, [annOld], addr(ben.key), box3) === annOld, "and a Doorway with no secret carries on in the old one");
+  ok(L.pairWith(ann, [], addr(ben.key), box3) === undefined && L.pairWith(ann, [annC], addr(eve), box3) === undefined, "nobody written to yet: none");
+
+  // the diary
+  const d3 = L.diary(ann), dOld = L.diary(ann.key);
+  ok(d3.v === 3 && !same(d3.secret, dOld.secret), "the diary's secret comes from the secret now, not from the signing key");
+  const entry = recs(ann.key, await L.noteUris(d3, { subject: "", body: "Kept to myself." }));
+  const before = recs(ann.key, await L.noteUris(dOld, { subject: "", body: "Written before." }));
+  const read = await L.letters(L.diaries(ann), [...entry, ...before]);
+  ok(read.length === 2 && read.every(l => l.conversation === "diary"), "entries from before and after are both read, as one diary");
+  ok((await L.letters(L.diaries(ann.key), entry)).length === 0, "and a new entry can't be read with the signing key alone");
+}
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all letters checks passed");
