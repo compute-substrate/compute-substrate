@@ -105,6 +105,28 @@ fn mine_log_event(event: &str, height: u64, hash: Option<&Hash32>, msg: &str) {
 }
 
 
+/// The coinbase from H: its signature area is the height, the version byte, the root of the
+/// signature tree over the block's other transactions, then the miner's own bytes.
+pub fn coinbase_pq(
+    miner_h160: Hash20,
+    value: u64,
+    height: u64,
+    sig_root: &Hash32,
+    memo: Option<&[u8]>,
+) -> Transaction {
+    use crate::params::{COINBASE_FIXED_BYTES_PQ, COINBASE_VERSION_PQ, MAX_COINBASE_SCRIPTSIG_BYTES_PQ};
+    let mut script_sig = height.to_le_bytes().to_vec();
+    script_sig.push(COINBASE_VERSION_PQ);
+    script_sig.extend_from_slice(sig_root);
+    if let Some(m) = memo {
+        let room = MAX_COINBASE_SCRIPTSIG_BYTES_PQ - COINBASE_FIXED_BYTES_PQ;
+        script_sig.extend_from_slice(&m[..m.len().min(room)]);
+    }
+    let mut cb = coinbase(miner_h160, value, height, None);
+    cb.inputs[0].script_sig = script_sig;
+    cb
+}
+
 /// Coinbase with guaranteed uniqueness:
 /// - script_sig commits height (consensus rule enforced in utxo.rs)
 /// - locktime commits height (also makes txid unique even if txid strips scriptsig)
@@ -352,7 +374,18 @@ candidates.sort_by(|a, b| {
 });
 
 let entropy = miner_entropy();
-let cb_placeholder = coinbase(miner_h160, reward, height, Some(&entropy));
+    // From H the template follows the block rules of H as well: the coinbase carries the signature
+    // root, a block spends a bounded number of coins, and once a key record of an address is in,
+    // nothing later in the block spends from that address (each waiting transaction was checked
+    // against the key the address has now, which the record replaces from the next one on).
+    let pq = crate::params::pq_active(height);
+    let mut rekeyed: HashSet<Hash20> = HashSet::new();
+    let mut inputs_in_template: usize = 0;
+let cb_placeholder = if pq {
+    coinbase_pq(miner_h160, reward, height, &[0u8; 32], Some(&entropy))
+} else {
+    coinbase(miner_h160, reward, height, Some(&entropy))
+};
 
     let cb_bytes = c.serialized_size(&cb_placeholder)? as usize;
 
@@ -387,6 +420,24 @@ if conflicts_with_template {
     continue;
 }
 
+        if pq {
+            if inputs_in_template + tx.inputs.len() > crate::params::MAX_BLOCK_INPUTS_PQ {
+                continue;
+            }
+            let Ok(addrs) = crate::state::utxo::input_addresses(db, &tx) else {
+                continue;
+            };
+            if addrs.iter().any(|a| rekeyed.contains(a)) {
+                continue;
+            }
+            if crate::state::keys::key_record_commitment(&tx).is_some() {
+                if let Some(author) = addrs.first() {
+                    rekeyed.insert(*author);
+                }
+            }
+            inputs_in_template += tx.inputs.len();
+        }
+
         total_fees = total_fees
             .checked_add(fee)
             .ok_or_else(|| anyhow!("fee overflow"))?;
@@ -419,11 +470,16 @@ included.push(tx);
     let cb_value = reward
         .checked_add(total_fees)
         .ok_or_else(|| anyhow!("coinbase overflow"))?;
-let cb = coinbase(miner_h160, cb_value, height, Some(&entropy));
-
     let mut final_txs: Vec<Transaction> = Vec::with_capacity(1 + included.len());
-    final_txs.push(cb);
+    final_txs.push(cb_placeholder);
     final_txs.extend(included);
+    // The root is over the transactions after the coinbase, so it does not depend on the coinbase.
+    final_txs[0] = if pq {
+        let root = crate::crypto::sig_tree_root(&final_txs);
+        coinbase_pq(miner_h160, cb_value, height, &root, Some(&entropy))
+    } else {
+        coinbase(miner_h160, cb_value, height, Some(&entropy))
+    };
 
     Ok((final_txs, included_ids, total_fees))
 }
@@ -514,7 +570,7 @@ mine_log_event(
 
     // `time` is chosen below, once the stale-tip watcher runs.
     let mut hdr = BlockHeader {
-        version: 1,
+        version: if crate::params::pq_active(height) { crate::params::HEADER_VERSION_PQ } else { 1 },
         prev: parent_tip,
         merkle: merkle_root(&txs),
         time: 0,
@@ -940,11 +996,11 @@ if !pow_target.check(&h) {
 
             let block_bytes = crate::codec::consensus_bincode().serialize(&block)?;
 
-            if block_bytes.len() > MAX_BLOCK_BYTES {
+            if block_bytes.len() > crate::params::max_block_bytes(height) {
                 println!(
-                    "[mine] refusing to store oversized block ({} > MAX_BLOCK_BYTES={})",
+                    "[mine] refusing to store oversized block ({} > max_block_bytes={})",
                     block_bytes.len(),
-                    MAX_BLOCK_BYTES
+                    crate::params::max_block_bytes(height)
                 );
                 return Err(anyhow!("oversized block template"));
             }

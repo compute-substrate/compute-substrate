@@ -554,6 +554,9 @@ fn still_admissible(db: &crate::state::db::Stores, tx: &Transaction) -> Result<(
             bail!("missing utxo");
         }
     }
+    // From the switch-on height a block can change more than a coin: the key an address has, the
+    // rules themselves at the height, a reward's wait. Those are looked up again here.
+    crate::state::utxo::recheck_tx_for_next_block(db, tx)?;
     validate_app_state_mempool(db, tx)
 }
 

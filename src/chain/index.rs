@@ -140,6 +140,11 @@ pub fn index_header(
         (p.height + 1, Some(p))
     };
 
+    // From H a header's version names the rule set. Before H it is not checked.
+    if crate::params::pq_active(height) && hdr.version != crate::params::HEADER_VERSION_PQ {
+        bail!("header version must be {} from the switch-on height", crate::params::HEADER_VERSION_PQ);
+    }
+
     // ----------------- time guardrails (CONSENSUS, OBJECTIVE) -----------------
     
     if let Some(p) = parent_hi {

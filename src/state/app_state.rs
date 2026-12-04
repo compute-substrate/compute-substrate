@@ -38,6 +38,9 @@ pub enum AppUndo {
     PutAttest { key: Vec<u8>, prev: Option<Vec<u8>> },
     PutScore { key: Vec<u8>, prev: Option<Vec<u8>> },
     PutTopK { key: Vec<u8>, prev: Option<Vec<u8>> },
+    // Appended last: a key record's write to the `keys` tree (state/keys.rs). Older undo logs hold
+    // none and decode as before.
+    PutKey { key: Vec<u8>, prev: Option<Vec<u8>> },
 }
 
 pub fn epoch_of(height: u64) -> u64 {
@@ -99,7 +102,7 @@ fn read_opt(tree: &sled::Tree, key: &[u8]) -> Result<Option<Vec<u8>>> {
     Ok(tree.get(key)?.map(|v| v.to_vec()))
 }
 
-fn put_with_undo(
+pub(crate) fn put_with_undo(
     tree: &sled::Tree,
     key: Vec<u8>,
     val: Vec<u8>,
@@ -182,8 +185,23 @@ pub fn apply_app_tx(
     txid: &Hash32,
     fee: u64,
 ) -> Result<Vec<AppUndo>> {
+    apply_app_tx_as(db, tx, height, txid, fee, None)
+}
+
+/// `apply_app_tx` with the author given by the caller. From H the author of a record or an
+/// attestation is the owner of the coin its first input spends, which only block validation knows
+/// (the coin is gone by the time the payload is applied). `None` names the author as before, from
+/// the public key in the first signature: for every block before H the two are the same address.
+pub fn apply_app_tx_as(
+    db: &Stores,
+    tx: &Transaction,
+    height: u64,
+    txid: &Hash32,
+    fee: u64,
+    author: Option<[u8; 20]>,
+) -> Result<Vec<AppUndo>> {
     let mut undos: Vec<AppUndo> = vec![];
-    if let Err(e) = apply_app_tx_writes(db, tx, height, txid, fee, &mut undos) {
+    if let Err(e) = apply_app_tx_writes(db, tx, height, txid, fee, author, &mut undos) {
         if let Err(rollback_err) = rollback_app_undo(db, &undos) {
             eprintln!(
                 "[state] CRITICAL: rollback of a rejected app payload failed: {rollback_err:#}. \
@@ -204,10 +222,11 @@ fn apply_app_tx_writes(
     height: u64,
     txid: &Hash32,
     fee: u64,
+    author: Option<[u8; 20]>,
     undos: &mut Vec<AppUndo>,
 ) -> Result<()> {
     let epoch = epoch_of(height);
-    let who = sender_h160_from_tx(tx);
+    let who = author.unwrap_or_else(|| sender_h160_from_tx(tx));
 
     // CONSENSUS codec (frozen bincode config)
     let c = crate::codec::consensus_bincode();
@@ -413,6 +432,9 @@ pub fn rollback_app_undo(db: &Stores, undos: &[AppUndo]) -> Result<()> {
             | AppUndo::PutScore { key, prev }
             | AppUndo::PutTopK { key, prev } => {
                 restore(&db.app, key, prev)?;
+            }
+            AppUndo::PutKey { key, prev } => {
+                restore(&db.keys, key, prev)?;
             }
         }
     }

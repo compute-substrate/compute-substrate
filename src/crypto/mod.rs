@@ -156,6 +156,17 @@ impl<'a> TxSigChecker<'a> {
         let digest = *self.digest.get_or_insert_with(|| sighash(tx));
         verify_sig_digest(&digest, sig64, pub33)
     }
+
+    /// The new form's check against the same digest (`verify_slh_digest`).
+    pub fn verify_slh(
+        &mut self,
+        sig: &[u8; crate::params::SLH_SIG_BYTES],
+        pub32: &[u8; crate::params::SLH_PUB_BYTES],
+    ) -> Result<()> {
+        let tx = self.tx;
+        let digest = *self.digest.get_or_insert_with(|| sighash(tx));
+        verify_slh_digest(&digest, sig, pub32)
+    }
 }
 
 

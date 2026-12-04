@@ -47,6 +47,12 @@ pub fn fingerprint(db: &crate::state::db::Stores) -> Result<StateFingerprint> {
     })
 }
 
+/// The key records' tree, hashed the same way. Kept out of `StateFingerprint` so that the three
+/// roots there compare against a node from before key records existed, block for block.
+pub fn keys_root(db: &crate::state::db::Stores) -> Result<[u8; 32]> {
+    hash_tree_kv(&db.keys)
+}
+
 /// The undo logs of the local chain, genesis up, each framed with its block hash and length (a
 /// missing log as length 0): what a reorg would replay. Kept out of `fingerprint()`: undo bytes
 /// change between versions (this code records a same-block create-then-spend outpoint as created

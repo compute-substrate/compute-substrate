@@ -3,15 +3,23 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-use crate::crypto::{hash160, sha256d, txid, TxSigChecker};
+use crate::crypto::{
+    hash160, hash160_new, key_commitment, sha256d, sig_tree_root, txid, TxSigChecker,
+};
 use crate::params::{
-    MAX_BLOCK_BYTES, MAX_BLOCK_TXS, MAX_DOMAIN_BYTES, MAX_SCRIPTSIG_BYTES, MAX_TX_BYTES,
-    MAX_TX_INPUTS, MAX_TX_OUTPUTS, MAX_URI_BYTES, MIN_FEE_ATTEST, MIN_FEE_PROPOSE,
+    max_block_bytes, pq_active, COINBASE_FIXED_BYTES_PQ, COINBASE_MATURITY, COINBASE_VERSION_PQ,
+    HEADER_VERSION_PQ, KEY_RECORD_URI, MAX_BLOCK_INPUTS_PQ, MAX_BLOCK_TXS,
+    MAX_COINBASE_SCRIPTSIG_BYTES_PQ,
+    MAX_DOMAIN_BYTES, MAX_SCRIPTSIG_BYTES, MAX_TX_BYTES, MAX_TX_INPUTS, MAX_TX_OUTPUTS,
+    MAX_URI_BYTES, MIN_FEE_ATTEST, MIN_FEE_PER_BYTE, MIN_FEE_PROPOSE, MIN_FEE_TX,
+    MIN_OUTPUT_VALUE, SCRIPTSIG_NEW_BYTES, SCRIPTSIG_NEW_TAG, SCRIPTSIG_SAME_TAG, SLH_PUB_BYTES,
+    SLH_SIG_BYTES, TX_VERSION,
 };
 use crate::chain::index::get_hidx;
 use crate::state::app_state::{
-    apply_app_tx, epoch_of, k_proposal, rollback_app_undo, AppUndo, Proposal,
+    apply_app_tx_as, epoch_of, k_proposal, rollback_app_undo, AppUndo, Proposal,
 };
+use crate::state::keys::{apply_key_record, get_key, in_key_topic, key_record_commitment};
 use crate::state::db::{
     del_utxo, del_utxo_meta, get_tip, get_utxo, get_utxo_meta, k_undo, put_utxo, put_utxo_meta,
     Stores, UtxoMeta,
@@ -104,6 +112,59 @@ fn validate_coinbase_scriptsig_height(cb: &Transaction, height: u64) -> Result<(
     Ok(())
 }
 
+/// The signature root a coinbase carries, if its signature area has the layout of H: at least the
+/// height, the version byte and the root, and 256 bytes at most. The height and the version byte
+/// are not checked here.
+pub fn coinbase_sig_root(cb: &Transaction) -> Option<Hash32> {
+    let got = cb.inputs.first()?.script_sig.as_slice();
+    if got.len() < COINBASE_FIXED_BYTES_PQ || got.len() > MAX_COINBASE_SCRIPTSIG_BYTES_PQ {
+        return None;
+    }
+    let mut root = [0u8; 32];
+    root.copy_from_slice(&got[9..COINBASE_FIXED_BYTES_PQ]);
+    Some(root)
+}
+
+/// The coinbase's signature area from H: height, version byte, signature root, then the miner's
+/// own bytes, 256 at most in all. The coinbase is inside its own id, so the header fixes all of it,
+/// and through the root every signature in the block.
+fn validate_coinbase_scriptsig_pq(cb: &Transaction, height: u64, txs: &[Transaction]) -> Result<()> {
+    let got = cb
+        .inputs
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("coinbase missing input"))?
+        .script_sig
+        .as_slice();
+    let Some(root) = coinbase_sig_root(cb) else {
+        bail!(
+            "coinbase script_sig must be {COINBASE_FIXED_BYTES_PQ} to {MAX_COINBASE_SCRIPTSIG_BYTES_PQ} bytes. got_len={}",
+            got.len()
+        );
+    };
+    if got[..8] != height.to_le_bytes() {
+        bail!("coinbase script_sig must start with height.to_le_bytes()");
+    }
+    if got[8] != COINBASE_VERSION_PQ {
+        bail!("coinbase version byte must be {COINBASE_VERSION_PQ}");
+    }
+    if root != sig_tree_root(txs) {
+        bail!("coinbase signature root does not match the block's signatures");
+    }
+    Ok(())
+}
+
+/// The addresses a transaction's inputs spend from, in order. An error if a coin is missing.
+pub fn input_addresses(db: &Stores, tx: &Transaction) -> Result<Vec<Hash20>> {
+    tx.inputs
+        .iter()
+        .map(|inp| {
+            get_utxo(db, &inp.prevout)?
+                .map(|o| o.script_pubkey)
+                .ok_or_else(|| anyhow::anyhow!("missing utxo"))
+        })
+        .collect()
+}
+
 /// Bitcoin-ish merkle root from txids.
 /// - leaves are txid bytes
 /// - internal nodes are sha256d(left || right), duplicating last if odd
@@ -155,10 +216,12 @@ pub fn validate_tx_for_mempool(db: &Stores, tx: &Transaction) -> Result<()> {
         bail!("coinbase not allowed in mempool");
     }
 
-    validate_tx_structure_noncoinbase(tx)?;
-    let (_in_sum, _out_sum, fee) = validate_tx_inputs_outputs(db, tx)?;
-    enforce_app_fee_floor(tx, fee)?;
-    validate_app_sanity(tx)?;
+    // A waiting transaction is judged by the rules of the next block, the earliest it can be in.
+    let height = next_block_height(db)?;
+    validate_tx_structure_noncoinbase(tx, height)?;
+    let (_in_sum, _out_sum, fee, _author) = validate_tx_inputs_outputs(db, tx, height)?;
+    enforce_app_fee_floor(tx, fee, height)?;
+    validate_app_sanity(tx, height)?;
     validate_app_state_mempool(db, tx)?;
 
     Ok(())
@@ -181,11 +244,7 @@ pub fn validate_tx_for_mempool(db: &Stores, tx: &Transaction) -> Result<()> {
 pub fn validate_app_state_mempool(db: &Stores, tx: &Transaction) -> Result<()> {
     // Epoch of the block being built / next to be applied. No tip yet (early sync / toy chain)
     // degrades to epoch 0, which is permissive and matches genesis-era apply.
-    let tip_height = match get_tip(db)? {
-        Some(h) => get_hidx(db, &h)?.map(|hi| hi.height).unwrap_or(0),
-        None => 0,
-    };
-    let epoch = epoch_of(tip_height + 1);
+    let epoch = epoch_of(next_block_height(db)?);
 
     match &tx.app {
         AppPayload::None => Ok(()),
@@ -224,6 +283,16 @@ pub fn validate_app_state_mempool(db: &Stores, tx: &Transaction) -> Result<()> {
     }
 }
 
+/// The height of the block after the tip: the one a template is built for, and the earliest a
+/// waiting transaction can be in. No tip yet (early sync, a toy chain) counts as height 1.
+fn next_block_height(db: &Stores) -> Result<u64> {
+    let tip_height = match get_tip(db)? {
+        Some(h) => get_hidx(db, &h)?.map(|hi| hi.height).unwrap_or(0),
+        None => 0,
+    };
+    Ok(tip_height + 1)
+}
+
 fn app_phase(tx: &Transaction) -> u8 {
     match &tx.app {
         AppPayload::Propose { .. } => 0,
@@ -252,8 +321,21 @@ pub fn validate_and_apply_block(
 
     // consensus size cap (use deterministic codec)
     let blk_bytes = c.serialized_size(block)? as usize;
-    if blk_bytes > MAX_BLOCK_BYTES {
+    if blk_bytes > max_block_bytes(height) {
         bail!("block too large");
+    }
+
+    // From H: the header's version names the rule set, and a block spends a bounded number of
+    // coins, which bounds both the signature checks and the coin reads of the heaviest block.
+    let pq_block = pq_active(height);
+    if pq_block {
+        if block.header.version != HEADER_VERSION_PQ {
+            bail!("header version must be {HEADER_VERSION_PQ}");
+        }
+        let inputs: usize = block.txs.iter().skip(1).map(|t| t.inputs.len()).sum();
+        if inputs > MAX_BLOCK_INPUTS_PQ {
+            bail!("too many inputs in block: {inputs} > {MAX_BLOCK_INPUTS_PQ}");
+        }
     }
 
     // consensus: header must commit to body
@@ -286,7 +368,10 @@ pub fn validate_and_apply_block(
 // Do not apply retroactively: historical blocks may have been mined before
 // this rule existed. Enforcing it before activation would make existing chain
 // history fail rebuild/reorg recovery.
-if height >= COINBASE_HEIGHT_PREFIX_ACTIVATION_HEIGHT {
+if pq_block {
+    // From H the coinbase begins with its height, and commits to every signature in the block.
+    validate_coinbase_scriptsig_pq(cb, height, &block.txs)?;
+} else if height >= COINBASE_HEIGHT_PREFIX_ACTIVATION_HEIGHT {
     validate_coinbase_scriptsig_height(cb, height)?;
 }
 
@@ -335,7 +420,10 @@ if height >= COINBASE_HEIGHT_PREFIX_ACTIVATION_HEIGHT {
     let mut total_fees: u64 = 0;
 
     // Cache canonical per-tx metadata while preserving original block order for UTXO application.
-    let mut applied_txs: Vec<(Transaction, Hash32, u64)> = Vec::with_capacity(block.txs.len().saturating_sub(1));
+    let mut applied_txs: Vec<(Transaction, Hash32, u64, Hash20)> = Vec::with_capacity(block.txs.len().saturating_sub(1));
+    // From H the author of a payload is the owner of the coin its first input spends. Before H it
+    // is named as it always was (None), and for every such block the two are the same address.
+    let pq = pq_active(height);
 
     for (i, tx) in block.txs.iter().enumerate() {
         if i == 0 {
@@ -347,10 +435,10 @@ if height >= COINBASE_HEIGHT_PREFIX_ACTIVATION_HEIGHT {
             bail!("multiple coinbase txs in block");
         }
 
-        validate_tx_structure_noncoinbase(tx)?;
-        let (_in_sum, _out_sum, fee) = validate_tx_inputs_outputs(db, tx)?;
-        enforce_app_fee_floor(tx, fee)?;
-        validate_app_sanity(tx)?;
+        validate_tx_structure_noncoinbase(tx, height)?;
+        let (_in_sum, _out_sum, fee, author) = validate_tx_inputs_outputs(db, tx, height)?;
+        enforce_app_fee_floor(tx, fee, height)?;
+        validate_app_sanity(tx, height)?;
 
         total_fees = total_fees
             .checked_add(fee)
@@ -402,29 +490,33 @@ if height >= COINBASE_HEIGHT_PREFIX_ACTIVATION_HEIGHT {
             )?;
         }
 
-        applied_txs.push((tx.clone(), txh, fee));
+        // A key record decides the key for the next transaction on, inside this block as well, so
+        // it is applied here, in transaction order, and not with the payloads below.
+        apply_key_record(db, tx, &author, height, &txh, &mut undo.app_undo)?;
+
+        applied_txs.push((tx.clone(), txh, fee, author));
     }
 
     // Phase 1: proposals
-    for (tx, txh, fee) in applied_txs.iter() {
+    for (tx, txh, fee, author) in applied_txs.iter() {
         if app_phase(tx) == 0 {
-            let app_undos = apply_app_tx(db, tx, height, txh, *fee)?;
+            let app_undos = apply_app_tx_as(db, tx, height, txh, *fee, pq.then_some(*author))?;
             undo.app_undo.extend(app_undos);
         }
     }
 
     // Phase 2: attestations
-    for (tx, txh, fee) in applied_txs.iter() {
+    for (tx, txh, fee, author) in applied_txs.iter() {
         if app_phase(tx) == 1 {
-            let app_undos = apply_app_tx(db, tx, height, txh, *fee)?;
+            let app_undos = apply_app_tx_as(db, tx, height, txh, *fee, pq.then_some(*author))?;
             undo.app_undo.extend(app_undos);
         }
     }
 
     // Phase 3: AppPayload::None (normally no-op, but keep deterministic structure explicit)
-    for (tx, txh, fee) in applied_txs.iter() {
+    for (tx, txh, fee, author) in applied_txs.iter() {
         if app_phase(tx) == 2 {
-            let app_undos = apply_app_tx(db, tx, height, txh, *fee)?;
+            let app_undos = apply_app_tx_as(db, tx, height, txh, *fee, pq.then_some(*author))?;
             undo.app_undo.extend(app_undos);
         }
     }
@@ -603,7 +695,12 @@ pub fn undo_block(db: &Stores, block_hash: &[u8; 32]) -> Result<()> {
 // Consensus validation helpers
 // -----------------------------------------------------------------------------
 
-fn validate_tx_structure_noncoinbase(tx: &Transaction) -> Result<()> {
+fn validate_tx_structure_noncoinbase(tx: &Transaction, height: u64) -> Result<()> {
+    let pq = pq_active(height);
+    if pq && tx.version != TX_VERSION {
+        bail!("tx version must be {TX_VERSION}");
+    }
+
     if tx.inputs.is_empty() {
         bail!("no inputs");
     }
@@ -626,10 +723,22 @@ fn validate_tx_structure_noncoinbase(tx: &Transaction) -> Result<()> {
         bail!("too many outputs");
     }
 
-    // scriptsig is fixed-size for normal spends
+    // scriptsig is fixed-size for normal spends. From H it is one of three sizes: the old form's
+    // 99 bytes, the new form's 7,889, or the single byte of the same form. Which one an input may
+    // carry is decided with its coin, in `validate_tx_inputs_outputs`.
     for inp in &tx.inputs {
-        if inp.script_sig.len() != MAX_SCRIPTSIG_BYTES {
+        let n = inp.script_sig.len();
+        if n != MAX_SCRIPTSIG_BYTES && !(pq && (n == SCRIPTSIG_NEW_BYTES || n == 1)) {
             bail!("bad scriptsig len");
+        }
+    }
+
+    // From H a new output holds at least the floor. Smaller coins that exist stay spendable.
+    if pq {
+        for out in &tx.outputs {
+            if out.value < MIN_OUTPUT_VALUE {
+                bail!("output below the floor of {MIN_OUTPUT_VALUE}");
+            }
         }
     }
 
@@ -644,13 +753,27 @@ fn validate_tx_structure_noncoinbase(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-fn validate_tx_inputs_outputs(db: &Stores, tx: &Transaction) -> Result<(u64, u64, u64)> {
+/// Returns (inputs, outputs, fee, author): `author` is the owner of the coin the first input
+/// spends.
+fn validate_tx_inputs_outputs(
+    db: &Stores,
+    tx: &Transaction,
+    height: u64,
+) -> Result<(u64, u64, u64, Hash20)> {
+    if pq_active(height) {
+        return validate_tx_inputs_outputs_pq(db, tx, height);
+    }
+
     let mut in_sum: u64 = 0;
+    let mut author: Hash20 = [0u8; 20];
     // One sighash per tx, not per input (`crypto::TxSigChecker`).
     let mut sigs = TxSigChecker::new(tx);
 
-    for inp in &tx.inputs {
+    for (i, inp) in tx.inputs.iter().enumerate() {
         let prev = get_utxo(db, &inp.prevout)?.ok_or_else(|| anyhow::anyhow!("missing utxo"))?;
+        if i == 0 {
+            author = prev.script_pubkey;
+        }
 
         let (sig64, pub33) = parse_scriptsig(&inp.script_sig)?;
 
@@ -680,10 +803,174 @@ fn validate_tx_inputs_outputs(db: &Stores, tx: &Transaction) -> Result<(u64, u64
     }
 
     let fee = in_sum - out_sum;
-    Ok((in_sum, out_sum, fee))
+    Ok((in_sum, out_sum, fee, author))
 }
 
-fn enforce_app_fee_floor(tx: &Transaction, fee: u64) -> Result<()> {
+/// The form a signature area takes, by its first input for an address in one transaction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SigForm {
+    Old,
+    New,
+}
+
+/// `validate_tx_inputs_outputs` from H.
+///
+/// Order: every coin is read and the fee floor is checked before any signature, so a transaction
+/// that cannot pay buys no signature check. Then, input by input, in order:
+/// - the address is the one on the coin the input spends;
+/// - a reward is spendable COINBASE_MATURITY blocks after its block;
+/// - the first input of an address carries a full signature: the new form, whose key must match the
+///   address's key record if it has one and otherwise must hash to the address; or the old form,
+///   only for an address with no key record, whose key must hash to the address as before;
+/// - every later input of an address that used the new form carries the single byte 2, and one
+///   that used the old form repeats its 99 bytes, as before;
+/// - anything else is refused. There is no fallback: an address with a key record is spent by the
+///   committed key and by nothing else.
+fn validate_tx_inputs_outputs_pq(
+    db: &Stores,
+    tx: &Transaction,
+    height: u64,
+) -> Result<(u64, u64, u64, Hash20)> {
+    check_inputs_pq(db, tx, height, true)
+}
+
+/// What a block can change about a waiting transaction, checked again for the next block without
+/// its signatures: its coins, a reward's wait, the fee floor, and above all whether the key in each
+/// signature area is still the key its address has. A signature that verified keeps verifying, so
+/// it is not checked twice; which key an address has is looked up every time. Before H this checks
+/// nothing: what the pool re-checks today is enough for today's rules.
+pub fn recheck_tx_for_next_block(db: &Stores, tx: &Transaction) -> Result<()> {
+    let height = next_block_height(db)?;
+    if !pq_active(height) {
+        return Ok(());
+    }
+    validate_tx_structure_noncoinbase(tx, height)?;
+    check_inputs_pq(db, tx, height, false)?;
+    validate_app_sanity(tx, height)
+}
+
+fn check_inputs_pq(
+    db: &Stores,
+    tx: &Transaction,
+    height: u64,
+    verify: bool,
+) -> Result<(u64, u64, u64, Hash20)> {
+    let mut coins: Vec<TxOut> = Vec::with_capacity(tx.inputs.len());
+    let mut in_sum: u64 = 0;
+    for inp in &tx.inputs {
+        let prev = get_utxo(db, &inp.prevout)?.ok_or_else(|| anyhow::anyhow!("missing utxo"))?;
+        let meta = get_utxo_meta(db, &inp.prevout)?
+            .ok_or_else(|| anyhow::anyhow!("missing utxo meta"))?;
+        if meta.coinbase && height < meta.height.saturating_add(COINBASE_MATURITY) {
+            bail!(
+                "reward of block {} is not spendable before block {}",
+                meta.height,
+                meta.height.saturating_add(COINBASE_MATURITY)
+            );
+        }
+        in_sum = in_sum
+            .checked_add(prev.value)
+            .ok_or_else(|| anyhow::anyhow!("overflow"))?;
+        coins.push(prev);
+    }
+
+    let mut out_sum: u64 = 0;
+    for out in &tx.outputs {
+        out_sum = out_sum
+            .checked_add(out.value)
+            .ok_or_else(|| anyhow::anyhow!("overflow"))?;
+    }
+    if out_sum > in_sum {
+        bail!("outputs exceed inputs");
+    }
+    let fee = in_sum - out_sum;
+    enforce_app_fee_floor(tx, fee, height)?;
+
+    let author: Hash20 = coins.first().map(|c| c.script_pubkey).unwrap_or([0u8; 20]);
+    let mut first: std::collections::HashMap<Hash20, SigForm> = std::collections::HashMap::new();
+    let mut sigs = TxSigChecker::new(tx);
+
+    for (inp, coin) in tx.inputs.iter().zip(coins.iter()) {
+        let addr = coin.script_pubkey;
+        let sig = inp.script_sig.as_slice();
+
+        match first.get(&addr).copied() {
+            None => {
+                let bound = get_key(db, &addr)?;
+                if sig.len() == SCRIPTSIG_NEW_BYTES && sig[0] == SCRIPTSIG_NEW_TAG {
+                    let mut pub32 = [0u8; SLH_PUB_BYTES];
+                    pub32.copy_from_slice(&sig[1..1 + SLH_PUB_BYTES]);
+                    let mut sig_bytes = [0u8; SLH_SIG_BYTES];
+                    sig_bytes.copy_from_slice(&sig[1 + SLH_PUB_BYTES..]);
+                    match bound {
+                        Some(commitment) => {
+                            if key_commitment(&pub32) != commitment {
+                                bail!("not the key this address's key record commits to");
+                            }
+                        }
+                        None => {
+                            if hash160_new(&pub32) != addr {
+                                bail!("pubkey hash mismatch");
+                            }
+                        }
+                    }
+                    if verify {
+                        sigs.verify_slh(&sig_bytes, &pub32)?;
+                    }
+                    first.insert(addr, SigForm::New);
+                } else if sig.len() == MAX_SCRIPTSIG_BYTES {
+                    if bound.is_some() {
+                        bail!("this address has a key record: its old key signs nothing for it");
+                    }
+                    let (sig64, pub33) = parse_scriptsig(sig)?;
+                    if hash160(&pub33) != addr {
+                        bail!("pubkey hash mismatch");
+                    }
+                    if verify {
+                        sigs.verify(&sig64, &pub33)?;
+                    }
+                    first.insert(addr, SigForm::Old);
+                } else {
+                    // Includes the single byte 2 before its address's full signature.
+                    bail!("bad signature form on the first input of an address");
+                }
+            }
+            Some(SigForm::Old) => {
+                // An old key repeats its 99 bytes on every input, as before. Any other form here,
+                // the single byte 2 included, fails the parse.
+                let (sig64, pub33) = parse_scriptsig(sig)?;
+                if hash160(&pub33) != addr {
+                    bail!("pubkey hash mismatch");
+                }
+                if verify {
+                    sigs.verify(&sig64, &pub33)?;
+                }
+            }
+            Some(SigForm::New) => {
+                // One signature per address: a second full signature is refused, so there is one
+                // way to write a transaction.
+                if sig != [SCRIPTSIG_SAME_TAG] {
+                    bail!("a later input of an address that signed in the new form carries the single byte 2");
+                }
+            }
+        }
+    }
+
+    Ok((in_sum, out_sum, fee, author))
+}
+
+fn enforce_app_fee_floor(tx: &Transaction, fee: u64, height: u64) -> Result<()> {
+    if pq_active(height) {
+        // From H one floor for every transaction, whatever it carries: a flat minimum, and a
+        // minimum for each byte of its whole encoding, signature areas included.
+        let bytes = crate::codec::consensus_bincode().serialized_size(tx)?;
+        let floor = MIN_FEE_TX.max(bytes.saturating_mul(MIN_FEE_PER_BYTE));
+        if fee < floor {
+            bail!("fee {fee} is below the floor of {floor}");
+        }
+        return Ok(());
+    }
+
     match &tx.app {
         AppPayload::None => Ok(()),
         AppPayload::Propose { .. } => {
@@ -701,7 +988,69 @@ fn enforce_app_fee_floor(tx: &Transaction, fee: u64) -> Result<()> {
     }
 }
 
-fn validate_app_sanity(tx: &Transaction) -> Result<()> {
+/// A topic from H: only the characters A-Z a-z 0-9 . _ : / - , compared as bytes.
+fn topic_chars_ok(domain: &str) -> bool {
+    domain
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+}
+
+/// A record's text from H: no NUL and no control character except line feed and tab.
+fn text_chars_ok(uri: &str) -> bool {
+    uri.bytes().all(|b| b == b'\n' || b == b'\t' || (b >= 0x20 && b != 0x7f))
+}
+
+/// `validate_app_sanity` from H. Emptiness is tested on bytes: no Unicode rule decides validity.
+fn validate_app_sanity_pq(tx: &Transaction) -> Result<()> {
+    match &tx.app {
+        AppPayload::None => Ok(()),
+
+        AppPayload::Propose { domain, payload_hash, uri, expires_epoch } => {
+            if domain.is_empty() {
+                bail!("propose domain empty");
+            }
+            if uri.is_empty() {
+                bail!("propose uri empty");
+            }
+            if domain.len() > MAX_DOMAIN_BYTES {
+                bail!("propose domain too long");
+            }
+            if uri.len() > MAX_URI_BYTES {
+                bail!("propose uri too long");
+            }
+            if !topic_chars_ok(domain) {
+                bail!("propose domain has a character outside A-Z a-z 0-9 . _ : / -");
+            }
+            if !text_chars_ok(uri) {
+                bail!("propose uri has a control character");
+            }
+            if *expires_epoch > u32::MAX as u64 {
+                bail!("propose expires_epoch does not fit 32 bits");
+            }
+            if *payload_hash == [0u8; 32] {
+                bail!("propose payload_hash is all-zero (did you pass an empty env var?)");
+            }
+            // The key topic holds key records and nothing else.
+            if in_key_topic(tx) && key_record_commitment(tx).is_none() {
+                bail!("a record in the key topic must have the text {KEY_RECORD_URI} exactly");
+            }
+            Ok(())
+        }
+
+        AppPayload::Attest { proposal_id, score: _, confidence: _ } => {
+            if *proposal_id == [0u8; 32] {
+                bail!("attest proposal_id is zero");
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_app_sanity(tx: &Transaction, height: u64) -> Result<()> {
+    if pq_active(height) {
+        return validate_app_sanity_pq(tx);
+    }
+
     match &tx.app {
         AppPayload::None => Ok(()),
 

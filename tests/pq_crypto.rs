@@ -183,3 +183,42 @@ fn the_root_fixes_signatures_and_the_id_does_not() {
     assert_ne!(root, sig_tree_root(&[coinbase.clone(), a2, b.clone()]), "a changed signature");
     assert_ne!(root, sig_tree_root(&[coinbase, b, a]), "another order");
 }
+
+// NIST's own published values for checking an SLH-DSA-SHA2-128s signature (the external, pure
+// interface, which is the one the rules use): two that must be accepted and twelve that must be
+// refused, among them a changed message, a change in each part of the signature, and a signature
+// one byte too long or too short. These carry their own messages and contexts, so they are run
+// through the signature library the node uses, directly.
+#[test]
+fn nists_published_values() {
+    use fips205::slh_dsa_sha2_128s as slh;
+    use fips205::traits::{SerDes, Verifier};
+
+    let text = include_str!("fixtures/nist_slh_sha2_128s_sigver.txt");
+    let (mut accepted, mut refused) = (0, 0);
+    for line in text.lines() {
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = line.split(' ').collect();
+        assert_eq!(f.len(), 7, "seven fields a line");
+        let h = |s: &str| if s == "-" { Vec::new() } else { hex::decode(s).expect("hex") };
+        let (expect, pk, msg, ctx, sig) = (f[1] == "1", h(f[2]), h(f[3]), h(f[4]), h(f[5]));
+
+        // A key or a signature of the wrong length is refused before any checking, as a
+        // signature area of the wrong length is.
+        let got = match (<[u8; SLH_PUB_BYTES]>::try_from(&pk[..]), <[u8; SLH_SIG_BYTES]>::try_from(&sig[..])) {
+            (Ok(pk), Ok(sig)) => slh::PublicKey::try_from_bytes(pk)
+                .map(|k| k.verify(&msg, &sig, &ctx))
+                .unwrap_or(false),
+            _ => false,
+        };
+        assert_eq!(got, expect, "NIST test {} ({})", f[0], f[6]);
+        if got {
+            accepted += 1;
+        } else {
+            refused += 1;
+        }
+    }
+    assert_eq!((accepted, refused), (2, 12));
+}

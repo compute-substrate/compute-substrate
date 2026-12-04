@@ -74,3 +74,11 @@ cuda = []
 [[bin]]
 name = "cuda_bench"
 required-features = ["cuda"]
+
+# The signature code is far too slow to test unoptimised (a signature takes many seconds), so these
+# two are optimised in test and debug builds as well. Release builds are not affected.
+[profile.dev.package.fips205]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

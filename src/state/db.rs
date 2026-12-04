@@ -42,6 +42,10 @@ pub struct Stores {
 
     // explorer index (height->hash, txid->locator, block->txids)
     pub idx: Tree,
+
+    // key records: which key may spend from an address (state/keys.rs). A tree of its own, so
+    // the utxo, utxo_meta and app trees hold exactly what they hold without it.
+    pub keys: Tree, // key: addr20 => commitment32 || record txid32 || height u64be
 }
 
 impl Stores {
@@ -57,6 +61,7 @@ impl Stores {
             undo: db.open_tree("undo")?,
             app: db.open_tree("app")?,
             idx: db.open_tree("idx")?,
+            keys: db.open_tree("keys")?,
             db,
         })
     }

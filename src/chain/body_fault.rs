@@ -61,6 +61,24 @@ pub fn first_body_fault(db: &Stores, block: &Block) -> Result<Option<String>> {
     if let Some(i) = first_repeated_txid(block) {
         return Ok(Some(format!("tx {i} repeats an earlier txid")));
     }
+
+    // From H the coinbase, which the header fixes, commits to every signature. A copy whose
+    // signatures do not give that root is a bad copy. A copy that gives it holds exactly the bytes
+    // the header fixes, so whatever rule it broke, no other copy can do better: the block is at
+    // fault. So is a coinbase with no root at all, which every copy shares.
+    let height = crate::chain::index::get_hidx(db, &crate::chain::index::header_hash(&block.header))?
+        .map(|hi| hi.height);
+    if let Some(height) = height {
+        if crate::params::pq_active(height) {
+            return Ok(match block.txs.first().and_then(crate::state::utxo::coinbase_sig_root) {
+                Some(root) if root != crate::crypto::sig_tree_root(&block.txs) => {
+                    Some("the signatures do not give the root in the coinbase".to_string())
+                }
+                _ => None,
+            });
+        }
+    }
+
     // Outputs this block spent (None) or created (Some), ahead of the stored UTXO set.
     let mut overlay: HashMap<OutPoint, Option<TxOut>> = HashMap::new();
 

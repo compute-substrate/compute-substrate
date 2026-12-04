@@ -1173,6 +1173,10 @@ Commands::Fingerprint { datadir, long } => {
         println!("utxo          {}", crate::state::fingerprint::fmt32(&fp.utxo_root));
         println!("utxo_meta     {}", crate::state::fingerprint::fmt32(&fp.utxo_meta_root));
         println!("app           {}", crate::state::fingerprint::fmt32(&fp.app_root));
+        println!(
+            "keys          {}",
+            crate::state::fingerprint::fmt32(&crate::state::fingerprint::keys_root(&db)?)
+        );
         println!("utxo_entries  {}", db.utxo.len());
         println!("bad_marks     {}", crate::state::db::bad_mark_count(&db)?);
         match crate::state::fingerprint::local_chain_undo_root(&db)? {

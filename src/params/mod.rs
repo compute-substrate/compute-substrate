@@ -117,3 +117,76 @@ pub const SCRIPTSIG_SAME_TAG: u8 = 2;
 pub const KEY_RECORD_DOMAIN: &str = "csd.key";
 pub const KEY_RECORD_URI: &str = "slh-dsa-sha2-128s";
 pub const KEY_COMMIT_TAG: &[u8] = b"CSD/key/v1";
+
+/// From H a reward can be spent this many blocks after its block (about 3.3 hours).
+pub const COINBASE_MATURITY: u64 = 100;
+
+/// Fee floor from H, replacing MIN_FEE_PROPOSE and MIN_FEE_ATTEST: every transaction pays at least
+/// MIN_FEE_TX and at least MIN_FEE_PER_BYTE for each byte of its whole encoding, signatures
+/// included. The two meet at 10,000 bytes. A new output holds at least MIN_OUTPUT_VALUE.
+pub const MIN_FEE_TX: u64 = 100_000; // 0.001
+pub const MIN_FEE_PER_BYTE: u64 = 10;
+pub const MIN_OUTPUT_VALUE: u64 = 10_000; // 0.0001
+
+/// From H a transaction's version is exactly this (every transaction so far already carries it).
+pub const TX_VERSION: u32 = 1;
+
+#[cfg(any(test, feature = "test-bypass"))]
+thread_local! {
+    static PQ_HEIGHT_FOR_TESTS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// H as the rules read it. In a release build this is PQ_ACTIVATION_HEIGHT and nothing else: the
+/// two ways to move it exist only in test builds (`test-bypass` cannot be built for release).
+pub fn pq_activation_height() -> u64 {
+    #[cfg(any(test, feature = "test-bypass"))]
+    {
+        if let Some(h) = PQ_HEIGHT_FOR_TESTS.with(|c| c.get()) {
+            return h;
+        }
+        static FROM_ENV: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+        let from_env = FROM_ENV
+            .get_or_init(|| std::env::var("CSD_TEST_PQ_HEIGHT").ok().and_then(|v| v.parse().ok()));
+        if let Some(h) = from_env {
+            return *h;
+        }
+    }
+    PQ_ACTIVATION_HEIGHT
+}
+
+/// Whether the block at `height` is checked under the new rules.
+pub fn pq_active(height: u64) -> bool {
+    height >= pq_activation_height()
+}
+
+/// Tests only: set H for the calling thread (a test's own thread), or clear it with None. A local
+/// network of test builds sets it for the whole process with CSD_TEST_PQ_HEIGHT instead.
+#[cfg(any(test, feature = "test-bypass"))]
+pub fn set_pq_activation_height_for_tests(h: Option<u64>) {
+    PQ_HEIGHT_FOR_TESTS.with(|c| c.set(h));
+}
+
+/// Room from H. 8 MiB is the aim; the test on the reference machines may lower it before a height
+/// is chosen. A block may also spend at most MAX_BLOCK_INPUTS_PQ coins, which is what old-form
+/// inputs reach in 8 MiB, so the one-byte form adds no heavier block of its own.
+pub const MAX_BLOCK_BYTES_PQ: usize = 8 * 1024 * 1024;
+pub const MAX_BLOCK_INPUTS_PQ: usize = 58_000;
+
+pub fn max_block_bytes(height: u64) -> usize {
+    if pq_active(height) {
+        MAX_BLOCK_BYTES_PQ
+    } else {
+        MAX_BLOCK_BYTES
+    }
+}
+
+/// From H a block header's version is exactly this, so a header alone says which rules its block
+/// was made under. Before H the version is 1 on every header and is not checked.
+pub const HEADER_VERSION_PQ: u32 = 2;
+
+/// The coinbase's signature area from H: the block's height (8 bytes, little endian), one version
+/// byte, the 32-byte root of the signature tree (`crypto::sig_tree_root`), then the miner's own
+/// bytes. 256 bytes at most in all.
+pub const COINBASE_VERSION_PQ: u8 = 1;
+pub const COINBASE_FIXED_BYTES_PQ: usize = 8 + 1 + 32;
+pub const MAX_COINBASE_SCRIPTSIG_BYTES_PQ: usize = 256;
