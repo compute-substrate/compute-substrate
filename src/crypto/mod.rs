@@ -184,3 +184,137 @@ pub fn sign_tx_compact_secp256k1(
 
     (sig64, pub33)
 }
+
+
+// ---------------------------------------------------------------------------
+// The post-quantum rule change (dormant until params::PQ_ACTIVATION_HEIGHT).
+// Nothing above this line changes, and nothing below is reached before H.
+// ---------------------------------------------------------------------------
+
+use crate::params::{
+    KEY_COMMIT_TAG, SCRIPTSIG_NEW_TAG, SLH_PUB_BYTES, SLH_SIG_BYTES, SLH_TX_CONTEXT,
+};
+
+/// The byte 1 followed by the 32-byte SLH-DSA public key: what a new address and a key record's
+/// commitment are both made from. A compressed secp256k1 key is also 33 bytes but begins 0x02 or
+/// 0x03, so an old address and a new one can never share a preimage.
+fn tagged_pub(pub32: &[u8; SLH_PUB_BYTES]) -> [u8; 1 + SLH_PUB_BYTES] {
+    let mut buf = [0u8; 1 + SLH_PUB_BYTES];
+    buf[0] = SCRIPTSIG_NEW_TAG;
+    buf[1..].copy_from_slice(pub32);
+    buf
+}
+
+/// A new address: hash160(1 || pub32).
+pub fn hash160_new(pub32: &[u8; SLH_PUB_BYTES]) -> Hash20 {
+    hash160(&tagged_pub(pub32))
+}
+
+/// What a key record commits to: tagged_hash("CSD/key/v1", 1 || pub32).
+pub fn key_commitment(pub32: &[u8; SLH_PUB_BYTES]) -> Hash32 {
+    tagged_hash(KEY_COMMIT_TAG, &tagged_pub(pub32))
+}
+
+/// Verify an SLH-DSA-SHA2-128s signature over `digest = sighash(tx)`.
+///
+/// Consensus rules:
+/// - FIPS 205 pure signing (never the pre-hash variant), context SLH_TX_CONTEXT
+/// - the message is the same 32-byte digest the old form signs
+pub fn verify_slh_digest(
+    digest: &Hash32,
+    sig: &[u8; SLH_SIG_BYTES],
+    pub32: &[u8; SLH_PUB_BYTES],
+) -> Result<()> {
+    use fips205::slh_dsa_sha2_128s as slh;
+    use fips205::traits::{SerDes, Verifier};
+
+    let Ok(pk) = slh::PublicKey::try_from_bytes(*pub32) else {
+        bail!("bad slh-dsa public key");
+    };
+    if !pk.verify(digest, sig, SLH_TX_CONTEXT) {
+        bail!("bad slh-dsa signature");
+    }
+    Ok(())
+}
+
+/// The key pair FIPS 205 derives from SK.seed, SK.prf and PK.seed (16 bytes each, in that order:
+/// the 48 bytes a wallet keeps). Returns (secret key 64 bytes, public key 32 bytes).
+pub fn slh_keypair_from_seed(seed48: &[u8; 48]) -> ([u8; 64], [u8; SLH_PUB_BYTES]) {
+    use fips205::slh_dsa_sha2_128s as slh;
+    use fips205::traits::{KeyGen, SerDes};
+
+    let part = |i: usize| -> [u8; 16] {
+        let mut p = [0u8; 16];
+        p.copy_from_slice(&seed48[i * 16..(i + 1) * 16]);
+        p
+    };
+    let (pk, sk) = slh::KG::keygen_from_seed(&part(0), &part(1), &part(2));
+    (sk.into_bytes(), pk.into_bytes())
+}
+
+/// Sign `digest = sighash(tx)` under SLH_TX_CONTEXT. `hedged` mixes fresh randomness in, which is
+/// what a wallet wants; `false` is FIPS 205's deterministic variant, for known-answer tests.
+pub fn sign_slh_digest(
+    digest: &Hash32,
+    sk64: &[u8; 64],
+    hedged: bool,
+) -> Result<[u8; SLH_SIG_BYTES]> {
+    use fips205::slh_dsa_sha2_128s as slh;
+    use fips205::traits::{SerDes, Signer};
+
+    let Ok(sk) = slh::PrivateKey::try_from_bytes(*sk64) else {
+        bail!("bad slh-dsa secret key");
+    };
+    sk.try_sign_with_rng(&mut rand::rngs::OsRng, digest, SLH_TX_CONTEXT, hedged)
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
+/// The hash of a whole transaction: computed as `txid` is, with nothing emptied, so every
+/// signature area is inside it. One value with three uses: the entry of the signature tree, the
+/// name a transaction is relayed and remembered by, and the 32 bytes a node keeps when it drops a
+/// signature.
+pub fn wtxid(tx: &Transaction) -> Hash32 {
+    let bytes = crate::codec::consensus_bincode()
+        .serialize(tx)
+        .expect("consensus serialize(wtxid)");
+    sha256d(&bytes)
+}
+
+/// One leaf of the signature tree: SHA-256(0x00 || entry), RFC 9162 section 2.1.1.
+pub fn sig_tree_leaf(entry: &[u8]) -> Hash32 {
+    let mut h = Sha256::new();
+    h.update([0u8]);
+    h.update(entry);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&h.finalize());
+    out
+}
+
+/// RFC 9162's Merkle Tree Hash over leaf hashes: a pair is SHA-256(0x01 || left || right), the
+/// split is at the largest power of two below the count, an odd entry is never doubled, and the
+/// empty tree is SHA-256 of nothing.
+pub fn sig_tree_root_of(leaves: &[Hash32]) -> Hash32 {
+    match leaves.len() {
+        0 => sha256(&[]),
+        1 => leaves[0],
+        n => {
+            let mut k = 1usize;
+            while k * 2 < n {
+                k *= 2;
+            }
+            let mut buf = [0u8; 65];
+            buf[0] = 1;
+            buf[1..33].copy_from_slice(&sig_tree_root_of(&leaves[..k]));
+            buf[33..].copy_from_slice(&sig_tree_root_of(&leaves[k..]));
+            sha256(&buf)
+        }
+    }
+}
+
+/// The root the coinbase carries from H: one entry for each transaction after the coinbase, in
+/// block order, each the transaction's `wtxid`. The coinbase is left out because it holds the root.
+/// A block with nothing but its coinbase has the root of the empty tree.
+pub fn sig_tree_root(txs: &[Transaction]) -> Hash32 {
+    let leaves: Vec<Hash32> = txs.iter().skip(1).map(|tx| sig_tree_leaf(&wtxid(tx))).collect();
+    sig_tree_root_of(&leaves)
+}

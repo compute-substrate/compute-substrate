@@ -86,3 +86,34 @@ pub fn block_reward(height: u64) -> u64 {
     }
     INITIAL_REWARD >> (halvings as u32)
 }
+
+// -----------------------------------------------------------------------------
+// The post-quantum rule change (CONSENSUS, dormant)
+//
+// Everything in this section comes into force at PQ_ACTIVATION_HEIGHT, written H in the spec.
+// While that is u64::MAX none of it is reachable and every block is checked exactly as before.
+// -----------------------------------------------------------------------------
+
+/// H. Not chosen yet.
+pub const PQ_ACTIVATION_HEIGHT: u64 = u64::MAX;
+
+/// SLH-DSA-SHA2-128s (FIPS 205): the only new signature.
+pub const SLH_PUB_BYTES: usize = 32;
+pub const SLH_SIG_BYTES: usize = 7_856;
+
+/// The FIPS 205 context every transaction signature is made under. Anything else the same key
+/// signs (a sign-in, a grant) uses a different context, so neither can pass as the other.
+pub const SLH_TX_CONTEXT: &[u8] = b"csd/tx/v1";
+
+/// Signature-area forms from H. The old form is the 99 bytes of before, whose first byte is 64.
+/// New: [1][pub32][sig7856], on the first input in a transaction that spends from an address.
+/// Same: the single byte [2], on every later input of that same address.
+pub const SCRIPTSIG_NEW_TAG: u8 = 1;
+pub const SCRIPTSIG_NEW_BYTES: usize = 1 + SLH_PUB_BYTES + SLH_SIG_BYTES; // 7,889
+pub const SCRIPTSIG_SAME_TAG: u8 = 2;
+
+/// A key record: a Propose in this topic whose payload_hash is `crypto::key_commitment(pub32)`
+/// and whose uri is exactly KEY_RECORD_URI.
+pub const KEY_RECORD_DOMAIN: &str = "csd.key";
+pub const KEY_RECORD_URI: &str = "slh-dsa-sha2-128s";
+pub const KEY_COMMIT_TAG: &[u8] = b"CSD/key/v1";
