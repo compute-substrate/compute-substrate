@@ -289,6 +289,8 @@ node build.mjs --standin   # makes out-standin/: no network, pretend people (see
 
 In Doorway, choose *Publish a site*, pick `out/`, and name it (for example `512`).
 
+**Nothing from anyone else.** `out/` is everything the site is: no page asks another site for anything. Its lettering is kept with it (`fonts/`: Inter, Fraunces, IBM Plex Mono and Silkscreen, under the SIL Open Font License, with which letters are in which file so a browser fetches only what a page needs). The only place a page reaches is a node of the network. The player goes without lettering of its own and uses the reader's.
+
 **The stand-in.** `node build.mjs --standin` builds the same pages with no network behind them, for showing how it goes: `src/standin.on.ts` takes the place of `src/standin.ts`, the five shared programs are "published" by pretend people, and those people go on sending messages while you watch, a block every five seconds. It says so on the page. None of that code is in the real build, and `out-standin/` isn't for publishing.
 
 ## Where it goes next

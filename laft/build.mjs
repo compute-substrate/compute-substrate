@@ -12,7 +12,7 @@
 // ONCE A MACHINE IS ON THE NETWORK IT IS NEVER REBUILT: cartridges live under a topic named after its
 // fingerprint, so a new machine starts with an empty shelf. `npm test` says so if src/ has drifted from it.
 import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { machineOptions } from "./machine.build.mjs";
@@ -48,6 +48,8 @@ for (const f of ["page.js", "desk.js", "front.js", "embed.js"]) if (/ran out of 
 // the machine, beside them: the file itself, and the same file as a module for where a page may run only its own files
 writeFileSync(`${out}/machine.js`, machineSrc); writeFileSync(`${out}/machine.mjs`, Buffer.concat([machineSrc, Buffer.from("\nexport default M;\n")]));
 cpSync("index.html", `${out}/${consoleFile}`); cpSync("front.html", `${out}/${frontFile}`); cpSync("icon.svg", `${out}/icon.svg`); cpSync("laft.svg", `${out}/laft.svg`);
+// the lettering, kept with the site so no page asks anyone else for it (fonts/: the files, what says which is which, and their licence)
+mkdirSync(`${out}/fonts`); for (const f of readdirSync("fonts")) if (/\.(woff2|css|txt)$/.test(f)) cpSync(`fonts/${f}`, `${out}/fonts/${f}`);
 // one program on somebody else's page (embed.html): the front's own styles, and nothing around the program
 writeFileSync(`${out}/embed.html`, readFileSync("embed.html", "utf8").replace("/*FRONT-CSS*/", () => /<style>([\s\S]*?)<\/style>/.exec(readFileSync("front.html", "utf8"))[1]));
 // The player (laft-player.html): that same page as ONE file, for anyone to keep beside a page of their own
@@ -59,11 +61,11 @@ writeFileSync(`${out}/embed.html`, readFileSync("embed.html", "utf8").replace("/
   const js = readFileSync(`${out}/embed.js`, "utf8"), mach = machineSrc.toString("latin1");
   for (const [what, text] of [["the machine", mach], ["embed.js", js]]) if (/<!--/.test(text) || (what === "the machine" && /<\/script|\r/i.test(text))) { console.error(`${what} can't be put inside a page as it is.`); process.exit(1); }
   const html = readFileSync(`${out}/embed.html`, "utf8")
-    .replace(/<link rel="preconnect"[^\n]*\n/, "").replace(/<link href="https:\/\/fonts\.googleapis\.com[^\n]*\n/, "")
+    .replace('<link rel="stylesheet" href="fonts/fonts.css">\n', "")
     .replace('<link rel="icon" href="laft.svg">', () => `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(readFileSync("laft.svg", "utf8").trim())}">`)
     .replace("<title>On Laft</title>", "<title>Laft player</title>")
     .replace('<script type="module" src="embed.js"></script>', () => `<script type="text/plain" id="laft-machine">${mach}</script>\n<script type="module">\n${js.replace(/<\/script/gi, "<\\/script")}</script>`);
-  if (/fonts\.googleapis|src="embed\.js"|href="laft\.svg"/.test(html) || !html.includes('id="laft-machine"')) { console.error("the player didn't come out as one file."); process.exit(1); }
+  if (/fonts\.css|src="embed\.js"|href="laft\.svg"/.test(html) || !html.includes('id="laft-machine"')) { console.error("the player didn't come out as one file."); process.exit(1); }
   writeFileSync(`${out}/laft-player.html`, html);
 }
 // the desk: the same console, as one window of a computer everyone shares. Its page takes the
@@ -83,5 +85,5 @@ if (standin) { console.log("built out-standin/"); process.exit(0); }
   writeFileSync("out-cli/package.json", JSON.stringify({ name: "laft-cli", version: JSON.parse(readFileSync("package.json", "utf8")).version ?? "0.1.0", description: "Laft from a command line: programs that stay for good and that anyone can build on, for whoever has no screen.", type: "module", bin: { laft: "laft.mjs" }, files: ["laft.mjs", "machine.js", "README.md"], engines: { node: ">=20" }, license: "MIT", repository: { type: "git", url: "git+https://github.com/compute-substrate/compute-substrate.git", directory: "laft" } }, null, 2) + "\n");
   cpSync("CLI.md", "out-cli/README.md");
 }
-writeFileSync("out/doorway.json", JSON.stringify({ about: "Laft reads programs, scores, the messages sent to shared programs and the machine they run on from the network and its doors, checks every score by playing it again, reads blocks for each game's dice, and writes what you publish and send. Its lettering comes from Google Fonts.", connect: ["https://*.aon.network", "https://fonts.googleapis.com", "https://fonts.gstatic.com"] }, null, 2) + "\n");
+writeFileSync("out/doorway.json", JSON.stringify({ about: "Laft reads programs, scores, the messages sent to shared programs and the machine they run on from the network and its doors, checks every score by playing it again, reads blocks for each game's dice, and writes what you publish and send. It asks nothing of anyone else: its lettering is its own.", connect: ["https://*.aon.network"] }, null, 2) + "\n");
 console.log(`built out/ for machine ${machine.hash.slice(0, 12)}…`);
