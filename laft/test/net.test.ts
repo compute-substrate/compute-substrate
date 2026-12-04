@@ -155,6 +155,27 @@ live.stop(); again.stop();
   ok(!said.concat(mem.size ? [] : []).some(t => /CSD|·/.test(t)), "nothing it says mentions the unit");
   chain.doorway = false; chain.me = was; (globalThis as any).localStorage = storeWas; mine(); later();
 }
+// ---- one program, opened by itself (the player): the same program the whole list gives, with only its own records proven ----
+{
+  const whole = (await net.carts()).filter(c => !c.pending), tally = whole.find(c => c.title === "Tally")!, big = whole.find(c => c.title === "Big")!;
+  // someone else writes a page that claims to be Big's second: it counts for nothing, either way of reading
+  put(CARTS, `5c1+|${big.id}|1|x=1 `, "0x" + "e5".repeat(20)); mine(); later();
+  const all = (await net.carts()).filter(c => !c.pending), same = (a: any, b: any) => !!a && a.id === b.id && a.title === b.title && a.code === b.code && a.by === b.by && a.height === b.height && a.broken === b.broken && a.shared === b.shared && a.seeing === b.seeing && JSON.stringify(a.built) === JSON.stringify(b.built);
+  ok(all.length === whole.length && all.find(c => c.id === big.id)!.code === big.code, "(a page by somebody else changes no program)");
+  const fresh = await open(null); chain.checked.length = 0;
+  const one = await fresh.cartAt("laft:" + tally.id.slice(2, 14));
+  const mineOf = (id: string) => { const r = chain.recs.find(r => r.id === id)!, m = /^5c1\+\|(0x[0-9a-f]{64})\|/.exec(r.text); return m ? m[1] : r.id; };
+  ok(same(one, all.find(c => c.id === tally.id)), "opened by its address, a program is the one the whole list gives: " + one?.broken);
+  ok(chain.checked.length > 0 && chain.checked.every(id => [tally.id, big.id].includes(mineOf(id))) && chain.checked.length < chain.recs.filter(r => r.domain === CARTS).length, `and only its own records and what it's built from were proven (${chain.checked.length} of ${chain.recs.filter(r => r.domain === CARTS).length})`);
+  let every = true; for (const c of all) every &&= same(await fresh.cartAt(c.id), c) && same(await fresh.cartAt(c.id.slice(2, 14)), c);
+  ok(every, `every program on the network comes out the same that way (${all.length} of them, built on others or not, broken or not)`);
+  ok(await fresh.cartAt("laft:" + "f".repeat(12)) === null && await fresh.cartAt("laft:zz") === null, "an address nothing has gives nothing");
+  // (it's proven once: a second look asks for nothing again once the records have settled)
+  mine(40); later(); const again = await open(null); await again.cartAt(tally.id); chain.checked.length = 0; await again.cartAt(tally.id);
+  ok(chain.checked.length === 0, "what has settled is proven once");
+  const r = runShared(one!, fresh); await settle(r); ok(!r.fault && r.view!.g[r.view!.names.indexOf("n")] === 3, "and it runs as it stands: " + r.fault + " " + r.view!.g[r.view!.names.indexOf("n")]); r.stop();
+  await net.carts();     // (what the rest of these tests build on: the whole list again)
+}
 // a cartridge that isn't on the network is tried out against nothing
 { const t = runShared({ ...cart, id: "draft", builtin: false }, net); for (let i = 0; i < 20; i++) { t.frame(i === 5 ? 16 : 0); await sleep(5); }
   ok(t.trying && JSON.stringify(t.ask) === "[16,16]", "a draft is tried out here"); const p = chain.pool.length; await t.send(quiet); ok(chain.pool.length === p, "and what it sends goes nowhere"); t.stop(); }

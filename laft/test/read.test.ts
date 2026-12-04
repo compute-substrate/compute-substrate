@@ -87,6 +87,15 @@ const of = (id: string) => id === "TALLY" ? tally : id === "BIG" ? big : [];
   // posting a copy can never take the place of what was there: the one shown is never the later one
   ok(copies([...l, c("late", "Warp", "f(){}", 99)]).of({ id: "w" }) === null, "a later copy doesn't take the first one's place");
 }
+// ---- a program's address: its own, with no site in it ----
+{
+  const { addressOf, refOf, byAddress } = await import("../src/versions.ts");
+  const id = "0x82bce85f85b7" + "a".repeat(52), l = [{ id: "0x82bc" + "0".repeat(60) }, { id }, { id: "0x" + "f".repeat(64) }];
+  ok(addressOf(id) === "laft:82bce85f85b7", "an address is laft: and the start of the id");
+  for (const s of ["laft:82bce85f85b7", "LAFT:82BCE85F85B7", "web+laft:82bce85f85b7", "laft://82bce85f85b7/", "82bce85f85b7", "0x82bce85f85b7", id, " laft:82bce85f85b7 "]) ok(byAddress(l, s)?.id === id, "it can be written " + s.trim());
+  ok(byAddress(l, "laft:82bc") === null && byAddress(l, "laft:") === null && byAddress(l, "tally") === null && byAddress(l, "laft:82bce85f85b7zz") === null, "fewer than eight letters of an id, or anything else, is nobody's address");
+  ok(byAddress(l, "laft:" + "e".repeat(12)) === null && refOf("laft:82BCE85F85B7") === "82bce85f85b7", "an address nothing has gives nothing");
+}
 // ---- the library: what's stood on most, by how many different writers ----
 {
   const { mostStoodOn, stoodWords } = await import("../src/stoodon.ts");

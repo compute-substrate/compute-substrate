@@ -15,7 +15,12 @@
   /* a picture fills the frame it's given, up to three times its size; what it asks to send stays in sight */
   .scr { align-self: stretch; max-width: 384px; } .scr canvas { width: 100%; }
   .sendbar { position: sticky; bottom: 0; }
-  #foot { font-size: 13px; } #foot a { color: var(--muted); }
+  #foot { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 14px; } #foot a { color: var(--muted); } #foot code { user-select: all; -webkit-user-select: all; }
+  /* in a tab of its own, not in a frame on somebody's page: a column in the middle */
+  html.top body { max-width: 464px; margin: 0 auto; padding-top: 24px; }
+  /* the player, opened with no program named */
+  .which { max-width: 440px; gap: 10px; } .which label { font-weight: 600; } .which .in { display: flex; flex-wrap: wrap; gap: 8px; }
+  .which input { flex: 1 1 200px; height: 44px; padding: 0 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--card); outline: none; font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; } .which input:focus { border-color: var(--accent); }
 </style>
 </head>
 <body>

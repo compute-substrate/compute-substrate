@@ -56,6 +56,7 @@
     "resources": {
       "commonplace/": "commonplace/",
       "home/": "home/",
+      "laft/": "laft/",
       "commonplace.car": "commonplace.car"
     }
   },
@@ -63,7 +64,8 @@
     "deep-link": {
       "desktop": {
         "schemes": [
-          "web+csd"
+          "web+csd",
+          "laft"
         ]
       }
     }

@@ -50,6 +50,22 @@ writeFileSync(`${out}/machine.js`, machineSrc); writeFileSync(`${out}/machine.mj
 cpSync("index.html", `${out}/${consoleFile}`); cpSync("front.html", `${out}/${frontFile}`); cpSync("icon.svg", `${out}/icon.svg`); cpSync("laft.svg", `${out}/laft.svg`);
 // one program on somebody else's page (embed.html): the front's own styles, and nothing around the program
 writeFileSync(`${out}/embed.html`, readFileSync("embed.html", "utf8").replace("/*FRONT-CSS*/", () => /<style>([\s\S]*?)<\/style>/.exec(readFileSync("front.html", "utf8"))[1]));
+// The player (laft-player.html): that same page as ONE file, for anyone to keep beside a page of their own
+// or in a folder on their computer. It holds no program: it's given an address and reads that program
+// from the network. Inside it are the page's script and the machine's file, the machine as plain text
+// that the script checks against its fingerprint before running, exactly as when it's a file beside
+// the page. It asks nothing of any site: no lettering from anywhere, and its icon is inside it too.
+{
+  const js = readFileSync(`${out}/embed.js`, "utf8"), mach = machineSrc.toString("latin1");
+  for (const [what, text] of [["the machine", mach], ["embed.js", js]]) if (/<!--/.test(text) || (what === "the machine" && /<\/script|\r/i.test(text))) { console.error(`${what} can't be put inside a page as it is.`); process.exit(1); }
+  const html = readFileSync(`${out}/embed.html`, "utf8")
+    .replace(/<link rel="preconnect"[^\n]*\n/, "").replace(/<link href="https:\/\/fonts\.googleapis\.com[^\n]*\n/, "")
+    .replace('<link rel="icon" href="laft.svg">', () => `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(readFileSync("laft.svg", "utf8").trim())}">`)
+    .replace("<title>On Laft</title>", "<title>Laft player</title>")
+    .replace('<script type="module" src="embed.js"></script>', () => `<script type="text/plain" id="laft-machine">${mach}</script>\n<script type="module">\n${js.replace(/<\/script/gi, "<\\/script")}</script>`);
+  if (/fonts\.googleapis|src="embed\.js"|href="laft\.svg"/.test(html) || !html.includes('id="laft-machine"')) { console.error("the player didn't come out as one file."); process.exit(1); }
+  writeFileSync(`${out}/laft-player.html`, html);
+}
 // the desk: the same console, as one window of a computer everyone shares. Its page takes the
 // console's styles and its markup from index.html, so there's one of each.
 {

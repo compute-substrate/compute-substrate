@@ -58,6 +58,42 @@ async function older(net: Net, topic: string, before: number): Promise<Row[]> {
   return (j?.proposals ?? []).map((p: any) => ({ id: String(p.proposal_id).toLowerCase(), text: p.uri ?? "", height: Number(p.height), time: Number(p.time) }));
 }
 
+// ── some of a topic, not all of it ──
+// One program is opened by itself (the player): it needs its own records and those of what it's built
+// from, and none of the others. So the topic is listed as its node gives it, with nothing proven, to
+// find which records those are; and then only those are proven. Nothing counts unproven here either.
+//
+// A topic as its node lists it, all of it, nobody's authorship proven.
+export async function listed(net: Net, topic: string): Promise<Row[]> {
+  const first: Row[] = (await net.read(topic, { limit: page(), check: false })).map((r: any) => ({ ...r, id: String(r.id).toLowerCase(), author: undefined }));
+  const got = new Map<string, Row>(first.map(r => [r.id, r])), there = first.filter(r => !r.pending);
+  if (there.length >= page()) for (let before = Math.min(...there.map(r => r.height)) + 1; before > 0;) {
+    const rows = await older(net, topic, before);
+    if (rows.some(r => r.height >= before)) break;                     // (a node too old to list more than its newest page)
+    for (const r of rows) if (!got.has(r.id)) got.set(r.id, r);
+    if (rows.length < page()) break;
+    const low = Math.min(...rows.map(r => r.height));
+    before = rows.some(r => r.height > low) ? low + 1 : low;           // (a page can end part-way through a block: that block comes again, whole)
+  }
+  return [...got.values()];
+}
+// Who wrote each of these records, proven twelve at a time: a map from a record's id to its writer, or
+// to null for one that doesn't prove. What's settled is remembered in this browser, so it's proven once.
+const someP = new Map<string, Promise<Map<string, string | null>>>();
+export async function proveSome(net: Net, topic: string, rows: Row[], tip: number): Promise<Map<string, string | null>> {
+  const name = `some|${net.node}|${topic}`;
+  const known = await (someP.get(name) ?? someP.set(name, keptValue.get(name).then(v => new Map<string, string | null>(Array.isArray(v) ? v : []), () => new Map())).get(name)!);
+  const todo = rows.filter(r => !r.pending && !known.has(r.id)), fresh = new Map<string, string | null>();
+  for (let i = 0; i < todo.length; i += 12) {
+    const res = await Promise.all(todo.slice(i, i + 12).map(async r => ({ r, k: await net.check(r.id).catch(() => undefined) })));
+    for (const { r, k } of res) if (k !== undefined) fresh.set(r.id, k?.ok ? String(k.author).toLowerCase() : null);      // (no answer at all: neither proven nor refused, asked again next time)
+  }
+  let settledNew = false;
+  for (const r of todo) { const a = fresh.get(r.id); if (a !== undefined && r.height <= tip - SETTLED) { known.set(r.id, a); settledNew = true; } }
+  if (settledNew) keptValue.set(name, [...known].slice(-4000)).catch(() => {});
+  return new Map(rows.filter(r => !r.pending).map(r => [r.id, known.get(r.id) ?? fresh.get(r.id) ?? null]));
+}
+
 // ── a topic's book ──
 // What's kept is every settled record from `floor` up to `upTo` (blocks), with nothing missing between
 // (`floor` 0: back to the beginning; -1: nothing kept yet). Above `upTo` is what's newest, read again each time.

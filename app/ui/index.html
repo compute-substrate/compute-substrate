@@ -365,7 +365,7 @@
   </section>
 
   <form class="go" id="nameForm">
-    <input id="nameInput" placeholder="Where to?" spellcheck="false" autocomplete="off" aria-label="A name, like commonplace, or a page's link">
+    <input id="nameInput" placeholder="Where to?" spellcheck="false" autocomplete="off" aria-label="A name, like commonplace, a page's link, or a program's address">
     <button class="primary">Open</button>
   </form>
   <p class="hint" id="nameStatus">Type a name, like <b>commonplace</b></p>
@@ -732,16 +732,33 @@
     try { await openAddress(cid, false); } finally { setTimeout(() => fetching.delete(cid), 30_000); }
   });
 
+  // A Laft program by its own address (laft:82bce85f85b7, typed here or clicked as a link anywhere on
+  // the computer): shown by the Laft this app carries, which reads it through this computer's own node
+  // (or a door until it has caught up) and checks it. No site is asked for it. `laft` alone is Laft's
+  // front page, when no name called that has a site of its own.
+  const LAFT_RE = /^(?:web\+)?laft:(?:\/\/)?(?:0x)?([0-9a-f]{8,64})?\/?$/i;
+  async function openProgram(id, show = true) {
+    const st = $("nameStatus");
+    try {
+      const url = await invoke("laft_url", { node: await readingNode(), id: id || null });
+      st.textContent = id ? "Opening the program" : "Opening Laft";
+      if (show) await invoke("plugin:opener|open_url", { url });
+    } catch (e) { st.textContent = String(e && e.message || e); }
+  }
   // .csd names (Cairn's name service): looked up through this computer's own node, then opened
   async function openName(input, show = true) {
     const byAddress = CID_RE.exec(String(input).trim());
     if (byAddress) return openAddress(byAddress[1], show);
+    const program = LAFT_RE.exec(String(input).trim());
+    if (program) return openProgram((program[1] ?? "").toLowerCase(), show);
     const st = $("nameStatus");
     st.textContent = `Looking up ${input.replace(/^web\+csd:(\/\/)?/, "")}…`;
     try {
       const r = await CsdResolver.lookup(input, { doors: await doorList() });
       // no site or link: its holder's page in Commonplace, read where the name was
       if (r.page) r.open = `${await invoke("site_url", { node: r.node })}#/p/${r.page}`;
+      // (nobody's name has a site called laft: the Laft this app carries)
+      if (!r.open && show && r.name === "laft") return openProgram("", show);
       // a free name: where to get it, right here
       if (!r.open) { st.textContent = r.free ? `${r.why} It's free: make it yours under Publish.` : r.why; if (!show) invoke("name_answer", { name: r.name, why: r.why }).catch(() => {}); return; }
       let url = r.open;

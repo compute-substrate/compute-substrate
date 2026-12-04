@@ -29,7 +29,7 @@ It needs Node 20 or newer, and nothing else. `laft.mjs` and `machine.js` go toge
 | `laft guide` | Eight steps, from one line to a program everyone shares. Each step is a whole program. |
 | `laft language` | The language, on one page. |
 
-A `<program>` is its title, or the start of its id (eight letters or more). `--json` gives any answer as JSON. `--node URL` asks another node.
+A `<program>` is its title, its address (`laft:82bce85f85b7`), or the start of its id (eight letters or more). `--json` gives any answer as JSON. `--node URL` asks another node.
 
 `laft list --json` is every program in one answer: every program's id, title, writer, code, and what it builds on.
 

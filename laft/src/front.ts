@@ -15,7 +15,7 @@ import { outline, families, type Outline, type Link } from "./read.ts";
 import { codeHtml, nameLine, esc, and } from "./codeview.ts";
 import { LIBRARY } from "./library.gen.ts";
 import { LANGUAGE } from "./language.ts";
-import { versions, copies } from "./versions.ts";
+import { versions, copies, addressOf, refOf, byAddress } from "./versions.ts";
 import { showLearn, type Page, type LearnHost } from "./learn.ts";
 import { makeStage, type Stage } from "./stage.ts";
 import { mostStoodOn } from "./stoodon.ts";
@@ -35,7 +35,8 @@ let dup = copies<Cart>([]);                                                // (d
 // a list has one of each: what's built on a copy is counted under the one that's shown
 const oneOfEach = () => list.filter(c => !dup.of(c)).map(c => c.built.some(b => dup.shown(b.id) !== b.id) ? { ...c, built: c.built.map(b => ({ ...b, id: dup.shown(b.id) })) } : c);
 const outlines = new Map<string, Outline>();
-const byRef = (h: string | null) => h ? list.find(c => short(c.id) === h || c.id === h) ?? null : null;
+// (what an address says: a program's own, laft:82bce85f85b7, or the bare start of its id; and the ids of what isn't on the network)
+const byRef = (h: string | null) => h ? list.find(c => short(c.id) === h || c.id === h) ?? byAddress(list, h) : null;
 const byId = (id: string | null) => list.find(c => c.id === id) ?? null;
 const read = (c: Cart) => outlines.get(c.id + c.code.length) ?? outlines.set(c.id + c.code.length, outline(c.code, c.built, id => byId(id)?.built ?? null)).get(c.id + c.code.length)!;
 const door = (c: Cart) => `<a class="door" href="#${esc(short(c.id))}">${esc(c.title)}</a>`;
@@ -48,7 +49,7 @@ async function refresh() {
 
 // ---- the list ----
 function drawList() {
-  const want = find.value.trim().toLowerCase(), has = (c: Cart) => !want || c.title.toLowerCase().includes(want) || c.who.toLowerCase().includes(want) || c.code.toLowerCase().includes(want);
+  const want = find.value.trim().toLowerCase(), addr = /^(laft:|0x)?[0-9a-f]{8,64}$/.test(want) ? refOf(want) : "", has = (c: Cart) => !want || c.title.toLowerCase().includes(want) || c.who.toLowerCase().includes(want) || c.code.toLowerCase().includes(want) || (!!addr && c.id.replace(/^0x/, "").startsWith(addr));
   const one = list.filter(c => !dup.of(c)), here = one.filter(c => !c.builtin && !ver.old(c)), lib = list.filter(c => c.builtin), people = new Set(here.map(c => c.by)).size, found = one.filter(c => has(c) && (want || !ver.old(c)));
   const marked = view.kind === "program" ? dup.shown(view.id) : "";    // (a copy that's open: the one shown for it is the one marked)
   // one line about it: whose it is, and what it came from or stands on
@@ -159,10 +160,13 @@ function showHome() {
 }
 // every program: the list beside it, and all of it as one picture
 function showAll() { main.innerHTML = `<div class="band whole" style="border-top:0;padding-top:0"><div><h1>Every program</h1><p class="by">Each sits on what it builds on.</p></div>${wholeHtml()}</div>`; wireWall(); }
-// the line that puts a program on somebody else's page: this site's own address, and the program's id
+// The line that puts a program on somebody else's page. It names the player (one file that holds no
+// program, kept beside the page it's put on) and the program's id, and no site: the program is read
+// from the network there as it is here, so nothing leans on this site staying up.
+const PLAYER = "laft-player.html";
 // (words get a fixed height; a picture gets a frame that keeps its shape, with room under the screen for the buttons)
 const EMBED_WORDS = "width:100%;max-width:520px;height:420px;border:0", EMBED_PICTURE = "width:100%;max-width:440px;aspect-ratio:2/3;max-height:600px;border:0";
-const embedLine = (c: Cart, drawn = false) => `<iframe src="${new URL("embed.html", location.href.split("#")[0]).href}#${short(c.id)}" title="${c.title.replace(/"/g, "")}, on Laft" style="${drawn ? EMBED_PICTURE : EMBED_WORDS}"></iframe>`;
+const embedLine = (c: Cart, drawn = false) => `<iframe src="${PLAYER}#${short(c.id)}" title="${c.title.replace(/"/g, "")}" style="${drawn ? EMBED_PICTURE : EMBED_WORDS}"></iframe>`;
 function showProgram(c: Cart) {
   const o = read(c), rel = (label: string, cs: (Cart | null)[]) => { const l = cs.filter((x): x is Cart => !!x); return l.length ? `<dt>${label}</dt><dd>${l.map(door).join(", ")}</dd>` : ""; };
   // (its writer's newer version isn't one more remix; and what it stands on may have a newer version it could move to)
@@ -181,11 +185,13 @@ function showProgram(c: Cart) {
         ${c.builtin ? `<div class="acts"><button class="btn puton" type="button">Put it on the network</button></div><p class="status putsay"></p>` : ""}</section>
       <section class="read"><div class="code">${codeHtml(o, id => !!byId(id))}</div><p class="nameline" hidden></p>
         <div class="acts"><button class="btn remix" type="button">Remix</button>${on ? `<button class="btn start" type="button">Start a program from it</button>` : ""}${c.you && !c.builtin && !c.pending && !newest ? `<button class="btn fix" type="button">Post a newer version</button>` : ""}</div>
-        ${on ? `<div class="onit"><p>To build on it:</p>
-          <p class="line"><code class="useline">${esc(line)}</code><button class="btn small copy" type="button">Copy</button></p>
+        ${on ? `<div class="onit"><p>Its address:</p>
+          <p class="line"><code class="useline addrline">${esc(addressOf(c.id))}</code><button class="btn small" type="button" data-copy=".addrline">Copy</button></p></div>
+        <div class="onit"><p>To build on it:</p>
+          <p class="line"><code class="useline buildline">${esc(line)}</code><button class="btn small" type="button" data-copy=".buildline">Copy</button></p>
           ${gives ? `<p>It gives ${gives}.</p>` : ""}</div>
-        <div class="onit"><p>To put it on a page of your own:</p>
-          <p class="line"><code class="useline embedline">${esc(embedLine(c))}</code><button class="btn small copy2" type="button">Copy</button></p></div>` : ""}</section>
+        <div class="onit"><p>To put it on a page of your own, keep <a href="${PLAYER}" download="${PLAYER}">the player</a> (one file) beside that page, then:</p>
+          <p class="line"><code class="useline embedline">${esc(embedLine(c))}</code><button class="btn small" type="button" data-copy=".embedline">Copy</button></p></div>` : ""}</section>
     </div>`;
   const q = <T extends HTMLElement = HTMLElement>(s: string) => main.querySelector(s) as T;
   // (a picture needs more room on a page of your own than words do)
@@ -195,13 +201,8 @@ function showProgram(c: Cart) {
   q(".start")?.addEventListener("click", () => write({ title: "", parent: null, code: c.shared
     ? `see ${a}="${short(c.id)}"\n// ${c.title} holds: ${o.held.slice(0, 8).join(", ")}\nf(){head("${c.title.replace(/"/g, "")}")\nsay(${a}.${o.held[0] ?? "x"})}\n`
     : `use ${a}="${short(c.id)}"\n// ${c.title} has: ${o.fns.map(f => `${f.name}(${f.args.join(",")})`).join(" ")}\nf(){head("Mine")\n\n}\n` }));
-  q(".copy")?.addEventListener("click", async e => {
-    const b = e.currentTarget as HTMLElement, t = q(".useline");
-    try { await navigator.clipboard.writeText(t.textContent ?? ""); b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500); }
-    catch { const r = document.createRange(); r.selectNodeContents(t); getSelection()?.removeAllRanges(); getSelection()?.addRange(r); }
-  });
-  q(".copy2")?.addEventListener("click", async e => {
-    const b = e.currentTarget as HTMLElement, t = q(".embedline");
+  for (const b of Array.from(main.querySelectorAll<HTMLElement>("[data-copy]"))) b.addEventListener("click", async () => {
+    const t = q(b.dataset.copy!);
     try { await navigator.clipboard.writeText(t.textContent ?? ""); b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500); }
     catch { const r = document.createRange(); r.selectNodeContents(t); getSelection()?.removeAllRanges(); getSelection()?.addRange(r); }
   });

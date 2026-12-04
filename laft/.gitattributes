@@ -1,0 +1,3 @@
+# Laft's files are used byte for byte: the machine is checked against its fingerprint, and a program's
+# source is its bytes. So no checkout may change their line endings.
+* -text

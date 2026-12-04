@@ -5,7 +5,8 @@ export const chain = { height: 100, recs: [] as Rec[], pool: [] as Rec[], me: "0
   // what each address can write with, in posts: what's landed, and what's on its way (it lands with the next block)
   have: new Map<string, number>([["0x" + "11".repeat(20), 1000]]), coming: new Map<string, number>(),
   // open invites, by pool: a code, and the posts it's worth
-  invites: new Map<string, { code: string; posts: number }[]>(), doorway: false, added: 0 };
+  invites: new Map<string, { code: string; posts: number }[]>(), doorway: false, added: 0,
+  checked: [] as string[] };        // every record whose writer was asked for, in order
 const POST = 25_000_000n;
 const newId = () => { let s = ""; for (let i = 0; i < 8; i++) { chain.n = (Math.imul(chain.n, 1103515245) + 12345) >>> 0; s += chain.n.toString(16).padStart(8, "0"); } return "0x" + s; };
 export function mine(blocks = 1) { for (let i = 0; i < blocks; i++) { chain.height++; for (const r of chain.pool) { r.height = chain.height; r.time = chain.height * 120; chain.recs.push(r); } chain.pool = []; for (const [a, n] of chain.coming) chain.have.set(a, (chain.have.get(a) ?? 0) + n); chain.coming.clear(); } }
@@ -20,7 +21,7 @@ export function connect() {
       ...chain.pool.filter(r => r.domain === domain && r.author === chain.me).map(r => ({ ...r, height: chain.height + 1, time: chain.height * 120, pending: true })),
       ...listed(domain, o.limit ?? 200).map(r => o.check ? { ...r } : { ...r, author: undefined }),
     ],
-    check: async (id: string) => { const r = chain.recs.find(r => r.id === id); return r ? { ok: true, author: r.author } : null; },
+    check: async (id: string) => { chain.checked.push(id); const r = chain.recs.find(r => r.id === id); return r ? { ok: true, author: r.author } : null; },
     write: async (_signer: unknown, domain: string, text: string) => {
       const n = chain.have.get(chain.me) ?? 0; if (n < 1) throw new Error(chain.doorway ? "Not enough CSD: this needs 0.25 CSD. Topping up in Doorway." : "NOT_ENOUGH_CSD");
       chain.have.set(chain.me, n - 1); return put(domain, text, chain.me);

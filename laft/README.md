@@ -200,22 +200,30 @@ None of it can go stale. The tests run every piece of code on these pages and ch
 
 The search goes through every program's title, writer and code. The address says what's open (nothing for the home, `#all`, `#<the start of an id>`, `#new`, `#guide`, `#language`, `#library`, `#how`), so a program can be linked to. It follows the reader's light or dark setting. Nothing in it is 512's: no console, no desk, no pixel lettering. 512 is one link away.
 
-## On a page of your own
+## A program's address, and the player
 
-Any program can be put on any web page with one line. Its page on the front gives the line to copy:
+A program belongs to no site. Its address is its own: `laft:` and the start of its id, like `laft:82bce85f85b7` (`addressOf` in `src/versions.ts`). Nothing in it names a site. Its page on the front gives it, and anything that reads Laft opens it: the front (in its own address, `#laft:82bce85f85b7`, or typed into its search box), the player, Doorway, the command line.
 
-```
-<iframe src="https://<this site>/embed.html#<the start of its id>" title="…" style="width:100%;max-width:520px;height:420px;border:0"></iframe>
-```
+**The player** (`laft-player.html`, built from `src/embed.ts`) is one file with no program in it. Given an address it reads that program from the network, checks it, and shows it and nothing else: its face, what it asks to send, how it stands, and a line saying what it is. Inside the file are the page's script and the machine, the machine as plain text that the script checks against its fingerprint before running, exactly as when it's a file beside the page. It asks nothing of any site: no lettering from anywhere, its icon inside it. Anyone keeps a copy.
 
-A program with a picture gets a frame that keeps its shape instead (`width:100%;max-width:440px;aspect-ratio:2/3;max-height:600px`): the screen fills its width, up to three times its size, with room under it for the buttons.
+- **Beside a page of your own.** Keep the player next to the page and put the program on it with one line, which each program's page on the front gives:
 
-`embed.html` (`src/embed.ts`) shows that one program and nothing else: its face, what it asks to send, how it stands, and a line saying where it lives. It's worked out on the visitor's machine as it is anywhere, so the page it sits in hosts nothing, and the program there is the same as when its writer posted it.
+  ```
+  <iframe src="laft-player.html#<the start of its id>" title="…" style="width:100%;max-width:520px;height:420px;border:0"></iframe>
+  ```
 
-- **It can be used there**, not only looked at: a visitor presses, types and sends as on the front. A picture that takes the buttons is played there too, with the keys or with buttons on a phone, and a press on the page around it gives that page its keys back. Playing is free, like all reading. Nothing is kept of a game played there: scores are 512's.
-- **Who the visitor is** is kept by their browser for this site, and some browsers keep that apart for each site a frame sits in, so one person may be someone else on another site.
+  A program with a picture gets a frame that keeps its shape instead (`width:100%;max-width:440px;aspect-ratio:2/3;max-height:600px`): the screen fills its width, up to three times its size, with room under it for the buttons. The line names no site, so nothing leans on this one staying up: the program is read from the network on every visit, there as here.
+- **In a tab of its own.** `laft-player.html#laft:82bce85f85b7`; with no address, it asks which program.
+- **From a folder on a computer.** Opened as a file, it works the same and reads and plays. It keeps no key there (every file opened that way shares one store in the browser, so a key kept there would be any other file's to take), so to send, it's opened from a web address or through Doorway.
+- **It reads one program, not all of them.** The topic is listed as the node gives it, the records this program needs are found by what they say (a program's later pages name its first; its code names what it's built from), only those are proven, and they're put together as every program is (`cartAt` in `src/net.ts`; the tests hold it to the same answer as the whole list, for every program). So opening a program costs what that program is, however many others there are.
+- **It can be used there**, not only looked at: a visitor presses, types and sends as on the front. A picture that takes the buttons is played, with the keys or with buttons on a phone, and a press on the page around it gives that page its keys back. Playing is free, like all reading. Nothing is kept of a game played there: scores are 512's.
+- **Who the visitor is** is kept by their browser for the site the player is served from, and some browsers keep that apart for each site a frame sits in, so one person may be someone else on another site.
 - **How tall it is**: the frame is as tall as its `height` says and scrolls inside. A page that wants to fit it can listen: the frame posts `{ laft: "size", height }` to its parent whenever its height changes.
-- **What it leans on.** The program is on the network for good, but the ten files that show it are served by whichever copy of this site the line names. Anyone can serve their own copy (it's all static: `out/`) and name that instead; then nothing leans on anyone else's site.
+- **What it leans on.** A node of the network to read from (the public one, or `?node=<another>`), and nothing else.
+
+`embed.html` is the same page as part of this site, with the site's files beside it.
+
+**In Doorway** a program is opened by its address with no site in it at all: Doorway carries its own copy of Laft, at an address no name can have, and reads through the computer's own node. `laft:82bce85f85b7` typed into *Where to?*, or clicked as a link anywhere on the computer, opens it ([`app/`](../app/README.md)).
 
 ## The desk
 

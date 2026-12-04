@@ -485,6 +485,20 @@ fn name_of_host(host: &str) -> Option<String> {
     ok.then_some(name)
 }
 
+// What the app carries that isn't a name, at <it>.doorway.localhost: an address no name can have (a
+// name has no dot in it), so nothing registered later can ever be shown in its place. Laft is there:
+// a Laft program is opened by its own address (laft:82bce85f85b7) in this app's own copy of Laft, and
+// no site is asked for it. Gives the folder it's served from, and what it's called when it asks to
+// write (not a name either: names are lowercase).
+fn carried_of_host(host: &str) -> Option<(&'static str, &'static str)> {
+    let h = host.trim().to_ascii_lowercase();
+    let h = h.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map(|(h, _)| h.to_string()).unwrap_or(h);
+    match h.as_str() {
+        "laft.doorway.localhost" => Some(("laft", "Laft")),
+        _ => None,
+    }
+}
+
 // A site's address as a host: a CIDv1 fits in one label of a web address (at most 63 characters)
 fn site_of_host(host: &str) -> Option<String> {
     let h = host.trim().to_ascii_lowercase();
@@ -595,6 +609,17 @@ fn route_name(app: &tauri::AppHandle, req: tiny_http::Request) {
     // a site by its own address, <cid>.localhost: a link no change of name can take away
     if let Some(cid) = site_of_host(&host) {
         return route_address(app, req, cid);
+    }
+    // what the app carries itself, at an address no name can have
+    if let Some((folder, called)) = carried_of_host(&host) {
+        if req.url().starts_with("/.doorway/") {
+            return doorway_request(app, req, called.to_string(), host);
+        }
+        match app.path().resource_dir().ok().map(|d| d.join(folder)).filter(|r| r.join("index.html").is_file()) {
+            Some(r) => respond_from(req, &r),
+            None => { let _ = req.respond(tiny_http::Response::from_string("This copy of Doorway doesn't carry that.").with_status_code(404)); }
+        }
+        return;
     }
     let Some(name) = name_of_host(&host) else {
         let _ = req.respond(tiny_http::Response::from_string("Open a name as http://<name>.localhost").with_status_code(404));
@@ -1454,6 +1479,20 @@ fn site_url(node: Option<String>) -> String {
     format!("{}/?node={}", names_origin("commonplace"), url_encode(&reading_node(node.as_deref())))
 }
 
+// A Laft program by its own address (laft:82bce85f85b7): where this app's own Laft shows it, reading
+// through this computer's node (or a door, until the node has caught up; Laft checks everything it
+// reads either way). `id` is the start of the program's id; with none, Laft's front page.
+#[tauri::command]
+fn laft_url(node: Option<String>, id: Option<String>) -> Result<String, String> {
+    let id = id.unwrap_or_default().trim().to_ascii_lowercase();
+    let id = id.strip_prefix("0x").unwrap_or(&id).to_string();
+    if !(id.is_empty() || ((8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_hexdigit()))) {
+        return Err("That isn't a program's address.".into());
+    }
+    let at = if id.is_empty() { String::new() } else { format!("#{id}") };
+    Ok(format!("{}/?node={}{at}", names_origin("laft.doorway"), url_encode(&reading_node(node.as_deref()))))
+}
+
 // the node handed to Commonplace: an https door, or else this computer's own
 fn reading_node(node: Option<&str>) -> String {
     let own = format!("http://{RPC}");
@@ -1539,7 +1578,7 @@ fn main() {
         .manage(Arc::new(Asks::default()))
         .manage(AskShown::default())
         .manage(AskFromMain::default())
-        .invoke_handler(tauri::generate_handler![capture::page_capture, node_state, open_data_folder, restart, site_url, add_peer, site_kept, site_put, site_open, kept_sites, set_helping, forget_site, site_keep_car, site_car, doors, name_answer, answer_ask, wallet_get, wallet_set, site_ready, address_url, show_ask, ask_current, ask_reply, tray_shown, set_tray, quit_app, first_run, name_url, buy_link, outside_reports])
+        .invoke_handler(tauri::generate_handler![capture::page_capture, node_state, open_data_folder, restart, site_url, laft_url, add_peer, site_kept, site_put, site_open, kept_sites, set_helping, forget_site, site_keep_car, site_car, doors, name_answer, answer_ask, wallet_get, wallet_set, site_ready, address_url, show_ask, ask_current, ask_reply, tray_shown, set_tray, quit_app, first_run, name_url, buy_link, outside_reports])
         .setup({
             let node = node.clone();
             move |app| {
@@ -1653,6 +1692,16 @@ mod tests {
         assert_eq!(reading_node(Some("http://evil.example")), "http://127.0.0.1:8789");
         assert_eq!(reading_node(Some("https://a.b/x?y")), "http://127.0.0.1:8789");
         assert_eq!(url_encode("http://127.0.0.1:8789"), "http%3A%2F%2F127.0.0.1%3A8789");
+        // Laft, carried: at an address no name and no site can have, and a program by its own address
+        assert_eq!(carried_of_host("laft.doorway.localhost"), Some(("laft", "Laft")));
+        assert_eq!(carried_of_host("LAFT.doorway.localhost:8800"), Some(("laft", "Laft")));
+        for h in ["laft.localhost", "doorway.localhost", "x.doorway.localhost", "laft.doorway.localhost.evil.example", "laft.doorway.example"] { assert_eq!(carried_of_host(h), None, "{h}"); }
+        assert_eq!(name_of_host("laft.doorway.localhost"), None);
+        assert_eq!(site_of_host("laft.doorway.localhost"), None);
+        assert_eq!(laft_url(None, Some("82bce85f85b7".into())).unwrap(), format!("{}/?node=http%3A%2F%2F127.0.0.1%3A8789#82bce85f85b7", names_origin("laft.doorway")));
+        assert_eq!(laft_url(Some("https://door.example".into()), Some("0x82BCE85F85B7".into())).unwrap(), format!("{}/?node=https%3A%2F%2Fdoor.example#82bce85f85b7", names_origin("laft.doorway")));
+        assert_eq!(laft_url(None, None).unwrap(), format!("{}/?node=http%3A%2F%2F127.0.0.1%3A8789", names_origin("laft.doorway")));
+        for bad in ["82bce", "82bce85f85b7#x", "82bce85f85b7/../x", "82bce85f85b7?node=x", "zzzzzzzzzzzz", "javascript:1", "82bce85f 85b7"] { assert!(laft_url(None, Some(bad.into())).is_err(), "{bad}"); }
     }
 
     fn get(port: u16, path: &str) -> (u16, String) {

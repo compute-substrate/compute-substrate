@@ -63,6 +63,23 @@ no special place there; anyone can build others over the same records.
   tied to the address a page is served from, so a passkey made on `localhost` is a different key from
   one made on commonplace.place.
 
+### A Laft program, by its own address
+
+[Laft](../laft/README.md) is a small language whose programs are kept on the network for good. A
+program's address is its own, like `laft:82bce85f85b7`, and names no site. Doorway opens one with
+no site in it at all: type the address into *Where to?*, or click a `laft:` link anywhere on the
+computer (the app registers itself for those too).
+
+- **What shows it:** the copy of Laft the app carries, the way it carries Commonplace. It's at
+  `http://laft.doorway.localhost`, an address no name can have (a name has no dot in it), so nothing
+  registered later can ever be shown in its place.
+- **What it reads:** your own node, or a door until the node has caught up. Laft checks every record
+  it reads either way, and runs a program on your machine only after checking the file that says
+  what the language means against its fingerprint.
+- **Writing** (posting a program, sending a shared one a message) asks Doorway's key like any site,
+  under the name *Laft*.
+- `laft` on its own opens Laft's front page, unless a name called that has a site of its own.
+
 ### Keeping a site up for years
 
 Every site also has an address of its own that no change of name can take away:
@@ -196,6 +213,7 @@ adds nothing a node needs.
 
 ```
 (cd app/resolver && npm ci && npm run build)
+(cd laft && npm ci && npm run build) && cp -r laft/out app/src-tauri/laft
 cargo build --release --locked --bin csd
 mkdir -p app/src-tauri/binaries
 cp target/release/csd app/src-tauri/binaries/csd-$(rustc -vV | sed -n 's/host: //p')

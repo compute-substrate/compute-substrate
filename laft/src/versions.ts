@@ -38,3 +38,11 @@ export function copies<C extends Copied>(list: C[]) {
     shown: (id: string): string => of.get(id)?.id ?? id,                 // an id, as a list has it
   };
 }
+
+// A program's address. It's the start of its id, with the word that says what kind of thing it is:
+// laft:82bce85f85b7. Nothing in it names a site: whatever reads Laft opens it (a site, the player,
+// Doorway, the command line). What's typed or pasted can be that, the bare id, or the whole id.
+export const addressOf = (id: string) => `laft:${id.replace(/^0x/, "").slice(0, 12)}`;
+export const refOf = (s: string) => s.trim().toLowerCase().replace(/^(web\+)?laft:(\/\/)?/, "").replace(/^0x/, "").replace(/\/$/, "");
+// which program an address means: the one whose id starts with it (at least eight of its letters)
+export const byAddress = <C extends { id: string }>(list: C[], s: string): C | null => { const r = refOf(s); return /^[0-9a-f]{8,64}$/.test(r) ? list.find(c => c.id.replace(/^0x/, "").startsWith(r)) ?? null : null; };

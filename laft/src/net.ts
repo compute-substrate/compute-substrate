@@ -6,7 +6,8 @@
 import { connect, writingKey, openInvites, claimInvite, doorwayAdd, friendlyName, type BrowserKey } from "../vendor/kit/index.ts";
 import { M, MACHINE, CARTS, MACHINES, SOURCE, FROM, machinePages, machineFrom, pagesBy } from "./engine.ts";
 import type { Msg, Kept, Row, Resolve } from "./rule.ts";
-import { book, keptValue } from "./history.ts";
+import { book, keptValue, listed, proveSome } from "./history.ts";
+import { byAddress } from "./versions.ts";
 import { pretend } from "./standin.ts";
 
 // `built`: the cartridges it's built from or sees (its own `use` and `see` lines); `seeing`: it sees other
@@ -47,12 +48,16 @@ export async function open(nodeParam?: string | null) {
   const net = connect({ node: nodeParam ?? undefined });
   let online = false, me: BrowserKey | null = null, tip = 0, tipAt = 0;
   const key = async () => me ??= await writingKey("laft");
+  // A page opened from a folder on a computer (the player, as a file) reads and plays, and keeps no key:
+  // every file opened that way shares one store in the browser, so a key kept there would be any other
+  // file's to take.
+  const loose = typeof location !== "undefined" && location.protocol === "file:";
   if (!pretend) try { tip = (await within(net.api.tip(), 6000)).height; tipAt = Date.now(); online = true; } catch {}
   const LOCAL = "laft.local";
   const awayBlock = () => Math.floor((Date.now() - AWAY_FROM) / AWAY_BLOCK);
   const kept0 = (): (Row & { topic: string })[] => { try { return (JSON.parse(get(LOCAL) ?? "[]") as (Row & { topic: string })[]).filter(r => r.height <= awayBlock() + 2); } catch { return []; } };
   const local = (): (Row & { topic: string })[] => [...(pretend?.rows(awayBlock()) ?? []), ...kept0()];
-  const mine = async () => online ? (await key().catch(() => null))?.address.toLowerCase() ?? "" : "you";
+  const mine = async () => loose ? "" : online ? (await key().catch(() => null))?.address.toLowerCase() ?? "" : "you";
   const whoOf = (by: string) => by === "you" ? "you" : friendlyName(by);
   // ---- a free start: once per key, counted in this browser; a second only if the first never arrived ----
   const freeStarts = (k: BrowserKey) => ({ taken: +(get(`laft.freestart.${k.address}`) ?? 0), arrived: get(`laft.freestart.arrived.${k.address}`) === "1" });
@@ -77,7 +82,7 @@ export async function open(nodeParam?: string | null) {
     await takeFreeStart(k);
   }
   let welcomed: Promise<void> | null = null;
-  const welcome = () => { if (online) welcomed ??= welcomeNew().catch(() => {}); };
+  const welcome = () => { if (online && !loose) welcomed ??= welcomeNew().catch(() => {}); };
   // the newest block: asked for again every quarter of a minute (away from the network, the clock's)
   async function tipNow(): Promise<number> {
     if (!online) return awayBlock();
@@ -99,6 +104,39 @@ export async function open(nodeParam?: string | null) {
     const rs = await rows(CARTS, true).catch(() => [] as Row[]), me = await mine();
     const recs = M.cartsOf(rs); uses = M.usesOf(recs); probed.clear();
     return recs.map(c => ({ ...c, who: whoOf(c.by), you: c.by === me, bytes: M.byteLen(c.code), ...probe(c.code, c.id) }));
+  }
+  // One program by its address, and what it's built from, without proving every other program on the
+  // network: how the player opens one. The topic is listed as the node gives it; the records this
+  // program needs are found by what they say (a program's later pages name its first; its code names
+  // what it's built from); only those are proven; and then they're put together exactly as every
+  // program is, from proven records alone. What a program is built from isn't known until it's read,
+  // and a record taken at its word can turn out not to prove, so it goes round until nothing more is
+  // needed. It comes out as the same program the whole list would give.
+  async function cartAt(address: string): Promise<Cart | null> {
+    if (!online || pretend) return byAddress((await carts()).filter(c => !c.broken), address);
+    const all = (await listed(net as any, CARTS)).filter(r => !r.pending), now = await tipNow(), me = await mine();
+    const headOf = (t: string) => /^5c1\+\|(0x[0-9a-f]{64})\|/.exec(t)?.[1] ?? null, by = new Map<string, string | null>();
+    const row = (r: { id: string; text: string; height: number; time: number }) => ({ id: r.id, text: r.text, by: by.get(r.id) ?? "?", height: r.height, time: r.time, pending: false });
+    let wanted = new Set<string>();
+    for (let round = 0; round < 20; round++) {
+      // as it looks so far: what's proven as it is, and the rest taken at its word (what didn't prove, left out)
+      const loose = M.cartsOf(all.filter(r => by.get(r.id) !== null).map(row)), res = M.usesOf(loose), at = byAddress(loose, address);
+      if (!at) return null;
+      wanted = new Set([at.id]);
+      for (const id of wanted) {
+        const c = loose.find(x => x.id === id); if (!c) continue;
+        let named: string[];
+        try { named = M.boot(c.code, "check", { use: res, from: c.id, hold: true }).uses.map(u => String(u.key)); }
+        catch { named = [...c.code.matchAll(/(?:^|[\s;}])(?:use|see)\s+\w+\s*=\s*"([^"]*)"/g)].map(m => String(res(m[1], c.id)?.key ?? "")).filter(Boolean); }
+        for (const n of named) wanted.add(n);
+      }
+      const need = all.filter(r => !by.has(r.id) && wanted.has(headOf(r.text) ?? r.id));
+      if (!need.length) break;
+      for (const [id, a] of await proveSome(net as any, CARTS, need, now)) by.set(id, a);
+    }
+    const recs = M.cartsOf(all.filter(r => by.get(r.id) && wanted.has(headOf(r.text) ?? r.id)).map(row)); uses = M.usesOf(recs); probed.clear();
+    const c = byAddress(recs, address);
+    return c ? { ...c, who: whoOf(c.by), you: c.by === me, bytes: M.byteLen(c.code), ...probe(c.code, c.id) } as Cart : null;
   }
   // every message a shared program has been sent since it began, in the order every machine runs them,
   // and how many of yours are still on their way
@@ -139,6 +177,7 @@ export async function open(nodeParam?: string | null) {
 
   // ---- writing: one record, then the rest of its pages pointing back at it ----
   async function write(topic: string, p: { first: string; rest: string[]; more: (id: string, i: number) => string }, say: (s: string, done?: boolean) => void, what: string): Promise<string | null> {
+    if (loose && !pretend) { say("Opened from a folder, this reads and plays. To send, open it from a web address or through Doorway."); return null; }
     if (!online) {
       const all = kept0();
       const id = `local-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`, height = awayBlock() + 1, time = Math.floor(Date.now() / 1000);
@@ -222,6 +261,6 @@ export async function open(nodeParam?: string | null) {
   const spot = (cart: string) => `laft.world|${online ? net.node : "away"}|${cart}`;
   const kept = { get: (cart: string): Promise<Kept | undefined> => keptValue.get(spot(cart)).catch(() => undefined), set: (cart: string, k: Kept) => keptValue.set(spot(cart), k).catch(() => {}) };
 
-  return { online: () => online, pretend: !!pretend, who: whoOf, carts, scores, seedNow, seedOf, publish, saveScore, tip: tipNow, mine, messages, sendMsg, kept, machine, welcome };
+  return { online: () => online, pretend: !!pretend, who: whoOf, carts, scores, seedNow, seedOf, publish, saveScore, tip: tipNow, mine, messages, sendMsg, kept, machine, welcome, cartAt };
 }
 export type Net = Awaited<ReturnType<typeof open>>;

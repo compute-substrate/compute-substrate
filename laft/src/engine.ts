@@ -5,7 +5,8 @@
 // (machine.gen.ts has its fingerprint) and reads cartridges from the topic named after it,
 // "laft.programs.<fingerprint>". It takes the machine's file from wherever it can be had:
 //
-//   - the copy the page carries (machine.js, beside it; for the command line, beside its script),
+//   - the copy the page carries (machine.js, beside it; for the command line, beside its script; in
+//     the player, which is one file, inside the page itself),
 //   - a copy kept in this browser from an earlier visit,
 //   - or the network's memory: records under "laft.machines", put back together.
 //
@@ -68,7 +69,8 @@ export type Where = "page" | "kept" | "network";
 async function find(): Promise<{ src: string; from: Where }> {
   // run from a command line (cli.ts), there's no page: the copy beside the script
   try { if (typeof document === "undefined" && (globalThis as any).process?.versions?.node) { const fs = await import(/* @vite-ignore */ ["node", "fs"].join(":")), s = fs.readFileSync(new URL("machine.js", import.meta.url), "utf8"); if (good(s)) return { src: s, from: "page" }; } } catch {}
-  // the copy this page carries
+  // the copy this page carries: inside itself (the player, which is one file), or beside it
+  try { const s = typeof document !== "undefined" ? document.getElementById("laft-machine")?.textContent : null; if (good(s)) return { src: s, from: "page" }; } catch {}
   try { const r = await fetch(typeof document !== "undefined" ? new URL("machine.js", document.baseURI).href : "machine.js"); if (r.ok) { const s = await r.text(); if (good(s)) return { src: s, from: "page" }; } } catch {}
   // one kept from an earlier visit
   try { const s = await keptValue.get(KEPT); if (good(s)) return { src: s, from: "kept" }; } catch {}

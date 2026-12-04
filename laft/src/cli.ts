@@ -19,7 +19,7 @@
 // those are left for people.
 import { mostStoodOn, stoodWords } from "./stoodon.ts";
 import { guideText } from "./learn.data.ts";
-import { versions } from "./versions.ts";
+import { refOf, versions } from "./versions.ts";
 import { HOME } from "./keptfile.ts";      // (first: where what's read is kept between runs, set before anything reads)
 import { connect, newKey, keySigner, friendlyName } from "../vendor/kit/index.ts";
 import { M, MACHINE, CARTS, FROM } from "./engine.ts";
@@ -115,7 +115,7 @@ async function run(argv: string[], io: Io): Promise<number> {
     if (!ref) throw new Stop("Which program? Give its title, or the start of its id.");
     const low = ref.trim().toLowerCase(), named = cs.filter(c => c.title.toLowerCase() === low);
     if (named.length) return versions(cs).newest(named[0]);          // (of several with one title: the first on the network, as its writer's newest version)
-    const hex = low.replace(/^0x/, "");
+    const hex = refOf(low);                                          // (its address, laft:82bce85f85b7, or the start of its id)
     if (/^[0-9a-f]{8,64}$/.test(hex)) { const hit = cs.filter(c => c.id.replace(/^0x/, "").startsWith(hex)); if (hit.length) return hit[0]; }
     const close = cs.filter(c => c.title.toLowerCase().includes(low));
     if (close.length === 1) return close[0];
