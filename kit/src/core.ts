@@ -11,6 +11,7 @@
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { ripemd160 } from "@noble/hashes/legacy";
+import { slh_dsa_sha2_128s as slh } from "@noble/post-quantum/slh-dsa.js";
 
 export type Hex = `0x${string}`;
 export type Bytes = Uint8Array;
@@ -122,9 +123,11 @@ export function deserializeTx(b: Bytes): Tx {
   return { version, inputs, outputs, locktime, app };
 }
 
-// Who signed a transaction's first input, the way the node names a proposal's or attestation's author
-// (state/app_state.rs sender_h160_from_tx), and whether that signature really signs this transaction.
-// Null when the first input doesn't carry a [64][sig][33][pubkey] script or the signature is wrong.
+// Who signed a transaction's first input in the old form, the way the node names a proposal's or
+// attestation's author today (state/app_state.rs sender_h160_from_tx), and whether that signature
+// really signs this transaction. Null when the first input doesn't carry a [64][sig][33][pubkey]
+// script or the signature is wrong. From the height the rules change an author is no longer read
+// off a signature: see `signsFor`.
 export function signerOf(tx: Tx): Hex | null {
   const s = tx.inputs[0]?.scriptSig;
   if (!s || s.length < 99 || s[0] !== 64 || s[65] !== 33) return null;
@@ -161,10 +164,87 @@ export function sighash(tx: Tx): Bytes {
   return sha256d(sha256(concat(tag, tag, serializeTx(tx, true), CHAIN_ID_HASH)));
 }
 
-export function signTx(tx: Tx, key: CsdKey): Tx {
+// ── the new signature ───────────────────────────────────────────────────────
+// From the height the rules change, a transaction may be signed with an SLH-DSA-SHA2-128s key:
+// by an address whose key record commits to that key, which then signs with nothing else, or by a
+// new address, which is the hash of its key. The signature is over the same 32 bytes the old
+// form signs (`sighash`), pure FIPS 205, under the context csd/tx/v1. One signature stands for
+// every coin of its address in the transaction:
+//   first input of the address   [1][pub32][sig 7856]   7,889 bytes
+//   each later one               [2]                    1 byte
+// (compute-substrate, branch pq: src/state/utxo.rs `check_inputs_pq`, src/crypto/mod.rs
+// `verify_slh_digest`. Before that height no node takes this form.)
+export const TX_CONTEXT = utf8("csd/tx/v1");
+export const NEW_SIG_BYTES = 7_856;
+export const NEW_FORM_BYTES = 1 + 32 + NEW_SIG_BYTES;
+// `secret` is the 64-byte secret key; `addr20` the address the key signs for
+export type NewKey = { secret: Bytes; pub32: Bytes; addr20: Hex };
+export type AnyKey = CsdKey | NewKey;
+export const isNewKey = (k: AnyKey): k is NewKey => (k as NewKey).pub32 !== undefined;
+
+// The key FIPS 205 derives from 48 bytes (SK.seed, SK.prf, PK.seed, 16 each). `addr20` is the
+// existing address whose key record commits to this key; left out, the key's own new address.
+// Generating takes a few hundred milliseconds.
+export function newKeyFromSeed(seed48: Bytes, addr20?: Hex): NewKey {
+  if (seed48.length !== 48) throw new Error("BAD_SEED");
+  const k = slh.keygen(seed48);
+  return { secret: k.secretKey, pub32: k.publicKey, addr20: addr20 ? (addr20.toLowerCase() as Hex) : newAddress(k.publicKey) };
+}
+
+// A new-form signature of `tx`. It mixes in fresh randomness, as FIPS 205 recommends, so two
+// signatures of one transaction differ and both are valid; `fixed` gives the deterministic
+// variant, for tests against known answers. Signing takes one to two seconds.
+export function newSignature(tx: Tx, key: NewKey, fixed = false): Bytes {
+  return slh.sign(sighash(tx), key.secret, fixed ? { context: TX_CONTEXT, extraEntropy: false } : { context: TX_CONTEXT });
+}
+
+// The key behind a transaction's new-form signature, if its first input carries one that signs
+// this transaction; null otherwise. This says which key signed, not who the author is: the
+// author is the owner of the coin the first input spends (`signsFor`).
+export function newSignerOf(tx: Tx): Bytes | null {
+  const s = tx.inputs[0]?.scriptSig;
+  if (!s || s.length !== NEW_FORM_BYTES || s[0] !== 1) return null;
+  const pub32 = s.slice(1, 33);
+  try { if (!slh.verify(s.slice(33), sighash(tx), pub32, { context: TX_CONTEXT })) return null; } catch { return null; }
+  return pub32;
+}
+
+// Whether a transaction's first signature is the one the network takes for a coin of `addr20`,
+// given the commitment of the address's key record if it has one. From the height the rules
+// change this is how a record's author is known: the author is the address of the coin the first
+// input spends, and this checks that the signature belongs to it.
+//   with a key record   only the new form, by the key the record commits to
+//   without one         the old form by the key the address is the hash of, or the new form by
+//                       the key a new address is the hash of
+export function signsFor(tx: Tx, addr20: Hex, commitment?: Bytes | null): boolean {
+  const a = addr20.toLowerCase();
+  const pub32 = newSignerOf(tx);
+  if (pub32) return commitment ? bytesToHex(keyCommitment(pub32)) === bytesToHex(commitment) : newAddress(pub32) === a;
+  return !commitment && signerOf(tx) === a;
+}
+
+// Signs every input as the key's address. An old key repeats its 99 bytes on every input; a new
+// key signs once, on the first, and the others carry the single byte 2.
+export function signTx(tx: Tx, key: AnyKey, fixed = false): Tx {
+  if (isNewKey(key)) {
+    const full = concat(new Uint8Array([1]), key.pub32, newSignature(tx, key, fixed)), same = new Uint8Array([2]);
+    return { ...tx, inputs: tx.inputs.map((i, n) => ({ ...i, scriptSig: n === 0 ? full : same })) };
+  }
   const sig = secp256k1.sign(sighash(tx), key.priv, { lowS: true }).toCompactRawBytes();
   const scriptSig = concat(new Uint8Array([64]), sig, new Uint8Array([33]), key.pub33);
   return { ...tx, inputs: tx.inputs.map(i => ({ ...i, scriptSig })) };
+}
+
+// What a transaction pays at the least from the height the rules change, whatever it carries and
+// whichever key signed it: 0.001, and 10 base units for each byte of the signed transaction.
+// Under 10,000 bytes that is the flat 0.001. A miner may ask more; a node's /rules says what
+// the next block is under. A new output then holds at least MIN_OUTPUT.
+export const MIN_FEE_TX = 100_000n;
+export const MIN_FEE_PER_BYTE = 10n;
+export const MIN_OUTPUT = 10_000n;
+export function feeFloor(signed: Tx): bigint {
+  const byBytes = BigInt(serializeTx(signed).length) * MIN_FEE_PER_BYTE;
+  return byBytes > MIN_FEE_TX ? byBytes : MIN_FEE_TX;
 }
 
 export type Utxo = { txid: Hex; vout: number; value: bigint };
@@ -172,7 +252,7 @@ export type Utxo = { txid: Hex; vout: number; value: bigint };
 const SPLIT_MIN = 30_000_000n; // 0.3 CSD: enough for an entry with room to spare
 
 // A transaction carrying `app`, paying `fee` from the key's coins, the rest back to the key
-export function buildAppTx(utxos: Utxo[], key: CsdKey, app: AppPayload, fee: bigint): Tx {
+export function buildAppTx(utxos: Utxo[], key: AnyKey, app: AppPayload, fee: bigint): Tx {
   const sorted = [...utxos].sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0));
   const picked: Utxo[] = []; let total = 0n;
   // take coins until there's change worth sending back, or all of them
@@ -195,7 +275,7 @@ export const SEND_FEE = 100_000n;      // 0.001 CSD; the node asks only for a fe
 export const MIN_SEND = 1_000_000n;    // 0.01 CSD, well clear of any dust rule
 
 // Sends CSD out of the writing key. `amount` "all" empties every coin into one output, less the fee.
-export function buildSendTx(utxos: Utxo[], key: CsdKey, to: Hex, amount: bigint | "all", fee = SEND_FEE): Tx {
+export function buildSendTx(utxos: Utxo[], key: AnyKey, to: Hex, amount: bigint | "all", fee = SEND_FEE): Tx {
   if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error("BAD_ADDRESS");
   const dest = to.toLowerCase() as Hex;
   if (dest === key.addr20.toLowerCase()) throw new Error("SEND_TO_SELF");
@@ -218,7 +298,7 @@ export function buildSendTx(utxos: Utxo[], key: CsdKey, to: Hex, amount: bigint 
 
 // One payment to each of several addresses, in one transaction
 // (with `app`, the same transaction also carries a record, and its fee is then the record's)
-export function buildSplitTx(utxos: Utxo[], key: CsdKey, pays: { to: Hex; value: bigint }[], fee = SEND_FEE, app: AppPayload = { kind: "none" }): Tx {
+export function buildSplitTx(utxos: Utxo[], key: AnyKey, pays: { to: Hex; value: bigint }[], fee = SEND_FEE, app: AppPayload = { kind: "none" }): Tx {
   for (const p of pays) {
     if (!/^0x[0-9a-f]{40}$/i.test(p.to)) throw new Error("BAD_ADDRESS");
     if (p.value < MIN_SEND) throw new Error("SEND_TOO_SMALL");
@@ -286,6 +366,23 @@ export function node(base: string, f: typeof fetch = (...a) => fetch(...a)) {
   };
   return {
     tip: async (): Promise<{ height: number }> => ({ height: Number((await get("/tip")).height) }),
+    // What the next block is under: whether the new rules apply to it, and the least a
+    // transaction pays and an output holds if they do. Null from a node that doesn't say (one from
+    // before the rule change was built): then today's rules apply.
+    rules: async (): Promise<{ nextHeight: number; newRules: boolean; switchOnHeight: number | null; minFeeTx: bigint; minFeePerByte: bigint; minOutput: bigint } | null> => {
+      let j: any;
+      try { j = await get("/rules"); } catch (e: any) { if (/NODE_404/.test(String(e?.message))) return null; throw e; }
+      const n = !!j.new_rules;
+      return { nextHeight: Number(j.next_height), newRules: n, switchOnHeight: j.switch_on_height == null ? null : Number(j.switch_on_height),
+        minFeeTx: n ? BigInt(j.min_fee.per_tx) : 0n, minFeePerByte: n ? BigInt(j.min_fee.per_byte) : 0n, minOutput: BigInt(j.min_output ?? 0) };
+    },
+    // The key record an address answers to on this node: its commitment and the record that set
+    // it. Null for an address with none; undefined from a node without the route.
+    keyOf: async (addr20: Hex): Promise<{ commitment: Hex; txid: Hex; height: number } | null | undefined> => {
+      let j: any;
+      try { j = await get(`/key/${strip(addr20)}`); } catch (e: any) { if (/NODE_404/.test(String(e?.message))) return undefined; throw e; }
+      return j.ok && j.key ? { commitment: String(j.key.commitment).toLowerCase() as Hex, txid: String(j.key.txid).toLowerCase() as Hex, height: Number(j.key.height) } : null;
+    },
     header: async (height: number): Promise<{ bits: number; time: number }> => (await get(`/block/height/${height}`)).header,
     // coins at the address; by default only those not already being spent in the mempool
     utxos: async (addr20: Hex, includeSpending = false): Promise<Utxo[]> =>

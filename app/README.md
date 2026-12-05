@@ -224,7 +224,7 @@ adds nothing a node needs.
 ### Building the app yourself
 
 ```
-(cd app/resolver && npm ci && npm run build)
+(cd kit && npm ci) && (cd app/resolver && npm ci && npm run build)
 (cd laft && npm ci && npm run build) && cp -r laft/out app/src-tauri/laft
 cargo build --release --locked --bin csd
 mkdir -p app/src-tauri/binaries
