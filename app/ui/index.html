@@ -1368,7 +1368,7 @@
   const noteSent = f => store.set("doorway.inflight", [...inFlight(), f]);
   async function send(node, key, ask, onWait) {
     for (let waited = 0; ; waited += 15) {
-      try { return await W.send(node, key, ask, noteSent); }
+      try { return await W.send(node, key, ask, noteSent, wallet && wallet.key === key ? wallet.secret : null); }
       catch (err) {
         if (!/Not enough CSD/.test(String(err && err.message)) || waited >= 270) throw err;
         // only worth waiting for when the change on its way would cover it
@@ -1643,7 +1643,7 @@
       if (!missing.length) continue;
       // give it a few blocks before sending again, and stop after a week
       if (Date.now() - o.at < 10 * 60_000 || Date.now() - o.at > 7 * DAY) { if (Date.now() - o.at <= 7 * DAY) still.push(o); continue; }
-      try { await LT.writeAll(r.node, wallet.key, missing.map(u => LT.recordAsk(o.topic, u, r.tip)), () => {}, noteSent); still.push({ ...o, at: Date.now() }); }
+      try { await LT.writeAll(r.node, wallet.key, missing.map(u => LT.recordAsk(o.topic, u, r.tip)), () => {}, noteSent, wallet.secret); still.push({ ...o, at: Date.now() }); }
       catch { still.push(o); }
     }
     store.set("doorway.lout", still);
@@ -1652,7 +1652,7 @@
     remember(topic, uris);
     const asks = uris.map(u => LT.recordAsk(topic, u, tip));
     for (let waited = 0; ; waited += 15) {
-      try { return await LT.writeAll(node, wallet.key, asks, step, noteSent); }
+      try { return await LT.writeAll(node, wallet.key, asks, step, noteSent, wallet.secret); }
       catch (err) {
         if (!/Not enough CSD/.test(String(err && err.message)) || waited >= 270) throw err;
         const s = await W.spendable(node, wallet.address, inFlight()).catch(() => null);

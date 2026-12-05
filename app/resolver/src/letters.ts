@@ -542,6 +542,7 @@ export async function records(node: string, topic: string, from: number, tip: nu
   return out;
 }
 
+import { signerFor, priced } from "./wallet";
 export type Ask = { app: AppPayload; fee: bigint };
 export const recordAsk = (topic: string, uri: string, tip: number): Ask => {
   if (utf8(uri).length > URI_MAX) throw new Error("RECORD_TOO_LONG");
@@ -554,9 +555,11 @@ export const costOf = (n: number) => Number(BigInt(n) * MIN_FEE_PROPOSE) / 1e8;
 // Several records, written as quickly as the network allows. The first also splits off a coin for
 // each of the others, so they all go in the next block (a key can't spend change before it's in a
 // block, so one record after another would take a block each). `step` says how it's going.
-export async function writeAll(node: string, key: Hex, asks: Ask[], step: (s: string) => void = () => {}, sent?: (f: { txid: string; inputs: string[]; change: number; at: number }) => void): Promise<string[]> {
-  const net = connect({ node }), k = keyFromPrivate(hexToBytes(key));
-  const each = MIN_FEE_PROPOSE + MIN_SEND;
+export async function writeAll(node: string, key: Hex, asked: Ask[], step: (s: string) => void = () => {}, sent?: (f: { txid: string; inputs: string[]; change: number; at: number }) => void, secret?: Hex | null): Promise<string[]> {
+  // (the key that signs in the next block and what each record pays under its rules: wallet.ts)
+  const net = connect({ node }), { k, r } = await signerFor(node, key, secret);
+  const asks = asked.map(a => priced(a, r));
+  const each = asks.slice(1).reduce((m, a) => (a.fee > m ? a.fee : m), 0n) + MIN_SEND;
   const need = asks.reduce((s, a) => s + a.fee, 0n) + MIN_SEND * BigInt(asks.length);
   const utxos: Utxo[] = await net.api.utxos(k.addr20);
   if (utxos.reduce((s, u) => s + u.value, 0n) < need) throw new Error(`Not enough CSD at ${k.addr20}: this needs ${Number(need) / 1e8} CSD.`);
@@ -564,8 +567,8 @@ export async function writeAll(node: string, key: Hex, asks: Ask[], step: (s: st
   const ids: string[] = [];
   // the first record, and a coin for each of the rest
   const first = asks.length > 1
-    ? buildSplitTx(utxos, k, asks.slice(1).map(() => ({ to: k.addr20, value: each })), asks[0].fee, asks[0].app)
-    : buildAppTx(utxos, k, asks[0].app, asks[0].fee);
+    ? buildSplitTx(utxos, k, asks.slice(1).map(() => ({ to: k.addr20, value: each })), asks[0].fee, asks[0].app, r)
+    : buildAppTx(utxos, k, asks[0].app, asks[0].fee, r);
   const firstId = (await net.api.submit(first)).toLowerCase();
   note(first, firstId); ids.push(firstId);
   if (asks.length === 1) return ids;
@@ -579,7 +582,7 @@ export async function writeAll(node: string, key: Hex, asks: Ask[], step: (s: st
   }
   if (coins.length < asks.length - 1) throw new Error("It's on its way, and the rest is slow to follow. Doorway finishes sending it by itself.");
   for (let i = 1; i < asks.length; i++) {
-    const tx = buildAppTx([coins[i - 1]], k, asks[i].app, asks[i].fee);
+    const tx = buildAppTx([coins[i - 1]], k, asks[i].app, asks[i].fee, r);
     const id = (await net.api.submit(tx)).toLowerCase();
     note(tx, id); ids.push(id);
     step(`Sent ${i + 1} of ${asks.length}…`);

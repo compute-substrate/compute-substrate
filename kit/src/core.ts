@@ -429,6 +429,16 @@ export function node(base: string, f: typeof fetch = (...a) => fetch(...a)) {
       try { j = await get(`/key/${strip(addr20)}`); } catch (e: any) { if (/NODE_404/.test(String(e?.message))) return undefined; throw e; }
       return j.ok && j.key ? { commitment: String(j.key.commitment).toLowerCase() as Hex, txid: String(j.key.txid).toLowerCase() as Hex, height: Number(j.key.height) } : null;
     },
+    // The same, with a key record of the address that still waits to be mined (`waiting`): the
+    // next block may bind the address to it, and what its old key signs now would then be dropped.
+    keyState: async (addr20: Hex): Promise<{ key: { commitment: Hex; txid: Hex; height: number } | null; waiting: { commitment: Hex; txid: Hex } | null } | undefined> => {
+      let j: any;
+      try { j = await get(`/key/${strip(addr20)}`); } catch (e: any) { if (/NODE_404/.test(String(e?.message))) return undefined; throw e; }
+      if (!j.ok) throw new Error("NODE_KEY");
+      const low = (v: unknown) => String(v).toLowerCase() as Hex;
+      return { key: j.key ? { commitment: low(j.key.commitment), txid: low(j.key.txid), height: Number(j.key.height) } : null,
+        waiting: j.pending ? { commitment: low(j.pending.commitment), txid: low(j.pending.txid) } : null };
+    },
     header: async (height: number): Promise<{ bits: number; time: number }> => (await get(`/block/height/${height}`)).header,
     // coins at the address; by default only those not already being spent in the mempool
     utxos: async (addr20: Hex, includeSpending = false): Promise<Utxo[]> =>

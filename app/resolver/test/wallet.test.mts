@@ -12,7 +12,11 @@ const refused = (body: any) => { try { wallet.readAsk(body); return false; } cat
 const rec = { kind: "propose", domain: "guestbook.example", uri: "hi", payloadHash: "0x" + "11".repeat(32), expiresEpoch: "10004900" };
 
 ok(wallet.readAsk({ app: rec, fee: "25000000" }).fee === 25_000_000n, "a record at its fee is read");
-ok(refused({ app: rec, fee: "1000" }), "below the network's fee: refused");
+{
+  // (whether a fee is enough depends on the rules the next block is under: test/signing.test.mts)
+  let low = false; try { wallet.priced(wallet.readAsk({ app: rec, fee: "1000" }), null); } catch { low = true; }
+  ok(low && refused({ app: rec, fee: "-1" }), "below today's fixed fee: not signed today");
+}
 ok(refused({ app: rec, fee: "100000001" }), "over 1 CSD: refused");
 ok(refused({ app: { kind: "send", to: "0x00" }, fee: "25000000" }), "anything but a record or an attestation: refused (no sending CSD away)");
 ok(refused({ app: { ...rec, uri: "x".repeat(513) }, fee: "25000000" }), "a record over 512 bytes: refused");

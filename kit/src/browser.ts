@@ -9,11 +9,27 @@
 // amounts on it, and offer `backup()` and `restore()`. A wallet (cairnSigner) is the upgrade for
 // anyone with more to protect, and one identity across apps.
 
-import { EPOCH_LEN, MIN_FEE_PROPOSE, SEND_FEE, buildAppTx, buildSendTx, buildSplitTx, bytesToHex, hexToBytes, keyFromPrivate, sha256d, utf8, type CsdKey, type Hex } from "./core";
+import { type AnyKey, type AppPayload, type Rules, type Tx,
+  EPOCH_LEN, MIN_FEE_PROPOSE, SEND_FEE, buildAppTx, buildSendTx, buildSplitTx, bytesToHex, hexToBytes, keyFromPrivate, sha256d, utf8, type CsdKey, type Hex } from "./core";
 import { signSaid, whoSaid, type Grant } from "./live";
 
-type Net = { api: { utxos: (a: Hex) => Promise<{ txid: Hex; vout: number; value: bigint }[]>; submit: (tx: any) => Promise<Hex>; tip: () => Promise<{ height: number }>; proposalsIn: (d: string, limit?: number) => Promise<{ uri?: string; height: number | bigint }[]> } };
+type Net = { rules?: () => Promise<Rules | null>; api: { utxos: (a: Hex) => Promise<{ txid: Hex; vout: number; value: bigint }[]>; submit: (tx: any) => Promise<Hex>; tip: () => Promise<{ height: number }>; proposalsIn: (d: string, limit?: number) => Promise<{ uri?: string; height: number | bigint }[]> } };
 type Signer = { address: Hex; send: (app: any, fee: bigint, o?: { burn?: bigint }) => Promise<Hex> };
+
+// Signs `app` as `key` and sends it. The fee is what was offered; from the height the rules
+// change it is what the node asks when that is more, so a fee of 0 then means the least there is.
+// "Not enough CSD" is worded the same in every case, so pages show their ways to get some.
+export async function sendAs(net: Net, key: AnyKey, app: AppPayload, fee: bigint, burn = 0n, pay?: { to: Hex; value: bigint }): Promise<{ txid: Hex; tx: Tx }> {
+  const utxos = await net.api.utxos(key.addr20), r = (await net.rules?.()) ?? null;
+  const least = r?.newRules && fee < r.minFeeTx ? r.minFeeTx : fee, cost = least + burn + (pay?.value ?? 0n);
+  const short = () => new Error(`Not enough CSD at ${key.addr20}: writing this costs ${Number(cost) / 1e8} CSD.`);
+  if (utxos.reduce((s, u) => s + u.value, 0n) < cost) throw short();
+  const pays = [...(burn ? [{ to: ("0x" + "00".repeat(20)) as Hex, value: burn }] : []), ...(pay ? [pay] : [])];
+  let tx: Tx;
+  try { tx = pays.length ? buildSplitTx(utxos, key, pays, fee, app, r) : buildAppTx(utxos, key, app, fee, r); }
+  catch (e: any) { if (e?.message === "NOT_ENOUGH_CSD") throw short(); throw e; }
+  return { txid: (await net.api.submit(tx)).toLowerCase() as Hex, tx };
+}
 
 const store = {
   get(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } },
@@ -115,10 +131,7 @@ export function browserKey(app = "csd"): BrowserKey {
     signer: (net) => ({
       address: key.addr20,
       async send(app, fee, o = {}) {
-        const utxos = await net.api.utxos(key.addr20);
-        const burn = o.burn ?? 0n;
-        if (utxos.reduce((s, u) => s + u.value, 0n) < fee + burn) throw new Error(`Not enough CSD at ${key.addr20}: writing this costs ${Number(fee + burn) / 1e8} CSD.`);
-        return (await net.api.submit(burn ? buildSplitTx(utxos, key, [{ to: ("0x" + "00".repeat(20)) as Hex, value: burn }], fee, app) : buildAppTx(utxos, key, app, fee))).toLowerCase() as Hex;
+        return (await sendAs(net as Net, key, app, fee, o.burn ?? 0n)).txid;
       },
     }),
     backup: () => priv,

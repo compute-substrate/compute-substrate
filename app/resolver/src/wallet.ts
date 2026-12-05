@@ -1,7 +1,8 @@
 // Doorway's key: one key, one balance, for every site opened through Doorway. Sites ask for a
 // write at their own address (/.doorway/write on <name>.localhost); the window shows what's asked,
 // and signs only once it's allowed. The key never reaches a site.
-import { connect, claimInvite, openInvites } from "../../../kit/src/index";
+import { connect, claimInvite, openInvites, sendAs } from "../../../kit/src/index";
+import type { AnyKey, Rules } from "../../../kit/src/core";
 import { buildAppTx, buildSplitTx, bytesToHex, concat, hexToBytes, keyCommitment, keyFromPrivate, keyRecord, newAddress, sha256d, utf8, EPOCH_LEN, KEY_TEXT, KEY_TOPIC, MIN_FEE_ATTEST, MIN_FEE_PROPOSE, type AppPayload, type Hex } from "../../../kit/src/core";
 export { keyCommitment, newAddress, KEY_TEXT, KEY_TOPIC };
 import { DIRECTORY } from "./directory";
@@ -65,15 +66,15 @@ export function readAsk(body: any): Ask {
     const ph = hexToBytes(String(a.payloadHash ?? ""));
     if (ph.length !== 32) throw new Error("bad record");
     app = { kind: "propose", domain, uri, payloadHash: ph, expiresEpoch: BigInt(String(a.expiresEpoch ?? "0")) };
-    if (fee < MIN_FEE_PROPOSE) throw new Error("fee too low");
   } else if (a?.kind === "attest") {
     const id = String(a.proposalId ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{64}$/.test(id)) throw new Error("bad attestation");
     const score = Number(a.score), confidence = Number(a.confidence ?? 1);
     if (![score, confidence].every(n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff)) throw new Error("bad attestation");
     app = { kind: "attest", proposalId: id as Hex, score, confidence };
-    if (fee < MIN_FEE_ATTEST) throw new Error("fee too low");
   } else throw new Error("Doorway signs records and attestations only.");
+  // (whether the fee is enough depends on the rules the next block is under: `priced`)
+  if (fee < 0n) throw new Error("bad record");
   if (fee > MAX_FEE) throw new Error("That costs more than 1 CSD, which Doorway doesn't sign for a site.");
   if (burn < 0n) throw new Error("bad record");
   if (burn > 0n) {
@@ -82,6 +83,19 @@ export function readAsk(body: any): Ask {
     if (burn % MIN_FEE_PROPOSE !== 0n || burn / MIN_FEE_PROPOSE > 999n) throw new Error("bad keep record");
   }
   return { app, fee, burn };
+}
+
+// What an ask pays, under the rules the next block is under (`r`: a node's rules, null for
+// today's).
+//   today             what it says, which is at least the fixed fee of its kind (0.25 for a
+//                     record, 0.05 for an attestation)
+//   from the height   the fixed fees are gone. An ask at exactly today's fixed fee, or under what
+//                     the node asks, means "the least there is" and pays what the node asks;
+//                     one that offers more pays what it offers (an attestation's fee is its weight)
+export function priced<T extends { app: AppPayload; fee: bigint }>(ask: T, r: Rules | null): T {
+  const fixed = ask.app.kind === "attest" ? MIN_FEE_ATTEST : MIN_FEE_PROPOSE;
+  if (!r?.newRules) { if (ask.fee < fixed) throw new Error("fee too low"); return ask; }
+  return { ...ask, fee: ask.fee === fixed || ask.fee < r.minFeeTx ? r.minFeeTx : ask.fee };
 }
 
 // ── The new signing key, and its key record ────────────────────────────────────────────────────
@@ -178,6 +192,28 @@ export async function keyStanding(node: string, address: Hex, secret: Hex): Prom
   return st;
 }
 
+// The key that signs for this person's address in the next block, and the rules that block is
+// under.
+//   today, and for an address with no key record   the key it always was
+//   from the height, once its key record is in     the new key, made from the secret
+// Two things stop a write here, with words for the person, because the network would drop it:
+// a first key record that still waits to be mined (what the old key signs now is gone when it
+// lands), and an address that answers to a key this Doorway cannot make.
+export async function signerFor(node: string, key: Hex, secret?: Hex | null): Promise<{ k: AnyKey; r: Rules | null }> {
+  const net = connect({ node }), old = keyFromPrivate(hexToBytes(key));
+  const r = await net.rules();
+  if (!r?.newRules) return { k: old, r };
+  const st = await net.api.keyState(old.addr20);
+  if (!st?.key) {
+    if (st?.waiting) throw new Error("Your new lock is being registered, which takes a couple of minutes. Try again when it's done.");
+    return { k: old, r };
+  }
+  if (!secret) throw new Error("This key has a new lock, and this copy of Doorway holds only the old one. Restore your key from the backup that has both halves (128 characters).");
+  const ours = signingKey(secret);
+  if (bytesToHex(keyCommitment(ours.publicKey)) !== st.key.commitment) throw new Error("This key's new lock was registered by another wallet, so Doorway can't sign with it. Use the wallet that registered it.");
+  return { k: { secret: ours.secretKey, pub32: ours.publicKey, addr20: old.addr20 }, r };
+}
+
 // Sign and send, through `node`. "Not enough CSD" is worded as the kit words it, so pages show
 // their ways to get some.
 // A write sent but not in a block yet: the coins it spends, and the change coming back. Until the
@@ -186,15 +222,11 @@ export async function keyStanding(node: string, address: Hex, secret: Hex): Prom
 // minutes later.
 export type InFlight = { txid: string; inputs: string[]; change: number; at: number };
 
-export async function send(node: string, key: Hex, ask: Ask, sent?: (f: InFlight) => void): Promise<Hex> {
+export async function send(node: string, key: Hex, ask: Ask, sent?: (f: InFlight) => void, secret?: Hex | null): Promise<Hex> {
   const net = connect({ node });
-  const k = keyFromPrivate(hexToBytes(key));
-  const utxos = await net.api.utxos(k.addr20);
-  const cost = ask.fee + (ask.burn ?? 0n) + (ask.pay?.value ?? 0n);
-  if (utxos.reduce((s, u) => s + u.value, 0n) < cost) throw new Error(`Not enough CSD at ${k.addr20}: writing this costs ${Number(cost) / 1e8} CSD.`);
-  const pays = [...(ask.burn ? [{ to: BURN, value: ask.burn }] : []), ...(ask.pay ? [ask.pay] : [])];
-  const tx = pays.length ? buildSplitTx(utxos, k, pays, ask.fee, ask.app) : buildAppTx(utxos, k, ask.app, ask.fee);
-  const txid = (await net.api.submit(tx)).toLowerCase() as Hex;
+  const { k, r } = await signerFor(node, key, secret);
+  const a = priced(ask, r);
+  const { txid, tx } = await sendAs({ ...net, rules: async () => r }, k, a.app, a.fee, a.burn ?? 0n, a.pay);
   sent?.({
     txid,
     inputs: tx.inputs.map(i => `${String(i.txid).toLowerCase()}:${i.vout}`),
