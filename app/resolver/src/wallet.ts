@@ -289,10 +289,24 @@ export async function welcomeKey(node: string, address: Hex): Promise<number | "
   return "none";
 }
 
+// The rules the next block is under, as the node says them (null: today's), for the window to
+// count with.
+export const rulesAt = (node: string): Promise<Rules | null> => connect({ node }).rules();
+// What a post costs under those rules, in CSD: today the fixed fee of a record, and from the
+// height the rules change what the node asks for a transaction.
+export const postPrice = (r: Rules | null): number => Number(r?.newRules ? r.minFeeTx : MIN_FEE_PROPOSE) / 1e8;
+// What an ask costs in all under those rules, in CSD: its fee as it will be paid, and whatever it
+// sets aside or pays on. (One that today's rules refuse is counted as it stands.)
+export function costOfAsk(ask: Ask, r: Rules | null): number {
+  let a = ask;
+  try { a = priced(ask, r); } catch { /* as it stands */ }
+  return Number(a.fee + (a.burn ?? 0n) + (a.pay?.value ?? 0n)) / 1e8;
+}
+
 // Words for what a site asks
-// (what it costs is said beside it, counted in posts: a post is 0.25 CSD)
-export function describe(ask: Ask): string {
-  const posts = Number(ask.fee + (ask.burn ?? 0n)) / Number(MIN_FEE_PROPOSE);
+// (what it costs is said beside it, counted in posts: what a record costs under the rules `r`)
+export function describe(ask: Ask, r: Rules | null = null): string {
+  const posts = (costOfAsk(ask, r) - Number(ask.pay?.value ?? 0n) / 1e8) / postPrice(r);
   const worth = posts >= 2 ? `, ${Math.round(posts)} posts' worth` : "";
   if (isKeep(ask) && ask.app.kind === "propose") {
     const years = 1 + Number((ask.burn ?? 0n) / MIN_FEE_PROPOSE);

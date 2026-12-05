@@ -1046,13 +1046,13 @@
         const fee = W.nameFee(name, (await (await fetch(`${await readingNode()}/tip`)).json()).height);
         getting = { name, fee };
         btn.textContent = `Get ${name}`;
-        st.textContent = `${name} is free. Make it yours for a year, for about ${postsSaid(fee + 0.75)}' worth (the yearly fee goes to CairnX, which runs the name service). It takes about 25 minutes while Doorway is open, and then your site goes up there.`;
+        st.textContent = `${name} is free. Make it yours for a year, for about ${postsSaid(fee + 3 * POST)}' worth (the yearly fee goes to CairnX, which runs the name service). It takes about 25 minutes while Doorway is open, and then your site goes up there.`;
         return;
       }
       if (o?.why && !o.owner && !o.free) { st.textContent = o.why; return; }
     }
     if (getting?.name === name) {
-      const need = getting.fee + 1;
+      const need = getting.fee + 4 * POST;
       const bal = +$("walletBal").textContent;
       if (Number.isFinite(bal) && bal < need) { needMore(st, `That needs about ${postsSaid(need)}' worth, and you have about ${postsSaid(bal)} left.`); return; }
       getting = null; btn.textContent = "Point it here";
@@ -1072,7 +1072,7 @@
         publishTick();
       } catch (err) {
         const m = String(err && err.message || err);
-        if (/Not enough CSD/.test(m)) needMore(st, "Pointing a name costs 0.25 CSD, and your key has too little."); else st.textContent = m;
+        if (/Not enough CSD/.test(m)) needMore(st, "Pointing a name costs a post's worth, and your key has too little."); else st.textContent = m;
         btn.disabled = false;
       }
       return;
@@ -1339,7 +1339,12 @@
   const STAR_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
   const recommended = () => store.get("doorway.recommended") ?? [];
   let wallet = null;
-  const DAY = 86_400_000, BUDGET = 1;
+  // What a post costs, in CSD, under the rules the next block is under: 0.25 today, and from the
+  // height the rules change what the node asks (0.001 unless its operator set it otherwise). Read
+  // again whenever the balance is, so everything counted in posts follows it.
+  let RULES = null, POST = 0.25;
+  // a site allowed without asking may spend this many posts' worth a day
+  const DAY = 86_400_000, BUDGET_POSTS = 4, budget = () => BUDGET_POSTS * POST;
   const store = { get(k) { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
   const allowed = () => store.get("doorway.allowed") ?? {}; // site -> { since, spent: [{at, csd}] }
   const liveOk = () => store.get("doorway.live") ?? {}; // site -> [topics]: may show the person as there without asking
@@ -1373,7 +1378,7 @@
         if (!/Not enough CSD/.test(String(err && err.message)) || waited >= 270) throw err;
         // only worth waiting for when the change on its way would cover it
         const s = await W.spendable(node, wallet.address, inFlight()).catch(() => null);
-        const cost = Number(ask.fee + (ask.burn ?? 0n) + (ask.pay?.value ?? 0n)) / 1e8;
+        const cost = W.costOfAsk(ask, RULES);
         if (!s || !s.waiting.length || s.soon < cost) throw err;
         onWait?.();
         await new Promise(r => setTimeout(r, 15_000));
@@ -1435,7 +1440,9 @@
   async function showBalance() {
     if (Date.now() - keyLockAt > 60_000) { keyLockAt = Date.now(); showKeyLock(); }
     try {
-      const s = await W.spendable(await readingNode(), wallet.address, inFlight());
+      const node = await readingNode();
+      try { RULES = await W.rulesAt(node); POST = W.postPrice(RULES); } catch { /* as it was */ }
+      const s = await W.spendable(node, wallet.address, inFlight());
       store.set("doorway.inflight", s.waiting);
       $("walletBal").textContent = String(+s.soon.toFixed(8));
       if (s.waiting.length) setTimeout(showBalance, 30_000);
@@ -1545,7 +1552,7 @@
     const name = $("myName").value.trim().toLowerCase().replace(/\.csd$/, ""), said = $("myNameSaid"), go = $("myNameGo");
     if (!/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(name)) { said.textContent = "Names are letters, digits and dashes."; return; }
     if (wanting?.name === name) {
-      const need = wanting.fee + 1, bal = +$("walletBal").textContent;
+      const need = wanting.fee + 4 * POST, bal = +$("walletBal").textContent;
       if (Number.isFinite(bal) && bal < need) { needMore(said, `That needs about ${postsSaid(need)}' worth, and you have about ${postsSaid(bal)} left.`); return; }
       wanting = null; go.textContent = "Check";
       startName(name, null);
@@ -1563,7 +1570,7 @@
         const fee = W.nameFee(name, (await (await fetch(`${await readingNode()}/tip`)).json()).height);
         wanting = { name, fee };
         go.textContent = `Get ${name}`;
-        said.textContent = `${name} is free. Make it yours for a year, for about ${postsSaid(fee + 0.75)}' worth. It takes about 25 minutes while Doorway is open.`;
+        said.textContent = `${name} is free. Make it yours for a year, for about ${postsSaid(fee + 3 * POST)}' worth. It takes about 25 minutes while Doorway is open.`;
       } else said.textContent = o?.owner ? `${name} is taken. Try another.` : (o?.why ?? `${name} can't be had just now.`);
     } catch (err) { said.textContent = String(err && err.message || err); }
     go.disabled = false;
@@ -1656,7 +1663,7 @@
       catch (err) {
         if (!/Not enough CSD/.test(String(err && err.message)) || waited >= 270) throw err;
         const s = await W.spendable(node, wallet.address, inFlight()).catch(() => null);
-        if (!s || !s.waiting.length || s.soon < LT.costOf(asks.length) + 0.01 * asks.length) throw err;
+        if (!s || !s.waiting.length || s.soon < LT.costOf(asks.length, RULES) + 0.01 * asks.length) throw err;
         letterSay("Waiting a moment for your last post to go through, then sending…");
         await new Promise(r => setTimeout(r, 15_000));
       }
@@ -2287,11 +2294,10 @@
     const choices = [1, 5, 25, 2100 - from];
     let years = 5;
     const show = () => {
-      const posts = years + 1;
       const mb = k.bytes / 1048576;
       kpSay(`<p class="said">Ready: <b>${esc(k.title || shortUrl(k.url))}</b>, saved as it is now (${mb < 0.1 ? "under 0.1" : mb.toFixed(1)} MB${k.missing ? `, with ${k.missing} picture${k.missing === 1 ? "" : "s"} or file${k.missing === 1 ? "" : "s"} it couldn't get` : ""}). <button type="button" class="add" id="kpLook">Look at it first</button></p>
         <div class="years">${choices.map(y => `<button type="button" data-y="${y}" aria-pressed="${y === years}">${from + y === 2100 ? "Until 2100" : `${y} year${y === 1 ? "" : "s"}`}</button>`).join("")}</div>
-        <div class="row2"><span class="grow hint" style="margin:0">Kept until ${from + years}, for ${postsSaid(posts * 0.25)}' worth. Nobody is paid for keeping it: it's set aside for good.</span><button type="button" id="kpDrop">Don't keep it</button><button class="primary" type="button" id="kpYes">Keep it</button></div>`);
+        <div class="row2"><span class="grow hint" style="margin:0">Kept until ${from + years}, for ${postsSaid(years * 0.25 + POST)}' worth. Nobody is paid for keeping it: it's set aside for good.</span><button type="button" id="kpDrop">Don't keep it</button><button class="primary" type="button" id="kpYes">Keep it</button></div>`);
       $("kpNow").querySelectorAll("[data-y]").forEach(b => b.onclick = () => { years = +b.dataset.y; show(); });
       $("kpLook").onclick = () => openAddress(k.cid);
       $("kpDrop").onclick = async () => { kpReady = null; kpSay(""); await invoke("forget_site", { cid: k.cid }).catch(() => {}); };
@@ -2443,9 +2449,9 @@
   const loadBuy = () => buyLib ??= new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "buy.js"; sc.onload = () => ok(window.CsdBuy); sc.onerror = no; document.head.appendChild(sc); });
   const inEurope = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith("Europe/"); } catch { return false; } })();
   const money = (n, cur) => cur === "eur" ? `€${n}` : `$${n}`;
-  // what's left, counted in posts (a post is 0.25 CSD; a like or a move is a fifth of one), since
-  // a number of CSD means nothing to someone new
-  const posts = csd => Math.floor(Number(csd) / 0.25 + 1e-9);
+  // what's left, counted in posts (what a post costs: POST, above), since a number of CSD means
+  // nothing to someone new
+  const posts = csd => Math.floor(Number(csd) / POST + 1e-9);
   const postsSaid = csd => { const n = posts(csd); return n === 1 ? "1 post" : `${n.toLocaleString("en-US")} posts`; };
   function needMore(el, text) {
     el.innerHTML = `${esc(text)} <button type="button" class="add">Top up</button>`;
@@ -2533,7 +2539,7 @@
     $("tuBig").hidden = !done;
     if (done) {
       // the number counts up, and a small burst goes off around the check
-      const big = $("tuBig"), to = Math.max(1, Math.floor((n ?? 0) / 0.25)), t0 = performance.now(), ms = 900;
+      const big = $("tuBig"), to = Math.max(1, Math.floor((n ?? 0) / POST)), t0 = performance.now(), ms = 900;
       const step = t => { const k = Math.min(1, (t - t0) / ms), v = Math.round(to * (1 - Math.pow(1 - k, 3))); big.innerHTML = `+${v.toLocaleString()}<small>posts' worth, added</small>`; if (k < 1) requestAnimationFrame(step); };
       requestAnimationFrame(step);
       const colours = ["var(--accent)", "#e8b04b", "#7aa874", "#d9774b", "#8a7bd1"];
@@ -2682,7 +2688,7 @@
       const ask = talk
         ? PG.talkAsk(String(a.body?.url ?? ""), a.site, (store.get("doorway.names") ?? [])[0] ?? "", String(a.body?.text ?? ""), await readingNode().then(n => fetch(n + "/tip")).then(r => r.json()).then(j => j.height))
         : W.readAsk(a.body);
-      const csd = Number(ask.fee + ask.burn) / 1e8;
+      const csd = W.costOfAsk(ask, RULES);
       const go = async () => {
         try {
           const txid = await send(await readingNode(), wallet.key, ask);
@@ -2692,7 +2698,7 @@
         } catch (err) { done(null, String(err && err.message || err)); }
       };
       // allowed without asking, within its day's budget
-      if (allowed()[a.site] && !W.isKeep(ask) && spentToday(a.site) + csd <= BUDGET) return go();
+      if (allowed()[a.site] && !W.isKeep(ask) && spentToday(a.site) + csd <= budget()) return go();
       // the person decides, in the small approval window (ask.html), on top of whatever they're doing
       const bal = $("walletBal").textContent;
       const reply = await new Promise(resolve => {
@@ -2700,10 +2706,10 @@
         invoke("show_ask", { ask: {
           id: a.id,
           title: talk ? `Post about ${shortUrl(PG.pageKey(String(a.body.url)))}` : W.isKeep(ask) ? `${a.site} asks to keep a site up` : `${a.site} asks to write`,
-          what: talk ? `“${String(a.body.text).trim().slice(0, 280)}”. Everyone can read it, and it can't be deleted.` : W.describe(ask),
+          what: talk ? `“${String(a.body.text).trim().slice(0, 280)}”. Everyone can read it, and it can't be deleted.` : W.describe(ask, RULES),
           balance: /^[\d.]+$/.test(bal) ? (+bal < csd ? "You've run low: top up to do this." : `You have enough for about ${postsSaid(+bal)}.`) : "",
           short: /^[\d.]+$/.test(bal) && +bal < csd,
-          always: W.isKeep(ask) || talk ? "" : `Allow ${a.site} without asking, up to ${postsSaid(BUDGET)}' worth a day`,
+          always: W.isKeep(ask) || talk ? "" : `Allow ${a.site} without asking, up to ${postsSaid(budget())}' worth a day`,
         } }).catch(() => resolve({ allow: false }));
       });
       replyTo = null;

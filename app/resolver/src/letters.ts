@@ -542,7 +542,7 @@ export async function records(node: string, topic: string, from: number, tip: nu
   return out;
 }
 
-import { signerFor, priced } from "./wallet";
+import { signerFor, priced, postPrice } from "./wallet";
 export type Ask = { app: AppPayload; fee: bigint };
 export const recordAsk = (topic: string, uri: string, tip: number): Ask => {
   if (utf8(uri).length > URI_MAX) throw new Error("RECORD_TOO_LONG");
@@ -550,7 +550,7 @@ export const recordAsk = (topic: string, uri: string, tip: number): Ask => {
 };
 
 // What writing these records costs, in CSD (each record's fee; the coins made for them come back)
-export const costOf = (n: number) => Number(BigInt(n) * MIN_FEE_PROPOSE) / 1e8;
+export const costOf = (n: number, r: Parameters<typeof postPrice>[0] = null) => n * postPrice(r);
 
 // Several records, written as quickly as the network allows. The first also splits off a coin for
 // each of the others, so they all go in the next block (a key can't spend change before it's in a

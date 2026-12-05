@@ -84,5 +84,20 @@ node.newRules = false; node.key = null; fund(100_000_000);
 await letters.writeAll(NODE, me.key as Hex, ["one", "two"].map(t => record(t, 25_000_000n)), () => {}, undefined, me.secret);
 ok(form(node.sent[0]) === "99" && node.paid.join() === "25000000,25000000" && node.sent[0].outputs.some((o: any) => o.value === 26_000_000), "today the same is what it was: the key, 0.25 each, a coin of 0.26 set aside");
 
+// ── what the window counts with ─────────────────────────────────────────────
+// A post is what a record costs under the rules of the next block: 0.25 today, and from the
+// height what the node asks.
+node.newRules = false;
+const today = await wallet.rulesAt(NODE);
+node.newRules = true;
+const then = await wallet.rulesAt(NODE);
+ok(wallet.postPrice(today) === 0.25 && wallet.postPrice(null) === 0.25 && wallet.postPrice(then) === 0.001, "a post costs 0.25 today and 0.001 from the height");
+ok(wallet.costOfAsk(record("x", 25_000_000n), today) === 0.25 && wallet.costOfAsk(record("x", 25_000_000n), then) === 0.001 && wallet.costOfAsk(record("x", 0n), then) === 0.001, "an ask at today's fee, or with none named, is one post's worth on either side");
+ok(wallet.costOfAsk(record("x", 50_000_000n), then) === 0.5, "one that offers more costs what it offers");
+const keepAsk: wallet.Ask = { app: { kind: "propose", domain: "csd.keep", uri: "ipfs://bafybeih4sszbxx3lao542tqhzwa37uk2clof5vxddvtbpqqp5nyaidsh24", payloadHash: new Uint8Array(32).fill(1), expiresEpoch: 1n }, fee: 25_000_000n, burn: 25_000_000n };
+ok(/2 posts' worth/.test(wallet.describe(keepAsk, today)) && /251 posts' worth/.test(wallet.describe(keepAsk, then)), "keeping a site a year is said as 2 posts' worth today and 251 from the height: its own price has not moved");
+ok(!/worth/.test(wallet.describe(record("hello", 25_000_000n), then)) && /Write "hello"/.test(wallet.describe(record("hello", 25_000_000n), then)), "a single post is said without a count, as today");
+ok(letters.costOf(3, today) === 0.75 && Math.abs(letters.costOf(3, then) - 0.003) < 1e-12, "three records of a letter: three posts' worth");
+
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);
