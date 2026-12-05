@@ -1310,7 +1310,7 @@
     const show = () => {
       $("keepYears").innerHTML = choices.map(y => `<button data-y="${y}" aria-pressed="${y === years}">${fromYear + y === 2100 ? "Until 2100" : `${y} year${y === 1 ? "" : "s"}`}</button>`).join("");
       $("keepYears").querySelectorAll("[data-y]").forEach(b => b.onclick = () => { years = +b.dataset.y; show(); });
-      $("keepSaid").textContent = `Until ${fromYear + years}, for ${postsSaid(years * 0.25)}' worth${/^[\d.]+$/.test($("walletBal").textContent) ? ` (you have about ${postsSaid(+$("walletBal").textContent)} left)` : ""}. Nobody is paid for this: it's set aside for good, so keeping a site up makes nobody money.`;
+      $("keepSaid").textContent = `Until ${fromYear + years}, for ${postsSaid(keepCsd(years))}' worth${/^[\d.]+$/.test($("walletBal").textContent) ? ` (you have about ${postsSaid(+$("walletBal").textContent)} left)` : ""}. Nobody is paid for this: it's set aside for good, so keeping a site up makes nobody money.`;
     };
     show();
     $("keepDlg").hidden = false;
@@ -1322,7 +1322,7 @@
         if (!wallet) await loadWallet();
         const node = await readingNode();
         const tip = (await (await fetch(node + "/tip")).json()).height;
-        await send(node, wallet.key, W.keepAsk(cid, years, tip));
+        await send(node, wallet.key, W.keepAsk(cid, years, tip, RULES));
         $("keepSaid").textContent = `Done. It's kept up until ${fromYear + years}.`;
         // shown at once; the network's own count replaces it once the record is in
         if (keptInfo) { const u = keptInfo.until.get(cid); keptInfo.until.set(cid, Math.max(u ?? 0, keptInfo.tip) + years * 262_800); renderSites(); renderDiscover(); }
@@ -1345,6 +1345,9 @@
   let RULES = null, POST = 0.25;
   // a site allowed without asking may spend this many posts' worth a day
   const DAY = 86_400_000, BUDGET_POSTS = 4, budget = () => BUDGET_POSTS * POST;
+  // What keeping a site for `years` costs, in CSD: 0.25 a year. Today the record's own fee is the
+  // first of those years; from the height every year is set aside and the record's fee comes on top.
+  const keepCsd = years => years * 0.25 + (RULES && RULES.newRules ? POST : 0);
   const store = { get(k) { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
   const allowed = () => store.get("doorway.allowed") ?? {}; // site -> { since, spent: [{at, csd}] }
   const liveOk = () => store.get("doorway.live") ?? {}; // site -> [topics]: may show the person as there without asking
@@ -2297,7 +2300,7 @@
       const mb = k.bytes / 1048576;
       kpSay(`<p class="said">Ready: <b>${esc(k.title || shortUrl(k.url))}</b>, saved as it is now (${mb < 0.1 ? "under 0.1" : mb.toFixed(1)} MB${k.missing ? `, with ${k.missing} picture${k.missing === 1 ? "" : "s"} or file${k.missing === 1 ? "" : "s"} it couldn't get` : ""}). <button type="button" class="add" id="kpLook">Look at it first</button></p>
         <div class="years">${choices.map(y => `<button type="button" data-y="${y}" aria-pressed="${y === years}">${from + y === 2100 ? "Until 2100" : `${y} year${y === 1 ? "" : "s"}`}</button>`).join("")}</div>
-        <div class="row2"><span class="grow hint" style="margin:0">Kept until ${from + years}, for ${postsSaid(years * 0.25 + POST)}' worth. Nobody is paid for keeping it: it's set aside for good.</span><button type="button" id="kpDrop">Don't keep it</button><button class="primary" type="button" id="kpYes">Keep it</button></div>`);
+        <div class="row2"><span class="grow hint" style="margin:0">Kept until ${from + years}, for ${postsSaid(keepCsd(years) + POST)}' worth. Nobody is paid for keeping it: it's set aside for good.</span><button type="button" id="kpDrop">Don't keep it</button><button class="primary" type="button" id="kpYes">Keep it</button></div>`);
       $("kpNow").querySelectorAll("[data-y]").forEach(b => b.onclick = () => { years = +b.dataset.y; show(); });
       $("kpLook").onclick = () => openAddress(k.cid);
       $("kpDrop").onclick = async () => { kpReady = null; kpSay(""); await invoke("forget_site", { cid: k.cid }).catch(() => {}); };
@@ -2316,7 +2319,7 @@
       if (!wallet) await loadWallet();
       const node = await readingNode();
       let tip = (await (await fetch(node + "/tip")).json()).height;
-      await send(node, wallet.key, W.keepAsk(k.cid, years, tip), () => { $("kpNow").querySelector(".row2 .grow").textContent = "Waiting a moment for your last post to go through…"; });
+      await send(node, wallet.key, W.keepAsk(k.cid, years, tip, RULES), () => { $("kpNow").querySelector(".row2 .grow").textContent = "Waiting a moment for your last post to go through…"; });
       const entry = { cid: k.cid, url: k.url, title: k.title, at: k.at, years, noted: false };
       store.set("doorway.keptPages", [...keptPages().filter(x => x.cid !== k.cid), entry]);
       kpReady = null;

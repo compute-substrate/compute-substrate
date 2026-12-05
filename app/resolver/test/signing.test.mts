@@ -71,9 +71,13 @@ ok(/being registered/.test(await says(() => send(record("early", 25_000_000n))))
 node.waiting = null;
 
 // keeping a site still sets its own price aside, on top of the fee
-node.key = null; fund(100_000_000);
+node.key = null; fund(100_000_000, 100_000_000, 100_000_000);
 await send({ app: { kind: "propose", domain: "csd.keep", uri: "ipfs://bafybeih4sszbxx3lao542tqhzwa37uk2clof5vxddvtbpqqp5nyaidsh24", payloadHash: new Uint8Array(32).fill(1), expiresEpoch: 1n }, fee: 25_000_000n, burn: 25_000_000n });
-ok(node.paid[0] === Number(MIN_FEE_TX) && last().outputs.some((o: any) => o.value === 25_000_000 && o.script_pubkey.every((b: number) => b === 0)), "keeping a site for a year still sets 0.25 aside, and pays the node's fee beside it");
+ok(node.paid[0] === Number(MIN_FEE_TX) && last().outputs.some((o: any) => o.value === 50_000_000 && o.script_pubkey.every((b: number) => b === 0)),
+  "a site that asks the old way for two years (today's fee and 0.25 set aside) has both years set aside, and pays the node's fee beside them");
+await send(wallet.keepAsk("bafybeih4sszbxx3lao542tqhzwa37uk2clof5vxddvtbpqqp5nyaidsh24", 3, 200_000, await wallet.rulesAt(NODE)));
+ok(node.paid[1] === Number(MIN_FEE_TX) && last().outputs.some((o: any) => o.value === 75_000_000 && o.script_pubkey.every((b: number) => b === 0)), "Doorway's own keep for three years sets 0.75 aside");
+ok(/0\.25 CSD set aside/.test(await says(() => send({ app: { kind: "propose", domain: "csd.keep", uri: "ipfs://bafybeih4sszbxx3lao542tqhzwa37uk2clof5vxddvtbpqqp5nyaidsh24", payloadHash: new Uint8Array(32).fill(1), expiresEpoch: 1n }, fee: 0n, burn: 0n }))), "and a keep that sets nothing aside is not signed: it would keep nothing");
 
 // ── several records at once (a letter) ──────────────────────────────────────
 node.key = ours; fund(100_000_000);
@@ -95,7 +99,7 @@ ok(wallet.postPrice(today) === 0.25 && wallet.postPrice(null) === 0.25 && wallet
 ok(wallet.costOfAsk(record("x", 25_000_000n), today) === 0.25 && wallet.costOfAsk(record("x", 25_000_000n), then) === 0.001 && wallet.costOfAsk(record("x", 0n), then) === 0.001, "an ask at today's fee, or with none named, is one post's worth on either side");
 ok(wallet.costOfAsk(record("x", 50_000_000n), then) === 0.5, "one that offers more costs what it offers");
 const keepAsk: wallet.Ask = { app: { kind: "propose", domain: "csd.keep", uri: "ipfs://bafybeih4sszbxx3lao542tqhzwa37uk2clof5vxddvtbpqqp5nyaidsh24", payloadHash: new Uint8Array(32).fill(1), expiresEpoch: 1n }, fee: 25_000_000n, burn: 25_000_000n };
-ok(/2 posts' worth/.test(wallet.describe(keepAsk, today)) && /251 posts' worth/.test(wallet.describe(keepAsk, then)), "keeping a site a year is said as 2 posts' worth today and 251 from the height: its own price has not moved");
+ok(/2 more years, 2 posts' worth/.test(wallet.describe(keepAsk, today)) && /2 more years, 501 posts' worth/.test(wallet.describe(keepAsk, then)), "the same ask keeps two years on either side: 2 posts' worth today, 501 from the height, where a year is still 0.25 and a post is 0.001");
 ok(!/worth/.test(wallet.describe(record("hello", 25_000_000n), then)) && /Write "hello"/.test(wallet.describe(record("hello", 25_000_000n), then)), "a single post is said without a count, as today");
 ok(letters.costOf(3, today) === 0.75 && Math.abs(letters.costOf(3, then) - 0.003) < 1e-12, "three records of a letter: three posts' worth");
 

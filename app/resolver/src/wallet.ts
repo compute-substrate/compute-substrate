@@ -7,7 +7,7 @@ import { buildAppTx, buildSplitTx, bytesToHex, concat, hexToBytes, keyCommitment
 export { keyCommitment, newAddress, KEY_TEXT, KEY_TOPIC };
 import { DIRECTORY } from "./directory";
 import { nameProfile, nameSet, ZERO_ADDR, nameCommit, nameCommitRecord, nameClaim, nameFinalize, nameRenew, nameRegFee, finalizeWinnerCheck, resolve, TREASURY_ADDR, REG_COMMIT_MAX_BLOCKS, REG_FINALIZE_GRACE_BLOCKS, FINALIZE_TIP_MARGIN, NAME_TERM_EPOCHS, DOMAIN as CAIRNX } from "@inversealtruism/cairnx-core";
-import { keepRecord, keptSites, heightToDate, monthYear } from "../../../kit/src/keep";
+import { keepRecord, keptSites, heightToDate, monthYear, PER_YEAR } from "../../../kit/src/keep";
 import { signGrant } from "../../../kit/src/live";
 export { keptSites, heightToDate, monthYear };
 import { secp256k1 } from "@noble/curves/secp256k1";
@@ -80,7 +80,7 @@ export function readAsk(body: any): Ask {
   if (burn > 0n) {
     // only keeping a site burns, whole years of it, and never more than 1000
     if (app.kind !== "propose" || app.domain !== "csd.keep" || !/^ipfs:\/\/b[a-z2-7]{50,100}$/.test(app.uri)) throw new Error("Doorway burns CSD only to keep a site.");
-    if (burn % MIN_FEE_PROPOSE !== 0n || burn / MIN_FEE_PROPOSE > 999n) throw new Error("bad keep record");
+    if (burn % PER_YEAR !== 0n || burn / PER_YEAR > 1000n) throw new Error("bad keep record");
   }
   return { app, fee, burn };
 }
@@ -92,10 +92,23 @@ export function readAsk(body: any): Ask {
 //   from the height   the fixed fees are gone. An ask at exactly today's fixed fee, or under what
 //                     the node asks, means "the least there is" and pays what the node asks;
 //                     one that offers more pays what it offers (an attestation's fee is its weight)
-export function priced<T extends { app: AppPayload; fee: bigint }>(ask: T, r: Rules | null): T {
+//
+// Keeping a site: today a keep record's fee is its first year, and every 0.25 burned a year more.
+// From the height only what it burns counts (kit/src/keep.ts). A site built before that asks the
+// old way, with today's fixed fee standing for a year: the year it meant is then burned as well,
+// so the person keeps the site as long as the page said, for what the page said.
+export function priced<T extends { app: AppPayload; fee: bigint; burn?: bigint }>(ask: T, r: Rules | null): T {
   const fixed = ask.app.kind === "attest" ? MIN_FEE_ATTEST : MIN_FEE_PROPOSE;
-  if (!r?.newRules) { if (ask.fee < fixed) throw new Error("fee too low"); return ask; }
-  return { ...ask, fee: ask.fee === fixed || ask.fee < r.minFeeTx ? r.minFeeTx : ask.fee };
+  const keep = ask.app.kind === "propose" && ask.app.domain === "csd.keep";
+  if (!r?.newRules) {
+    if (ask.fee < fixed) throw new Error("fee too low");
+    // (today the fee is a year too, so 999 burned is the thousand years a record may keep)
+    if (keep && (ask.burn ?? 0n) / PER_YEAR > 999n) throw new Error("bad keep record");
+    return ask;
+  }
+  const burn = keep ? (ask.burn ?? 0n) + (ask.fee === fixed ? PER_YEAR : 0n) : ask.burn;
+  if (keep && burn! < PER_YEAR) throw new Error("Keeping a site takes 0.25 CSD set aside for each year.");
+  return { ...ask, fee: ask.fee === fixed || ask.fee < r.minFeeTx ? r.minFeeTx : ask.fee, ...(burn === undefined ? {} : { burn }) };
 }
 
 // ── The new signing key, and its key record ────────────────────────────────────────────────────
@@ -309,7 +322,9 @@ export function describe(ask: Ask, r: Rules | null = null): string {
   const posts = (costOfAsk(ask, r) - Number(ask.pay?.value ?? 0n) / 1e8) / postPrice(r);
   const worth = posts >= 2 ? `, ${Math.round(posts)} posts' worth` : "";
   if (isKeep(ask) && ask.app.kind === "propose") {
-    const years = 1 + Number((ask.burn ?? 0n) / MIN_FEE_PROPOSE);
+    // (today the fee is the first year; from the height only what is set aside counts: `priced`)
+    let a = ask; try { a = priced(ask, r); } catch { /* as it stands */ }
+    const years = (r?.newRules ? 0 : 1) + Number((a.burn ?? 0n) / PER_YEAR);
     return `Keep the site ${ask.app.uri.slice(7, 19)}… up for ${years} more year${years === 1 ? "" : "s"}${worth}`;
   }
   if (ask.app.kind === "propose") return `Write "${ask.app.uri.length > 140 ? ask.app.uri.slice(0, 140) + "…" : ask.app.uri}"${worth}`;
@@ -398,8 +413,8 @@ export async function txHeight(node: string, address: Hex, txid: string): Promis
 }
 
 // Keeping a site, with Doorway's own key (the kit's keepRecord)
-export function keepAsk(cid: string, years: number, tip: number): Ask {
-  return keepRecord(cid, years, tip);
+export function keepAsk(cid: string, years: number, tip: number, r: Rules | null = null): Ask {
+  return keepRecord(cid, years, tip, r);
 }
 
 // Every site someone keeps, read through `node`: its address -> the block it's kept until, the tip,

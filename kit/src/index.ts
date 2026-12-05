@@ -18,7 +18,7 @@ export * from "./core";
 export { lightClient, GENESIS_HASH, type Verified } from "./light";
 export { authors, authorsOn, KEY_FROM, type Authors, type Place } from "./authors";
 export { friendlyName, looksFriendly } from "./friendly";
-export { keepRecord, keptSites, keepCost, heightToDate, KEEP_TOPIC, BURN, YEAR_BLOCKS, PER_YEAR, MAX_YEARS, monthYear } from "./keep";
+export { keepRecord, keptSites, keptYears, keepCost, heightToDate, KEEP_TOPIC, BURN, YEAR_BLOCKS, PER_YEAR, MAX_YEARS, monthYear } from "./keep";
 import { keepRecord, keptSites } from "./keep";
 import { sendAs } from "./browser";
 export { sendAs };
@@ -128,7 +128,7 @@ export function connect(opts: { node?: string; fetch?: typeof fetch; anchors?: A
     // a vote, a check that holds or fails).
     // Keep a site up for `years` (see keep.ts): anyone can, for any site, name or not
     async keep(signer: Signer, cid: string, years = 1): Promise<Hex> {
-      const r = keepRecord(cid, years, (await api.tip()).height);
+      const r = keepRecord(cid, years, (await api.tip()).height, await rules());
       return signer.send(r.app, r.fee, { burn: r.burn });
     },
     // Every site someone keeps, and until which block
@@ -173,5 +173,5 @@ export async function cairnSigner(timeoutMs = 4000): Promise<Signer> {
     if (found) stop();
   });
   const address = await cairnConnect(provider);
-  return { address, send: (app, fee, o) => { if (o?.burn) throw new Error("Cairn Wallet keeps a site a year at a time."); return cairnSubmit(provider, app, fee); } };
+  return { address, send: (app, fee, o) => { if (o?.burn) throw new Error("Cairn Wallet can't set CSD aside, which keeping a site takes for every year but the first today, and for every year once the network's rules change. Keep it from Doorway."); return cairnSubmit(provider, app, fee); } };
 }

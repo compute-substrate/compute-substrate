@@ -509,6 +509,31 @@ mod tests {
         assert!(index::parse_record(&keep).map(|r| index::keep_site(&r.uri).is_some()).unwrap_or(false));
     }
 
+    // What a keep record keeps. Until the network's rules change its fee is the first year; from
+    // that height a fee is whatever a node asks, and only what the record burns counts.
+    #[test]
+    fn a_keep_record_counts_by_what_it_burns_from_the_height() {
+        use index::{Index, PER_YEAR, YEAR_BLOCKS};
+        let (a, b, c) = ("bafya", "bafyb", "bafyc");
+        // no height set: as it always was
+        let mut i = Index::default();
+        i.keep(a, 0, 150_000);
+        i.keep(a, 2 * PER_YEAR, 150_010);
+        assert_eq!(i.kept[a], 150_000 + 4 * YEAR_BLOCKS);
+        // a height set: the same below it
+        let mut i = Index { switch_on: Some(200_000), ..Index::default() };
+        i.keep(a, 0, 199_999);
+        assert_eq!(i.kept[a], 199_999 + YEAR_BLOCKS);
+        // and from it, a year for every 0.25 burned and nothing for less
+        i.keep(b, 0, 200_000);
+        i.keep(b, PER_YEAR - 1, 200_001);
+        assert!(!i.kept.contains_key(b), "a record that burns under 0.25 keeps nothing");
+        i.keep(c, 3 * PER_YEAR, 200_002);
+        assert_eq!(i.kept[c], 200_002 + 3 * YEAR_BLOCKS);
+        i.keep(a, PER_YEAR, 200_003);
+        assert_eq!(i.kept[a], 199_999 + 2 * YEAR_BLOCKS, "time bought before and after the height stacks");
+    }
+
     #[test]
     fn decodes_paths() {
         assert_eq!(percent_decode("icon%2Fa%20b.png"), "icon/a b.png");

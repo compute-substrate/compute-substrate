@@ -38,7 +38,12 @@ const keep = { kind: "propose", domain: "csd.keep", uri: "ipfs://bafybeih4sszbxx
 ok(wallet.readAsk({ app: keep, fee: "25000000", burn: "250000000" }).burn === 250_000_000n, "keeping a site may burn whole years");
 ok(refused({ app: rec, fee: "25000000", burn: "25000000" }), "nothing else may burn");
 ok(refused({ app: keep, fee: "25000000", burn: "1000" }), "only whole years");
-ok(refused({ app: keep, fee: "25000000", burn: String(1000n * 25_000_000n) }), "at most 1000 years");
+{
+  // at most 1000 years: today the fee is one of them, so 999 burned; from the height, 1000 burned
+  const thousand = wallet.readAsk({ app: keep, fee: "25000000", burn: String(1000n * 25_000_000n) });
+  let today = false; try { wallet.priced(thousand, null); } catch { today = true; }
+  ok(today && refused({ app: keep, fee: "25000000", burn: String(1001n * 25_000_000n) }), "at most 1000 years");
+}
 const { key, address } = wallet.newKey();
 ok(wallet.addressOf(key) === address, "a key's address");
 {

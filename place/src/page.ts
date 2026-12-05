@@ -159,8 +159,10 @@ async function keep(cid: string) {
   btn.disabled = true; said.className = "said"; said.textContent = "Asking Cairn Wallet…";
   try {
     const s = await cairnSigner();
-    const ask = W.keepAsk(cid, 1, await tipOf());
-    await s.send(ask.app, ask.fee);
+    // (from the height the network's rules change, a year is 0.25 set aside and no longer the
+    // record's own fee: the wallet is asked for that too, and says so if it cannot)
+    const ask = W.keepAsk(cid, 1, await tipOf(), await W.rulesAt(await firstDoor()).catch(() => null));
+    await s.send(ask.app, ask.fee, ask.burn ? { burn: ask.burn } : undefined);
     said.className = "said ok"; said.textContent = "Done. Another year is added.";
   } catch (e: any) { said.className = "said bad"; said.textContent = String(e?.message ?? e); }
   btn.disabled = false;

@@ -46,6 +46,9 @@ pub struct Index {
     // the next block of keep records to read
     #[serde(default)]
     pub keep_next: u64,
+    // the height the network's rules change at, as the node last said (none: not set)
+    #[serde(default)]
+    pub switch_on: Option<u64>,
 }
 
 impl Index {
@@ -56,8 +59,20 @@ impl Index {
     }
 
     // One keep record, at `height`, burning `burned`
+    // A keep record at `height` that burns `burned`.
+    //
+    // Until the network's rules change, the record's own fee is the first year (the network fixes
+    // it at 0.25) and every 0.25 burned is a year more. From that height a record's fee is
+    // whatever a node asks, 0.001 by default, and can no longer stand for a year: this door and
+    // every other would hold a site for almost nothing. So from then a record keeps a site a year
+    // for every 0.25 it burns, and one that burns less keeps nothing. (The kit counts the same:
+    // kit/src/keep.ts `keptYears`.)
     pub fn keep(&mut self, cid: &str, burned: u64, height: u64) {
-        let years = (1 + burned / PER_YEAR).min(MAX_YEARS);
+        let paid = burned / PER_YEAR;
+        let years = if self.switch_on.is_some_and(|h| height >= h) { paid } else { 1 + paid }.min(MAX_YEARS);
+        if years == 0 {
+            return;
+        }
         let until = self.kept.get(cid).copied().unwrap_or(0).max(height) + years * YEAR_BLOCKS;
         self.kept.insert(cid.to_string(), until);
     }
@@ -173,6 +188,16 @@ pub fn parse_record(b: &[u8]) -> Option<Record> {
 pub fn catch_up_keeps(node: &str, index: &mut Index) -> Result<(), String> {
     if index.keep_next < KEEP_FROM {
         index.keep_next = KEEP_FROM;
+    }
+    // The height the rules change at, from the node (a node from before the change has no such
+    // answer, and then there is none). Asked before the records are read, and the node knows the
+    // height long before it reaches it, so no record at or above it is ever counted the old way.
+    if let Ok(r) = ureq::get(&format!("{node}/rules")).timeout(std::time::Duration::from_secs(20)).call() {
+        if let Ok(j) = r.into_json::<serde_json::Value>() {
+            if j["ok"] == true {
+                index.switch_on = j["switch_on_height"].as_u64();
+            }
+        }
     }
     loop {
         let url = format!("{node}/events/{KEEP_DOMAIN}/{}/2000", index.keep_next);
