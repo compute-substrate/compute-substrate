@@ -235,10 +235,12 @@ export function signTx(tx: Tx, key: AnyKey, fixed = false): Tx {
   return { ...tx, inputs: tx.inputs.map(i => ({ ...i, scriptSig })) };
 }
 
-// What a transaction pays at the least from the height the rules change, whatever it carries and
-// whichever key signed it: 0.001, and 10 base units for each byte of the signed transaction.
-// Under 10,000 bytes that is the flat 0.001. A miner may ask more; a node's /rules says what
-// the next block is under. A new output then holds at least MIN_OUTPUT.
+// What a transaction pays from the height the rules change, whatever it carries and whichever
+// key signed it: 0.001, and 10 base units for each byte of the signed transaction. Under 10,000
+// bytes that is the flat 0.001. This is what a node passes on and mines unless its operator set
+// it otherwise, and no rule: the rules' own floor is ten times lower and never moves, so that
+// the price can follow the worth of a unit without a change of the rules. A node's /rules says
+// what that node takes (`rules()`). A new output holds at least MIN_OUTPUT, which is a rule.
 export const MIN_FEE_TX = 100_000n;
 export const MIN_FEE_PER_BYTE = 10n;
 export const MIN_OUTPUT = 10_000n;
@@ -366,15 +368,16 @@ export function node(base: string, f: typeof fetch = (...a) => fetch(...a)) {
   };
   return {
     tip: async (): Promise<{ height: number }> => ({ height: Number((await get("/tip")).height) }),
-    // What the next block is under: whether the new rules apply to it, and the least a
-    // transaction pays and an output holds if they do. Null from a node that doesn't say (one from
-    // before the rule change was built): then today's rules apply.
+    // What the next block is under: whether the new rules apply to it, and if they do, the
+    // least a transaction sent through this node pays (the node's own floor, which is at or
+    // above the rules') and the least an output holds. Null from a node that doesn't say (one
+    // from before the rule change was built): then today's rules apply.
     rules: async (): Promise<{ nextHeight: number; newRules: boolean; switchOnHeight: number | null; minFeeTx: bigint; minFeePerByte: bigint; minOutput: bigint } | null> => {
       let j: any;
       try { j = await get("/rules"); } catch (e: any) { if (/NODE_404/.test(String(e?.message))) return null; throw e; }
       const n = !!j.new_rules;
       return { nextHeight: Number(j.next_height), newRules: n, switchOnHeight: j.switch_on_height == null ? null : Number(j.switch_on_height),
-        minFeeTx: n ? BigInt(j.min_fee.per_tx) : 0n, minFeePerByte: n ? BigInt(j.min_fee.per_byte) : 0n, minOutput: BigInt(j.min_output ?? 0) };
+        minFeeTx: n ? BigInt((j.node_min_fee ?? j.min_fee).per_tx) : 0n, minFeePerByte: n ? BigInt((j.node_min_fee ?? j.min_fee).per_byte) : 0n, minOutput: BigInt(j.min_output ?? 0) };
     },
     // The key record an address answers to on this node: its commitment and the record that set
     // it. Null for an address with none; undefined from a node without the route.

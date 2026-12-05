@@ -39,7 +39,7 @@ let switchOn: number | null = H;
 (globalThis as any).fetch = async (url: string) => {
   const p = new URL(String(url)).pathname, json = (o: unknown) => new Response(JSON.stringify(o));
   if (p === "/tip") return json({ height: TIP });
-  if (p === "/rules") return json({ ok: true, next_height: TIP + 1, new_rules: switchOn !== null, switch_on_height: switchOn, min_fee: { per_tx: 100_000, per_byte: 10 }, min_output: 10_000 });
+  if (p === "/rules") return json({ ok: true, next_height: TIP + 1, new_rules: switchOn !== null, switch_on_height: switchOn, min_fee: { per_tx: 10_000, per_byte: 1 }, node_min_fee: switchOn !== null ? { per_tx: 100_000, per_byte: 10 } : null, min_output: 10_000 });
   const m = /^\/events\/([^/]+)\/(\d+)\/(\d+)$/.exec(p);
   if (m) {
     const from = Number(m[2]), to = Math.min(from + Number(m[3]) - 1, TIP);

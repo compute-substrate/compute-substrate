@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, concat, deserializeTx, feeFloor, hexToBytes, isNewKey, keyCommitment, keyFromPrivate, newAddress, newKeyFromSeed,
-  newSignature, newSignerOf, serializeTx, sighash, signerOf, signsFor, signTx, txid, MIN_FEE_TX, NEW_FORM_BYTES, NEW_SIG_BYTES, TX_CONTEXT, type Hex, type Tx } from "../src/core";
+  newSignature, newSignerOf, node, serializeTx, sighash, signerOf, signsFor, signTx, txid, MIN_FEE_TX, NEW_FORM_BYTES, NEW_SIG_BYTES, TX_CONTEXT, type Hex, type Tx } from "../src/core";
 
 let failures = 0;
 const ok = (c: unknown, what: string) => { console.log(`${c ? "ok  " : "FAIL"} ${what}`); if (!c) failures++; };
@@ -54,10 +54,21 @@ ok(oldSigned.inputs.every(i => i.scriptSig.length === 99), "an old key repeats i
 const bound = newKeyFromSeed(Uint8Array.from({ length: 48 }, (_, i) => i), oldKey.addr20);
 ok(bound.addr20 === oldKey.addr20 && hex(bound.pub32) === hex(keyA.pub32), "a key can be told the existing address it signs for");
 
-// The least a transaction pays from the height the rules change
-ok(feeFloor(oldSigned) === MIN_FEE_TX && feeFloor(signed) === MIN_FEE_TX, "under 10,000 bytes the flat minimum, whichever key signed");
+// What a transaction pays from the height the rules change: the price a node asks, not the
+// rules' own floor, which is ten times lower
+ok(feeFloor(oldSigned) === MIN_FEE_TX && feeFloor(signed) === MIN_FEE_TX, "under 10,000 bytes the flat 0.001 a node takes by default, whichever key signed");
 const twoKeys: Tx = { ...three, inputs: [{ ...coin(1), scriptSig: signed.inputs[0].scriptSig }, { ...coin(2), scriptSig: signed.inputs[0].scriptSig }] };
 ok(serializeTx(twoKeys).length === 15_922 && feeFloor(twoKeys) === 159_220n, "over 10,000 bytes, 10 base units a byte");
+// a node says both floors, and what is sent through it pays the node's own
+const says = (o: object) => node("http://node.test", (async () => new Response(JSON.stringify({ ok: true, next_height: 9, switch_on_height: 8, min_output: 10_000, ...o }))) as typeof fetch).rules();
+const atDefault = await says({ new_rules: true, min_fee: { per_tx: 10_000, per_byte: 1 }, node_min_fee: { per_tx: 100_000, per_byte: 10 } });
+ok(atDefault?.minFeeTx === MIN_FEE_TX && atDefault.minFeePerByte === 10n && atDefault.minOutput === 10_000n, "a node at its default asks what the kit pays");
+const asksLess = await says({ new_rules: true, min_fee: { per_tx: 10_000, per_byte: 1 }, node_min_fee: { per_tx: 10_000, per_byte: 1 } });
+ok(asksLess?.minFeeTx === 10_000n && asksLess.minFeePerByte === 1n, "a node told to ask no more than the rules says so");
+const noFloorOfItsOwn = await says({ new_rules: true, min_fee: { per_tx: 10_000, per_byte: 1 } });
+ok(noFloorOfItsOwn?.minFeeTx === 10_000n, "a node that names no floor of its own is read by the rules'");
+const before = await says({ new_rules: false, min_fee: { propose: 25_000_000, attest: 5_000_000 }, node_min_fee: null });
+ok(before?.minFeeTx === 0n && before.newRules === false, "before the height neither applies");
 
 // ── transactions exchanged with the node ────────────────────────────────────
 // Two files are the same bytes here (test/fixtures) and in the node's tests on the branch pq
