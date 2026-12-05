@@ -253,67 +253,110 @@ export type Utxo = { txid: Hex; vout: number; value: bigint };
 
 const SPLIT_MIN = 30_000_000n; // 0.3 CSD: enough for an entry with room to spare
 
-// A transaction carrying `app`, paying `fee` from the key's coins, the rest back to the key
-export function buildAppTx(utxos: Utxo[], key: AnyKey, app: AppPayload, fee: bigint): Tx {
+// What the builders below need to know of the rules the next block is under (a node's `rules()`).
+// Without it, or before the height the rules change, they build as they always have.
+export type Rules = { newRules: boolean; minFeeTx: bigint; minFeePerByte: bigint; minOutput: bigint };
+
+// How many bytes a transaction is once `key` has signed it, without signing: an old key puts 99
+// bytes on every input, a new key 7,889 on the first and one byte on each of the others.
+export function signedBytes(tx: Tx, key: AnyKey): number {
+  const sized = { ...tx, inputs: tx.inputs.map((i, n) => ({ ...i, scriptSig: new Uint8Array(isNewKey(key) ? (n === 0 ? NEW_FORM_BYTES : 1) : 99) })) };
+  return serializeTx(sized).length;
+}
+const coinsIn = (utxos: Utxo[], tx: Tx): bigint => {
+  const held = new Map(utxos.map(u => [`${u.txid.toLowerCase()}:${u.vout}`, u.value]));
+  return tx.inputs.reduce((s, i) => s + (held.get(`${i.txid.toLowerCase()}:${i.vout}`) ?? 0n), 0n);
+};
+
+// Signs a draft. Under the new rules a transaction pays what the node asks for its size, at the
+// least, and the size depends on the coins it takes, which depend on the fee: so the draft is
+// made again with the fee its size calls for, until it pays enough. That is once more at most
+// for anything ordinary (under 10,000 bytes the fee does not depend on the size).
+function finish(utxos: Utxo[], key: AnyKey, fee: bigint, r: Rules | null | undefined, draft: (fee: bigint, minOutput: bigint) => Tx): Tx {
+  if (!r?.newRules) return signTx(draft(fee, 0n), key);
+  let ask = fee > r.minFeeTx ? fee : r.minFeeTx;
+  for (let i = 0; i < 8; i++) {
+    const tx = draft(ask, r.minOutput);
+    const byBytes = BigInt(signedBytes(tx, key)) * r.minFeePerByte, need = byBytes > r.minFeeTx ? byBytes : r.minFeeTx;
+    if (coinsIn(utxos, tx) - tx.outputs.reduce((s, o) => s + o.value, 0n) >= need) return signTx(tx, key);
+    ask = need;
+  }
+  throw new Error("FEE_UNSETTLED");
+}
+
+// A transaction carrying `app`, paying `fee` from the key's coins, the rest back to the key.
+// With `r`, the rules the next block is under: from the height they change, the fee is at least
+// what the node asks, and no output is smaller than the rules allow.
+export function buildAppTx(utxos: Utxo[], key: AnyKey, app: AppPayload, fee: bigint, r?: Rules | null): Tx {
   const sorted = [...utxos].sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0));
-  const picked: Utxo[] = []; let total = 0n;
-  // take coins until there's change worth sending back, or all of them
-  for (const u of sorted) { if (total >= fee + MIN_SEND) break; picked.push(u); total += u.value; }
-  if (total < fee) throw new Error("NOT_ENOUGH_CSD");
-  // Change comes back as up to four coins rather than one. The node only spends coins that are
-  // already in a block, so with a single coin, writing twice before the next block would fail;
-  // with a few, the next entries and resonances have a coin ready.
-  const change = total - fee, parts = change >= SPLIT_MIN * 2n ? BigInt(Math.min(4, Number(change / SPLIT_MIN))) : change > 0n ? 1n : 0n;
-  const outputs: TxOut[] = [];
-  for (let k = 0n; k < parts; k++) outputs.push({ value: k === 0n ? change - (change / parts) * (parts - 1n) : change / parts, addr20: key.addr20 });
-  // exactly enough: a transaction needs an output, so an empty one comes back (the network takes it),
-  // rather than the last of someone's coins being stuck
-  if (!outputs.length) outputs.push({ value: 0n, addr20: key.addr20 });
-  const unsigned: Tx = { version: 1, inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, scriptSig: new Uint8Array(0) })), outputs, locktime: 0, app };
-  return signTx(unsigned, key);
+  return finish(utxos, key, fee, r, (fee, minOutput) => {
+    const picked: Utxo[] = []; let total = 0n;
+    // take coins until there's change worth sending back, or all of them
+    for (const u of sorted) { if (total >= fee + MIN_SEND) break; picked.push(u); total += u.value; }
+    if (total < fee) throw new Error("NOT_ENOUGH_CSD");
+    // Change comes back as up to four coins rather than one. The node only spends coins that are
+    // already in a block, so with a single coin, writing twice before the next block would fail;
+    // with a few, the next entries and resonances have a coin ready.
+    const change = total - fee, parts = change >= SPLIT_MIN * 2n ? BigInt(Math.min(4, Number(change / SPLIT_MIN))) : change > 0n ? 1n : 0n;
+    const outputs: TxOut[] = [];
+    for (let k = 0n; k < parts; k++) outputs.push({ value: k === 0n ? change - (change / parts) * (parts - 1n) : change / parts, addr20: key.addr20 });
+    if (minOutput > 0n) {
+      // The new rules: a transaction has an output, and none under the smallest coin. So the
+      // last of someone's coins cannot all go to the fee: the smallest coin has to come back.
+      if (change < minOutput) throw new Error("NOT_ENOUGH_CSD");
+    } else if (!outputs.length) {
+      // exactly enough: a transaction needs an output, so an empty one comes back (the network takes it),
+      // rather than the last of someone's coins being stuck
+      outputs.push({ value: 0n, addr20: key.addr20 });
+    }
+    return { version: 1, inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, scriptSig: new Uint8Array(0) })), outputs, locktime: 0, app };
+  });
 }
 
 export const SEND_FEE = 100_000n;      // 0.001 CSD; the node asks only for a feerate above zero
 export const MIN_SEND = 1_000_000n;    // 0.01 CSD, well clear of any dust rule
 
 // Sends CSD out of the writing key. `amount` "all" empties every coin into one output, less the fee.
-export function buildSendTx(utxos: Utxo[], key: AnyKey, to: Hex, amount: bigint | "all", fee = SEND_FEE): Tx {
+export function buildSendTx(utxos: Utxo[], key: AnyKey, to: Hex, amount: bigint | "all", fee = SEND_FEE, r?: Rules | null): Tx {
   if (!/^0x[0-9a-f]{40}$/i.test(to)) throw new Error("BAD_ADDRESS");
   const dest = to.toLowerCase() as Hex;
   if (dest === key.addr20.toLowerCase()) throw new Error("SEND_TO_SELF");
   const sorted = [...utxos].sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0)).slice(0, 500);
-  let picked: Utxo[], total = 0n, value: bigint;
-  if (amount === "all") {
-    picked = sorted; total = sorted.reduce((s, u) => s + u.value, 0n); value = total - fee;
-  } else {
-    picked = []; value = amount;
-    for (const u of sorted) { if (total >= amount + fee) break; picked.push(u); total += u.value; }
-    if (total < amount + fee) throw new Error("NOT_ENOUGH_CSD");
-  }
-  if (value < MIN_SEND) throw new Error("SEND_TOO_SMALL");
-  const change = total - fee - value;
-  const outputs: TxOut[] = [{ value, addr20: dest }];
-  if (change > 0n) outputs.push({ value: change, addr20: key.addr20 });
-  const unsigned: Tx = { version: 1, inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, scriptSig: new Uint8Array(0) })), outputs, locktime: 0, app: { kind: "none" } };
-  return signTx(unsigned, key);
+  return finish(utxos, key, fee, r, (fee, minOutput) => {
+    let picked: Utxo[], total = 0n, value: bigint;
+    if (amount === "all") {
+      picked = sorted; total = sorted.reduce((s, u) => s + u.value, 0n); value = total - fee;
+    } else {
+      picked = []; value = amount;
+      for (const u of sorted) { if (total >= amount + fee) break; picked.push(u); total += u.value; }
+      if (total < amount + fee) throw new Error("NOT_ENOUGH_CSD");
+    }
+    if (value < MIN_SEND) throw new Error("SEND_TOO_SMALL");
+    const change = total - fee - value;
+    const outputs: TxOut[] = [{ value, addr20: dest }];
+    // (change under the smallest coin the new rules allow goes to the fee)
+    if (change > 0n && change >= minOutput) outputs.push({ value: change, addr20: key.addr20 });
+    return { version: 1, inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, scriptSig: new Uint8Array(0) })), outputs, locktime: 0, app: { kind: "none" } };
+  });
 }
 
 // One payment to each of several addresses, in one transaction
 // (with `app`, the same transaction also carries a record, and its fee is then the record's)
-export function buildSplitTx(utxos: Utxo[], key: AnyKey, pays: { to: Hex; value: bigint }[], fee = SEND_FEE, app: AppPayload = { kind: "none" }): Tx {
+export function buildSplitTx(utxos: Utxo[], key: AnyKey, pays: { to: Hex; value: bigint }[], fee = SEND_FEE, app: AppPayload = { kind: "none" }, r?: Rules | null): Tx {
   for (const p of pays) {
     if (!/^0x[0-9a-f]{40}$/i.test(p.to)) throw new Error("BAD_ADDRESS");
     if (p.value < MIN_SEND) throw new Error("SEND_TOO_SMALL");
   }
-  const need = pays.reduce((s, p) => s + p.value, 0n) + fee;
   const sorted = [...utxos].sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0)).slice(0, 500);
-  const picked: Utxo[] = []; let total = 0n;
-  for (const u of sorted) { if (total >= need) break; picked.push(u); total += u.value; }
-  if (total < need) throw new Error("NOT_ENOUGH_CSD");
-  const outputs: TxOut[] = pays.map(p => ({ value: p.value, addr20: p.to.toLowerCase() as Hex }));
-  if (total > need) outputs.push({ value: total - need, addr20: key.addr20 });
-  const unsigned: Tx = { version: 1, inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, scriptSig: new Uint8Array(0) })), outputs, locktime: 0, app };
-  return signTx(unsigned, key);
+  return finish(utxos, key, fee, r, (fee, minOutput) => {
+    const need = pays.reduce((s, p) => s + p.value, 0n) + fee;
+    const picked: Utxo[] = []; let total = 0n;
+    for (const u of sorted) { if (total >= need) break; picked.push(u); total += u.value; }
+    if (total < need) throw new Error("NOT_ENOUGH_CSD");
+    const outputs: TxOut[] = pays.map(p => ({ value: p.value, addr20: p.to.toLowerCase() as Hex }));
+    if (total > need && total - need >= minOutput) outputs.push({ value: total - need, addr20: key.addr20 });
+    return { version: 1, inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, scriptSig: new Uint8Array(0) })), outputs, locktime: 0, app };
+  });
 }
 
 // The node's /tx/submit JSON: serde's default shapes, byte arrays as number arrays

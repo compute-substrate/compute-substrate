@@ -2,7 +2,8 @@
 // (compute-substrate, branch pq: tests/pq_key_record_vectors.rs, tests/pq_rules.rs).
 import { readFileSync } from "node:fs";
 import { sha256 } from "@noble/hashes/sha2";
-import { bytesToHex, concat, deserializeTx, feeFloor, hexToBytes, isNewKey, keyCommitment, keyFromPrivate, newAddress, newKeyFromSeed,
+import { buildAppTx, buildSendTx, buildSplitTx, signedBytes, MIN_FEE_PER_BYTE, MIN_OUTPUT, SEND_FEE, type Rules, type Utxo,
+  bytesToHex, concat, deserializeTx, feeFloor, hexToBytes, isNewKey, keyCommitment, keyFromPrivate, newAddress, newKeyFromSeed,
   newSignature, newSignerOf, node, serializeTx, sighash, signerOf, signsFor, signTx, txid, MIN_FEE_TX, NEW_FORM_BYTES, NEW_SIG_BYTES, TX_CONTEXT, type Hex, type Tx } from "../src/core";
 
 let failures = 0;
@@ -69,6 +70,49 @@ const noFloorOfItsOwn = await says({ new_rules: true, min_fee: { per_tx: 10_000,
 ok(noFloorOfItsOwn?.minFeeTx === 10_000n, "a node that names no floor of its own is read by the rules'");
 const before = await says({ new_rules: false, min_fee: { propose: 25_000_000, attest: 5_000_000 }, node_min_fee: null });
 ok(before?.minFeeTx === 0n && before.newRules === false, "before the height neither applies");
+
+// ── the builders under the new rules ────────────────────────────────────────
+// Told a node's rules, a builder pays what the node asks for the transaction's size and makes no
+// output under the smallest coin. Without them, and before the height, it builds as it always has.
+const asked: Rules = { newRules: true, minFeeTx: MIN_FEE_TX, minFeePerByte: MIN_FEE_PER_BYTE, minOutput: MIN_OUTPUT };
+const utxo = (n: number, value: bigint): Utxo => ({ txid: ("0x" + n.toString(16).padStart(4, "0").repeat(16)) as Hex, vout: 0, value });
+const paid = (us: Utxo[], t: Tx) => t.inputs.reduce((s, i) => s + us.find(u => u.txid === i.txid)!.value, 0n) - t.outputs.reduce((s, o) => s + o.value, 0n);
+const note = { kind: "propose", domain: "csd.talk", payloadHash: new Uint8Array(32).fill(5), uri: "hello", expiresEpoch: 1_000_000n } as const;
+const dest = ("0x" + "77".repeat(20)) as Hex;
+const whole = [utxo(1, 100_000_000n)];
+
+const rec = buildAppTx(whole, bound, note, 0n, asked);
+ok(paid(whole, rec) === MIN_FEE_TX && rec.inputs[0].scriptSig.length === NEW_FORM_BYTES && rec.outputs.every(o => o.value >= MIN_OUTPUT) && signsFor(rec, bound.addr20, keyCommitment(bound.pub32)),
+  "a record that asks for no more pays the 0.001 the node asks, signed by the key the address is bound to");
+ok(serializeTx(rec).length === signedBytes({ ...rec, inputs: rec.inputs.map(i => ({ ...i, scriptSig: new Uint8Array(0) })) }, bound), "its size was known before it was signed");
+ok(paid(whole, buildAppTx(whole, oldKey, note, 25_000_000n, asked)) === 25_000_000n, "a writer who offers more pays what they offered");
+ok(paid(whole, buildSplitTx(whole, oldKey, [{ to: dest, value: 30_000_000n }], 0n, note, asked)) === MIN_FEE_TX, "a record with a payment in it pays the same");
+const less: Rules = { ...asked, minFeeTx: 10_000n, minFeePerByte: 1n };
+ok(paid(whole, buildAppTx(whole, oldKey, note, 0n, less)) === 10_000n, "through a node that asks less, less");
+
+// over 10,000 bytes the fee follows the size, to the base unit, with either kind of key
+const many = Array.from({ length: 200 }, (_, i) => utxo(100 + i, 1_000_000n));
+const sweep = buildSendTx(many, oldKey, dest, "all", SEND_FEE, asked), sweepBytes = serializeTx(sweep).length;
+ok(sweepBytes > 10_000 && paid(many, sweep) === BigInt(sweepBytes) * MIN_FEE_PER_BYTE && feeFloor(sweep) === paid(many, sweep), `200 coins swept with an old key, ${sweepBytes} bytes: 10 base units a byte`);
+const sweepNew = buildSendTx(many, bound, dest, "all", SEND_FEE, asked), sweepNewBytes = serializeTx(sweepNew).length;
+ok(sweepNewBytes > 10_000 && sweepNewBytes < sweepBytes && sweepNew.inputs[199].scriptSig.length === 1 && paid(many, sweepNew) === BigInt(sweepNewBytes) * MIN_FEE_PER_BYTE,
+  `the same with a new key, ${sweepNewBytes} bytes: one signature, and cheaper than 200 old ones`);
+ok(paid(many, buildSendTx(many, oldKey, dest, "all")) === SEND_FEE, "without the rules a sweep pays the fee it was given, as before");
+
+// no output under the smallest coin
+const amount = 100_000_000n - SEND_FEE - 5_000n;
+const folded = buildSendTx(whole, oldKey, dest, amount, SEND_FEE, asked), kept = buildSendTx(whole, oldKey, dest, amount);
+ok(folded.outputs.length === 1 && paid(whole, folded) === SEND_FEE + 5_000n, "change under the smallest coin goes to the fee");
+ok(kept.outputs.length === 2 && kept.outputs[1].value === 5_000n, "and before the height it comes back, as it does today");
+const exact = [utxo(2, MIN_FEE_TX)], just = [utxo(3, MIN_FEE_TX + MIN_OUTPUT)];
+let refused = ""; try { buildAppTx(exact, oldKey, note, 0n, asked); } catch (e: any) { refused = e.message; }
+const today = buildAppTx(exact, oldKey, note, MIN_FEE_TX);
+ok(refused === "NOT_ENOUGH_CSD", "a transaction keeps an output, so the fee alone is not enough to write with");
+ok(today.outputs.length === 1 && today.outputs[0].value === 0n, "before the height an empty output comes back, as it does today");
+const least = buildAppTx(just, oldKey, note, 0n, asked);
+ok(least.outputs.length === 1 && least.outputs[0].value === MIN_OUTPUT && paid(just, least) === MIN_FEE_TX, "the least an address can write with is the fee and the smallest coin");
+const notYet: Rules = { ...asked, newRules: false };
+ok(paid(whole, buildSendTx(whole, oldKey, dest, 50_000_000n, 1n, notYet)) === 1n && buildAppTx(exact, oldKey, note, MIN_FEE_TX, notYet).outputs[0].value === 0n, "a node that says the new rules do not apply yet changes nothing");
 
 // ── transactions exchanged with the node ────────────────────────────────────
 // Two files are the same bytes here (test/fixtures) and in the node's tests on the branch pq
