@@ -194,9 +194,9 @@ fn store_bind_is_the_same_rule_consensus_already_enforces() {
 // ---------------------------------------------------------------------------------------------
 // The serve-time bind. This one needs a header that passes accept_header_universe_pow, so it uses
 // the REAL mainnet genesis block, embedded here so the test has no external file dependency and
-// self-verifies against params::GENESIS_HASH. (The repo-root genesis.bin dev fixture cannot be
-// used: its own header does not commit to its own body, as in upstream, and it is left
-// unchanged.)
+// self-verifies against params::GENESIS_HASH. (The repo-root genesis.bin is this same block
+// since December 2026, tests/genesis_file.rs; before that it was a fixture whose header did not
+// commit to its body.)
 // ---------------------------------------------------------------------------------------------
 
 const MAINNET_GENESIS_HEX: &str = concat!(

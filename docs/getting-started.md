@@ -54,11 +54,15 @@ sudo chmod 755 /var/lib/csd
 
 ## 3. Put the genesis file in place
 
-Copy your mainnet genesis file to:
+Copy the mainnet genesis file to:
 
 ~~~bash
 /etc/csd/genesis.bin
 ~~~
+
+It is the `genesis.bin` at the root of this repository. The node can also make it, since the
+first block is fixed: `csd genesis --out /etc/csd/genesis.bin` writes the same file. A node
+refuses any other.
 
 Verify it exists:
 
