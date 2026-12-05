@@ -23,7 +23,7 @@ use csd::params::{
     set_sig_workers_for_tests, COIN, MIN_FEE_ATTEST,
     COINBASE_MATURITY, MAX_BLOCK_INPUTS_PQ,
     HEADER_VERSION_PQ, KEY_RECORD_DOMAIN, KEY_RECORD_URI, MAX_BLOCK_BYTES, MIN_FEE_PROPOSE,
-    MIN_FEE_TX,
+    MIN_FEE_TX, SCRIPTSIG_NEW_BYTES,
 };
 use csd::state::app_state::{epoch_of, get_proposal, AppUndo};
 use csd::state::db::{
@@ -1176,5 +1176,170 @@ fn from_h_the_miners_coinbase_keeps_room_for_what_its_workers_add() -> Result<()
     let mut header = make_test_header(&net.db, net.tip, &txs, net.next)?;
     header.version = HEADER_VERSION_PQ;
     net.apply(Block { header, txs }).context("the block the workers finished")?;
+    Ok(())
+}
+
+// ── transactions exchanged with the kit ─────────────────────────────────────
+// The kit is the JavaScript library every site and Doorway sign with (kit/src/core.ts on main).
+// Two files are the same bytes in both places, tests/fixtures here and kit/test/fixtures there:
+// a transaction the kit signed, which this node has to take, and one this node's signer made,
+// which the kit's own check has to take. Each side tests both files.
+
+fn shared(name: &str) -> std::collections::HashMap<String, String> {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| l.split_once(' ').expect("name, a space, value"))
+        .map(|(k, v)| (k.to_string(), v.trim().to_string()))
+        .collect()
+}
+fn coin_text(c: &OutPoint) -> String {
+    format!("{}:{}", hex::encode(c.txid), c.vout)
+}
+fn tx_from_hex(h: &str) -> Result<Transaction> {
+    Ok(csd::codec::consensus_bincode().deserialize(&hex::decode(h)?)?)
+}
+
+/// Vector A of the key record file: the key from the 48 bytes 00 .. 2f.
+fn key_a() -> Slh {
+    slh_keypair_from_seed(&std::array::from_fn(|i| i as u8))
+}
+
+/// The kit's scene: a new address, the hash of vector A's key, holding two coins, at H.
+fn kit_scene() -> Result<(Net, OutPoint, OutPoint)> {
+    let n = hash160_new(&key_a().1);
+    let h = 6;
+    let mut net = Net::new(h, &[n, n])?;
+    net.mine_to(h)?;
+    let (c1, c2) = (net.coin(n), net.coin(n));
+    Ok((net, c1, c2))
+}
+
+/// The node's scene: B, an old address, bound before H to the key of 48 bytes of 01, with one
+/// coin left at H.
+fn node_scene() -> Result<(Net, Hash20, Slh, OutPoint)> {
+    let b = old_addr(B_SK);
+    let k1 = slh(1);
+    let h = 6;
+    let mut net = Net::new(h, &[b, b])?;
+    let c = net.coin(b);
+    net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK))], MIN_FEE_PROPOSE)?;
+    net.mine_to(h)?;
+    let c = net.coin(b);
+    Ok((net, b, k1, c))
+}
+
+// A signature made by the kit is accepted by the node. The kit signed this transaction with
+// vector A's key: two coins of the key's own new address, one signature and the single byte 2.
+#[test]
+fn a_transaction_the_kit_signed_is_taken_by_the_node() -> Result<()> {
+    let (mut net, c1, c2) = kit_scene()?;
+    let file = shared("pq_kit_tx.txt");
+    assert_eq!((coin_text(&c1), coin_text(&c2)), (file["coin1"].clone(), file["coin2"].clone()), "the coins the kit was given");
+    let tx = tx_from_hex(&file["tx"])?;
+    assert_eq!((tx.inputs[0].prevout, tx.inputs[1].prevout), (c1, c2));
+    assert_eq!(tx.inputs[0].script_sig.len(), SCRIPTSIG_NEW_BYTES);
+    assert_eq!(tx.inputs[1].script_sig, vec![2u8]);
+    assert_eq!(&tx.inputs[0].script_sig[1..33], &key_a().1[..], "signed by vector A's key");
+
+    // One changed bit of the kit's signature, and it is no signature.
+    let mut bent = tx.clone();
+    bent.inputs[0].script_sig[4000] ^= 1;
+    let err = validate_tx_for_mempool(&net.db, &bent).expect_err("a bent signature");
+    assert!(format!("{err:#}").contains("signature"), "{err:#}");
+
+    validate_tx_for_mempool(&net.db, &tx).context("the kit's transaction, waiting")?;
+    net.block(vec![tx], MIN_FEE_TX).context("the kit's transaction, in a block")?;
+    Ok(())
+}
+
+// The other direction: the transaction in the file was signed by this node's signer, a record
+// from an address bound to a new key. The kit's check takes it (kit/test/newform.test.mts); here
+// the node takes its own bytes, and names the record's author from the coin.
+#[test]
+fn the_transaction_the_kit_checks_is_one_the_node_takes() -> Result<()> {
+    let (mut net, b, k1, c) = node_scene()?;
+    let file = shared("pq_node_tx.txt");
+    assert_eq!(file["address"], hex::encode(b));
+    assert_eq!(file["commitment"], hex::encode(key_commitment(&k1.1)));
+    assert_eq!(file["coin"], coin_text(&c), "the coin the node's transaction spends");
+    let tx = tx_from_hex(&file["tx"])?;
+    assert_eq!(tx.inputs[0].prevout, c);
+    validate_tx_for_mempool(&net.db, &tx).context("the node's transaction, waiting")?;
+    let id = txid(&tx);
+    net.block(vec![tx], MIN_FEE_TX)?;
+    assert_eq!(get_proposal(&net.db, &id)?.context("the record")?.proposer, b, "the author is the coin's owner");
+    Ok(())
+}
+
+// Writes what the two files are made from. The kit's file is made by the kit from the two coins
+// printed here; the node's file is printed whole (its signature mixes in randomness, so every run
+// prints another valid one).
+//   cargo test --locked --features test-bypass --test pq_rules print_what_is_shared -- --ignored --nocapture
+#[test]
+#[ignore]
+fn print_what_is_shared_with_the_kit() -> Result<()> {
+    let (_net, c1, c2) = kit_scene()?;
+    println!("KIT coin1 {}", coin_text(&c1));
+    println!("KIT coin2 {}", coin_text(&c2));
+    let (_net, b, k1, c) = node_scene()?;
+    let tx = pay(c, MIN_FEE_TX, note("csd.talk", "signed by the node", FAR), |t| new_sig(t, &k1));
+    println!("NODE address {}", hex::encode(b));
+    println!("NODE commitment {}", hex::encode(key_commitment(&k1.1)));
+    println!("NODE coin {}", coin_text(&c));
+    println!("NODE tx {}", hex::encode(csd::codec::consensus_bincode().serialize(&tx)?));
+    Ok(())
+}
+
+// The node's own wallet (`csd wallet`), through the code its commands run: a key record made with
+// an old key before H, then from H a spend, a change of key and a spend again with the keys the
+// address is bound to, and a new address spent by the key it is the hash of. The node takes each.
+#[test]
+fn what_the_nodes_wallet_signs_the_node_takes() -> Result<()> {
+    use csd::cli::wallet::{key_record_tx, Signer};
+    let b = old_addr(B_SK);
+    let seed = |n: u8| [n; 48];
+    let as_key = |n: u8, addr: Option<Hash20>| match addr {
+        Some(a) => format!("{}@{}", hex::encode(seed(n)), hex::encode(a)),
+        None => hex::encode(seed(n)),
+    };
+    let own = Signer::parse(&as_key(3, None))?;
+    assert_eq!(own.addr(), hash160_new(&slh(3).1));
+    let h = 6;
+    let mut net = Net::new(h, &[b, b, b, b, own.addr()])?;
+
+    // Before H: B's old key binds B to the first new key, at today's fee.
+    let old = Signer::parse(&hex::encode(B_SK))?;
+    assert_eq!(old.addr(), b);
+    let c = net.coin(b);
+    net.block(vec![key_record_tx(&old, &seed(1), &[(c, COIN)], MIN_FEE_PROPOSE, FAR)?], MIN_FEE_PROPOSE)?;
+    assert_eq!(get_key(&net.db, &b)?, Some(key_commitment(&slh(1).1)));
+    net.mine_to(h)?;
+
+    // From H: B's two coins in one transaction, signed once by the key B is bound to.
+    let first = Signer::parse(&as_key(1, Some(b)))?;
+    let (c1, c2) = (net.coin(b), net.coin(b));
+    let mut two = tx_of(&[c1, c2], &[(b, 2 * COIN - MIN_FEE_TX)], AppPayload::None);
+    first.sign(&mut two)?;
+    let change = OutPoint { txid: txid(&two), vout: 0 };
+    validate_tx_for_mempool(&net.db, &two).context("the wallet's spend, waiting")?;
+    net.block(vec![two], MIN_FEE_TX)?;
+
+    // B changes its key with the key it has; the old key of the address can no longer.
+    let c = net.coin(b);
+    net.refused(vec![key_record_tx(&old, &seed(2), &[(c, COIN)], MIN_FEE_TX, FAR)?], MIN_FEE_TX, "B's old key from H", "its old key signs nothing");
+    net.block(vec![key_record_tx(&first, &seed(2), &[(c, COIN)], MIN_FEE_TX, FAR)?], MIN_FEE_TX)?;
+    assert_eq!(get_key(&net.db, &b)?, Some(key_commitment(&slh(2).1)));
+    let second = Signer::parse(&as_key(2, Some(b)))?;
+    let mut spend = tx_of(&[change], &[([0x77; 20], 2 * COIN - 2 * MIN_FEE_TX)], AppPayload::None);
+    second.sign(&mut spend)?;
+    net.block(vec![spend], MIN_FEE_TX)?;
+
+    // A new address, spent by the key it is the hash of.
+    let c = net.coin(own.addr());
+    let mut from_new = tx_of(&[c], &[([0x77; 20], COIN - MIN_FEE_TX)], AppPayload::None);
+    own.sign(&mut from_new)?;
+    net.block(vec![from_new], MIN_FEE_TX)?;
     Ok(())
 }

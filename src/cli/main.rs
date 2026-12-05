@@ -282,16 +282,63 @@ pub enum WalletCmd {
     /// Generate a new private key, pubkey, and addr20
     New,
 
-    /// Recover pubkey and addr20 from a private key
+    /// Generate a key of the new kind (SLH-DSA-SHA2-128s), with its commitment and own address.
+    /// The network takes its signatures from the height the rules change
+    NewKey,
+
+    /// Bind an address to a new key: publish the key record that commits to it. Sign with the
+    /// key the address has now. An address's first record counts; before the rules change no
+    /// later one does
+    KeyRecord {
+        /// The key the address has now: its old key (32 bytes hex), or the new key it is
+        /// already bound to, as <48 bytes hex>@<addr20>
+        #[arg(long)]
+        privkey: String,
+
+        /// The new key to bind the address to: the 48 bytes hex that `wallet new-key` printed
+        #[arg(long)]
+        newkey: String,
+
+        /// Input triple: <txid>:<vout>:<value>
+        #[arg(long, action = ArgAction::Append)]
+        input: Vec<String>,
+
+        /// Auto-pick one local input from the wallet
+        #[arg(long)]
+        auto_input: bool,
+
+        /// Minimum value when using --auto-input
+        #[arg(long, default_value_t = 0)]
+        min_input: u64,
+
+        /// Database directory for --auto-input
+        #[arg(long, default_value = "cs.db")]
+        datadir: String,
+
+        /// Fee in native units: a record's fee, 25000000 until the rules change
+        #[arg(long)]
+        fee: u64,
+
+        /// Expiry epoch of the record. It has no effect on the key; it has to fit 32 bits
+        #[arg(long, default_value_t = 10_000_000)]
+        expires_epoch: u64,
+
+        /// Node RPC base URL
+        #[arg(long, default_value = "http://127.0.0.1:8789")]
+        rpc_url: String,
+    },
+
+    /// Recover pubkey and addr20 from a private key of either kind
     Recover {
-        /// 32-byte private key hex
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, optionally @<addr20>)
         #[arg(long)]
         privkey: String,
     },
 
     /// Initialize wallet defaults with a private key
     Init {
-        /// 32-byte private key hex
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs
+        /// for an existing address bound to it)
         #[arg(long)]
         privkey: String,
 
@@ -355,7 +402,8 @@ pub enum WalletCmd {
 
     /// Build and sign a plain spend transaction
     Spend {
-        /// 32-byte private key hex
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs
+        /// for an existing address bound to it)
         #[arg(long)]
         privkey: String,
 
@@ -392,7 +440,8 @@ pub enum WalletCmd {
 
     /// Build and sign a proposal transaction without submitting it
     ProposeBuild {
-        /// 32-byte private key hex
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs
+        /// for an existing address bound to it)
         #[arg(long)]
         privkey: String,
 
@@ -439,7 +488,8 @@ pub enum WalletCmd {
 
     /// Build and sign an attestation transaction without submitting it
     AttestBuild {
-        /// 32-byte private key hex
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs
+        /// for an existing address bound to it)
         #[arg(long)]
         privkey: String,
 
@@ -482,7 +532,8 @@ pub enum WalletCmd {
 
     /// Build, sign, and submit a proposal transaction
     Propose {
-        /// 32-byte private key hex
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs
+        /// for an existing address bound to it)
         #[arg(long)]
         privkey: String,
 
@@ -533,7 +584,8 @@ pub enum WalletCmd {
 
     /// Build, sign, and submit an attestation transaction
     Attest {
-        /// 32-byte private key hex
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs
+        /// for an existing address bound to it)
         #[arg(long)]
         privkey: String,
 
@@ -1253,6 +1305,29 @@ Commands::Wallet { w } => {
 
     match w {
         WalletCmd::New => wallet_new()?,
+
+        WalletCmd::NewKey => wallet_new_key()?,
+
+        WalletCmd::KeyRecord {
+            privkey,
+            newkey,
+            mut input,
+            auto_input,
+            min_input,
+            datadir,
+            fee,
+            expires_epoch,
+            rpc_url,
+        } => {
+            if auto_input {
+                if !input.is_empty() {
+                    anyhow::bail!("--auto-input cannot be combined with --input");
+                }
+                let picked = wallet_pick_input(&datadir, &privkey, min_input, false)?;
+                input.push(picked);
+            }
+            wallet_key_record_submit(&rpc_url, &privkey, &newkey, input, fee, expires_epoch)?
+        }
 
         WalletCmd::Init {
             privkey,

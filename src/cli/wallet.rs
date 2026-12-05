@@ -7,11 +7,20 @@ use serde_json::json;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
-use crate::crypto::{hash160, sha256d, sighash};
+use crate::crypto::{
+    hash160, hash160_new, key_commitment, sha256d, sighash, sign_slh_digest, slh_keypair_from_seed,
+    verify_slh_digest,
+};
+use crate::params::{
+    KEY_RECORD_DOMAIN, KEY_RECORD_URI, MIN_OUTPUT_VALUE, SCRIPTSIG_NEW_TAG, SCRIPTSIG_SAME_TAG,
+    SLH_PUB_BYTES,
+};
 use crate::state::db::Stores;
 use crate::types::{AppPayload, Hash32, OutPoint, Transaction, TxIn, TxOut};
 
-const DUST_LIMIT: u64 = 546; // bitcoin-ish
+/// The least the wallet puts into an output: what a new output must hold from the height the
+/// rules change. Change smaller than this goes to the fee, before that height as well.
+const DUST_LIMIT: u64 = MIN_OUTPUT_VALUE;
 const TX_SUBMIT_PATH: &str = "/tx/submit";
 
 fn c() -> crate::codec::ConsensusBincode {
@@ -109,6 +118,94 @@ fn pub_from_sk(sk: &SecretKey) -> ([u8; 33], [u8; 20]) {
     let pk33 = pk.serialize();
     let addr20 = hash160(&pk33);
     (pk33, addr20)
+}
+
+/// A key the wallet signs with, and the address it signs for. `--privkey` takes either kind:
+///
+///   64 hex characters             an old key. Its address is the hash of its public key.
+///   96 hex characters             a new key, given as the 48 bytes it is made from
+///                                 (`wallet new-key`). It signs for its own new address.
+///   96 hex characters@<addr20>    a new key signing for an existing address: one whose key
+///                                 record commits to this key (`wallet key-record`).
+///
+/// A new key signs in the new form, which the network takes from the height the rules change.
+pub enum Signer {
+    Old { sk: SecretKey, pub33: [u8; 33], addr: [u8; 20] },
+    New { sk64: Box<[u8; 64]>, pub32: [u8; SLH_PUB_BYTES], addr: [u8; 20] },
+}
+
+/// The 48 bytes a new key is made from, as hex.
+fn new_key_seed(seed_hex: &str) -> Result<[u8; 48]> {
+    let b = parse_hex_bytes(seed_hex)?;
+    b.try_into().map_err(|_| anyhow::anyhow!("a new key is 48 bytes hex (96 characters)"))
+}
+
+impl Signer {
+    pub fn parse(key: &str) -> Result<Signer> {
+        let (key, for_addr) = match key.split_once('@') {
+            Some((k, a)) => (k, Some(parse_addr20(a)?)),
+            None => (key, None),
+        };
+        match parse_hex_bytes(key)?.len() {
+            32 if for_addr.is_none() => {
+                let sk = sk_from_hex(key)?;
+                let (pub33, addr) = pub_from_sk(&sk);
+                Ok(Signer::Old { sk, pub33, addr })
+            }
+            32 => bail!("an old key signs for its own address only: leave out the @<addr20>"),
+            48 => {
+                let (sk64, pub32) = slh_keypair_from_seed(&new_key_seed(key)?);
+                let addr = for_addr.unwrap_or_else(|| hash160_new(&pub32));
+                Ok(Signer::New { sk64: Box::new(sk64), pub32, addr })
+            }
+            _ => bail!("privkey must be 32 bytes hex (an old key) or 48 bytes hex (a new key)"),
+        }
+    }
+
+    /// The address this key signs for: whose coins it spends, and where change goes by default.
+    pub fn addr(&self) -> [u8; 20] {
+        match self {
+            Signer::Old { addr, .. } | Signer::New { addr, .. } => *addr,
+        }
+    }
+
+    /// Signs every input as this key's address. An old key repeats its 99 bytes on every input.
+    /// A new key signs once: the full form on the first input, the single byte 2 on the others.
+    pub fn sign(&self, tx: &mut Transaction) -> Result<()> {
+        match self {
+            Signer::Old { sk, pub33, .. } => sign_tx_all_inputs(tx, sk, pub33),
+            Signer::New { sk64, pub32, .. } => {
+                for i in tx.inputs.iter_mut() {
+                    i.script_sig.clear();
+                }
+                let digest = sighash(tx);
+                let sig = sign_slh_digest(&digest, sk64, true)?;
+                // Never hand out a signature this node itself would not take.
+                verify_slh_digest(&digest, &sig, pub32).context("the new signature does not verify")?;
+                let mut full = Vec::with_capacity(1 + pub32.len() + sig.len());
+                full.push(SCRIPTSIG_NEW_TAG);
+                full.extend_from_slice(pub32);
+                full.extend_from_slice(&sig);
+                for (n, i) in tx.inputs.iter_mut().enumerate() {
+                    i.script_sig = if n == 0 { std::mem::take(&mut full) } else { vec![SCRIPTSIG_SAME_TAG] };
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// What is left of the coins after the fee, for a record's one output. A transaction needs an
+/// output, and from the height the rules change an output holds at least `DUST_LIMIT`.
+fn change_after_fee(in_sum: u64, fee: u64) -> Result<u64> {
+    let change = in_sum.checked_sub(fee).ok_or_else(|| anyhow::anyhow!("fee exceeds input sum"))?;
+    if change < DUST_LIMIT {
+        bail!(
+            "the input leaves {change} after the fee: a transaction needs one output of at least \
+             {DUST_LIMIT}. Use a larger input."
+        );
+    }
+    Ok(change)
 }
 
 /// V1 signing model: sign the same tx digest, stamp same scriptsig into every input.
@@ -467,10 +564,145 @@ pub fn wallet_new() -> Result<()> {
 
 /// Print addr20/pubkey from privkey
 pub fn wallet_addr(privkey: &str) -> Result<()> {
-    let sk = sk_from_hex(privkey)?;
-    let (pk33, addr20) = pub_from_sk(&sk);
-    println!("pubkey:  0x{}", hex::encode(pk33));
-    println!("addr20:  0x{}", hex::encode(addr20));
+    match Signer::parse(privkey)? {
+        Signer::Old { pub33, addr, .. } => {
+            println!("pubkey:  0x{}", hex::encode(pub33));
+            println!("addr20:  0x{}", hex::encode(addr));
+        }
+        Signer::New { pub32, addr, .. } => {
+            println!("pubkey:     0x{}", hex::encode(pub32));
+            println!("commitment: 0x{}", hex::encode(key_commitment(&pub32)));
+            println!("addr20:     0x{}", hex::encode(addr));
+        }
+    }
+    Ok(())
+}
+
+/// A new key: 48 random bytes, and what follows from them.
+pub fn wallet_new_key() -> Result<()> {
+    use rand::RngCore;
+    let mut seed = [0u8; 48];
+    OsRng.fill_bytes(&mut seed);
+    let (_sk64, pub32) = slh_keypair_from_seed(&seed);
+    println!("newkey:     0x{}", hex::encode(seed));
+    println!("pubkey:     0x{}", hex::encode(pub32));
+    println!("commitment: 0x{}", hex::encode(key_commitment(&pub32)));
+    println!("addr20:     0x{}", hex::encode(hash160_new(&pub32)));
+    println!();
+    println!("newkey is the key itself: whoever has those 96 characters has the key. Keep them where");
+    println!("you keep a private key, in two places. addr20 is this key's own new address. To bind an");
+    println!("address you already have to this key instead, use `wallet key-record`.");
+    Ok(())
+}
+
+/// The key record that binds `signer`'s address to the key made from `new_seed`: a record in the
+/// topic csd.key whose payload hash commits to the key, signed with the key the address has now.
+/// Before the height the rules change an address's first record counts and no later one; from
+/// that height its key signs nothing else, and only that key can replace it.
+///
+/// Before anything is signed the new key is made twice from its 48 bytes and signs and verifies
+/// a test value: a record that commits to a key nobody can use locks the address at that height.
+pub fn key_record_tx(
+    signer: &Signer,
+    new_seed: &[u8; 48],
+    inputs: &[(OutPoint, u64)],
+    fee: u64,
+    expires_epoch: u64,
+) -> Result<Transaction> {
+    let (sk64, pub32) = slh_keypair_from_seed(new_seed);
+    let (sk64_again, pub32_again) = slh_keypair_from_seed(new_seed);
+    if sk64 != sk64_again || pub32 != pub32_again {
+        bail!("the new key came out differently the second time it was made: nothing was signed");
+    }
+    let probe = sha256d(b"csd wallet: a new key signs before its record is published");
+    let sig = sign_slh_digest(&probe, &sk64, true)?;
+    verify_slh_digest(&probe, &sig, &pub32).context("the new key does not verify its own signature")?;
+    if let Signer::New { pub32: current, .. } = signer {
+        if *current == pub32 {
+            bail!("this address already answers to that key");
+        }
+    }
+    if expires_epoch > u32::MAX as u64 {
+        bail!("a key record's expiry has to fit 32 bits");
+    }
+    if inputs.is_empty() {
+        bail!("need at least one input");
+    }
+
+    let in_sum = checked_sum_u64(inputs.iter().map(|(_, v)| *v))?;
+    let change = change_after_fee(in_sum, fee)?;
+    let mut tx = Transaction {
+        version: 1,
+        inputs: inputs.iter().map(|(op, _)| TxIn { prevout: *op, script_sig: vec![] }).collect(),
+        outputs: vec![TxOut { value: change, script_pubkey: signer.addr() }],
+        locktime: 0,
+        app: AppPayload::Propose {
+            domain: KEY_RECORD_DOMAIN.to_string(),
+            payload_hash: key_commitment(&pub32),
+            uri: KEY_RECORD_URI.to_string(),
+            expires_epoch,
+        },
+    };
+    signer.sign(&mut tx)?;
+    Ok(tx)
+}
+
+fn http_get_json(rpc_url: &str, path: &str) -> Result<serde_json::Value> {
+    let (host, port) = parse_http_url(rpc_url)?;
+    let mut stream = TcpStream::connect((host.as_str(), port)).with_context(|| format!("connect {host}:{port}"))?;
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes())?;
+    stream.flush()?;
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp)?;
+    if !http_status_ok(&resp) {
+        bail!("GET {path}: {}", resp.lines().next().unwrap_or(""));
+    }
+    Ok(serde_json::from_str(extract_http_body(&resp))?)
+}
+
+/// Whether the node at `rpc_url` already holds a key record for `addr`: its txid if so. `None`
+/// for an address with none; an error when the node cannot be asked (an older node has no such
+/// answer).
+fn key_record_on_node(rpc_url: &str, addr: &[u8; 20]) -> Result<Option<String>> {
+    let j = http_get_json(rpc_url, &format!("/key/{}", hex::encode(addr)))?;
+    Ok(j.get("key").filter(|k| !k.is_null()).map(|k| k["txid"].as_str().unwrap_or("").to_string()))
+}
+
+/// Build + sign + SUBMIT a key record (one-shot).
+pub fn wallet_key_record_submit(
+    rpc_url: &str,
+    privkey: &str,
+    newkey: &str,
+    inputs: Vec<String>,
+    fee: u64,
+    expires_epoch: u64,
+) -> Result<()> {
+    let signer = Signer::parse(privkey)?;
+    let new_seed = new_key_seed(newkey)?;
+    let ins = inputs.iter().map(|s| parse_input_triple(s.as_str())).collect::<Result<Vec<_>>>()?;
+
+    // Look first. With its old key an address makes its first key record and no other: before
+    // the rules change a second one is ignored and its fee is gone, and from then on the node
+    // refuses it. Only the key the address is bound to changes its record.
+    if matches!(signer, Signer::Old { .. }) {
+        match key_record_on_node(rpc_url, &signer.addr()) {
+            Ok(Some(txid)) => bail!(
+                "this address already has a key record ({txid}). Its old key cannot make another: \
+                 sign with the key that record commits to, as --privkey <newkey>@<addr20>."
+            ),
+            Ok(None) => {}
+            Err(e) => bail!(
+                "could not ask the node whether this address already has a key record ({e:#}). \
+                 Nothing was signed: a second record would cost its fee and change nothing."
+            ),
+        }
+    }
+
+    let tx = key_record_tx(&signer, &new_seed, &ins, fee, expires_epoch)?;
+    let submit = submit_tx(rpc_url, &tx).unwrap_or_else(|e| json!({ "http_ok": false, "error": e.to_string() }));
+    let receipt = mk_receipt(&tx, &ins, fee, Some(signer.addr()), Some(submit))?;
+    println!("{}", serde_json::to_string_pretty(&receipt)?);
     Ok(())
 }
 
@@ -483,11 +715,7 @@ pub fn wallet_input(
     smallest: bool,
 ) -> Result<()> {
     let addr20 = match (privkey, address) {
-        (Some(pk), None) => {
-            let sk = sk_from_hex(pk)?;
-            let (_pk33, a) = pub_from_sk(&sk);
-            a
-        }
+        (Some(pk), None) => Signer::parse(pk)?.addr(),
         (None, Some(a)) => parse_addr20(a)?,
         (Some(_), Some(_)) => bail!("provide either --privkey or --address, not both"),
         (None, None) => bail!("provide --privkey or --address"),
@@ -521,8 +749,7 @@ pub fn wallet_pick_input(
     min_value: u64,
     smallest: bool,
 ) -> Result<String> {
-    let sk = sk_from_hex(privkey)?;
-    let (_pk33, addr20) = pub_from_sk(&sk);
+    let addr20 = Signer::parse(privkey)?.addr();
     let (op, value) = pick_input_from_db(datadir, addr20, min_value, smallest)?;
     Ok(format!("0x{}:{}:{}", hex::encode(op.txid), op.vout, value))
 }
@@ -535,8 +762,8 @@ pub fn wallet_spend(
     fee: u64,
     change_addr20: Option<String>,
 ) -> Result<()> {
-    let sk = sk_from_hex(privkey)?;
-    let (pk33, self_addr) = pub_from_sk(&sk);
+    let signer = Signer::parse(privkey)?;
+    let self_addr = signer.addr();
 
     let ins = inputs
         .iter()
@@ -586,7 +813,7 @@ pub fn wallet_spend(
         (actual_fee, None)
     };
 
-    sign_tx_all_inputs(&mut tx, &sk, &pk33)?;
+    signer.sign(&mut tx)?;
 
     let receipt = mk_receipt(&tx, &ins, actual_fee, change20, None)?;
     println!("{}", serde_json::to_string_pretty(&receipt)?);
@@ -602,8 +829,8 @@ pub fn wallet_spend_submit(
     fee: u64,
     change_addr20: Option<String>,
 ) -> Result<()> {
-    let sk = sk_from_hex(privkey)?;
-    let (pk33, self_addr) = pub_from_sk(&sk);
+    let signer = Signer::parse(privkey)?;
+    let self_addr = signer.addr();
 
     let ins = inputs
         .iter()
@@ -654,7 +881,7 @@ pub fn wallet_spend_submit(
         (actual_fee, None)
     };
 
-    sign_tx_all_inputs(&mut tx, &sk, &pk33)?;
+    signer.sign(&mut tx)?;
 
     let submit = submit_tx(rpc_url, &tx)
         .unwrap_or_else(|e| json!({ "http_ok": false, "error": e.to_string() }));
@@ -685,8 +912,8 @@ pub fn wallet_propose(
     uri: String,
     expires_epoch: u64,
 ) -> Result<()> {
-    let sk = sk_from_hex(privkey)?;
-    let (pk33, self_addr) = pub_from_sk(&sk);
+    let signer = Signer::parse(privkey)?;
+    let self_addr = signer.addr();
 
     let ins = inputs
         .iter()
@@ -707,12 +934,7 @@ pub fn wallet_propose(
         self_addr
     };
 
-    let mut change_value = in_sum
-        .checked_sub(fee)
-        .ok_or_else(|| anyhow::anyhow!("underflow change_value"))?;
-    if change_value < DUST_LIMIT {
-        change_value = 0;
-    }
+    let change_value = change_after_fee(in_sum, fee)?;
 
     let mut tx = Transaction {
         version: 1,
@@ -740,7 +962,7 @@ pub fn wallet_propose(
         },
     };
 
-    sign_tx_all_inputs(&mut tx, &sk, &pk33)?;
+    signer.sign(&mut tx)?;
 
     let actual_fee = if change_value == 0 { in_sum } else { fee };
     let change_for_receipt = if change_value > 0 { Some(addr20) } else { None };
@@ -759,8 +981,8 @@ pub fn wallet_attest(
     score: u32,
     confidence: u32,
 ) -> Result<()> {
-    let sk = sk_from_hex(privkey)?;
-    let (pk33, self_addr) = pub_from_sk(&sk);
+    let signer = Signer::parse(privkey)?;
+    let self_addr = signer.addr();
 
     let ins = inputs
         .iter()
@@ -778,12 +1000,7 @@ pub fn wallet_attest(
         self_addr
     };
 
-    let mut change_value = in_sum
-        .checked_sub(fee)
-        .ok_or_else(|| anyhow::anyhow!("underflow change_value"))?;
-    if change_value < DUST_LIMIT {
-        change_value = 0;
-    }
+    let change_value = change_after_fee(in_sum, fee)?;
 
     let mut tx = Transaction {
         version: 1,
@@ -810,7 +1027,7 @@ pub fn wallet_attest(
         },
     };
 
-    sign_tx_all_inputs(&mut tx, &sk, &pk33)?;
+    signer.sign(&mut tx)?;
 
     let actual_fee = if change_value == 0 { in_sum } else { fee };
     let change_for_receipt = if change_value > 0 { Some(addr20) } else { None };
@@ -831,8 +1048,8 @@ pub fn wallet_propose_submit(
     uri: String,
     expires_epoch: u64,
 ) -> Result<()> {
-    let sk = sk_from_hex(privkey)?;
-    let (pk33, self_addr) = pub_from_sk(&sk);
+    let signer = Signer::parse(privkey)?;
+    let self_addr = signer.addr();
 
     let ins = inputs
         .iter()
@@ -853,12 +1070,7 @@ pub fn wallet_propose_submit(
     let ph = parse_hash32(&payload_hash)?;
     payload_hash_must_not_be_zero(&ph)?;
 
-    let mut change_value = in_sum
-        .checked_sub(fee)
-        .ok_or_else(|| anyhow::anyhow!("underflow change_value"))?;
-    if change_value < DUST_LIMIT {
-        change_value = 0;
-    }
+    let change_value = change_after_fee(in_sum, fee)?;
 
     let mut tx = Transaction {
         version: 1,
@@ -886,7 +1098,7 @@ pub fn wallet_propose_submit(
         },
     };
 
-    sign_tx_all_inputs(&mut tx, &sk, &pk33)?;
+    signer.sign(&mut tx)?;
 
     let submit = submit_tx(rpc_url, &tx)
         .unwrap_or_else(|e| json!({ "http_ok": false, "error": e.to_string() }));
@@ -909,8 +1121,8 @@ pub fn wallet_attest_submit(
     score: u32,
     confidence: u32,
 ) -> Result<()> {
-    let sk = sk_from_hex(privkey)?;
-    let (pk33, self_addr) = pub_from_sk(&sk);
+    let signer = Signer::parse(privkey)?;
+    let self_addr = signer.addr();
 
     let ins = inputs
         .iter()
@@ -928,12 +1140,7 @@ pub fn wallet_attest_submit(
         self_addr
     };
 
-    let mut change_value = in_sum
-        .checked_sub(fee)
-        .ok_or_else(|| anyhow::anyhow!("underflow change_value"))?;
-    if change_value < DUST_LIMIT {
-        change_value = 0;
-    }
+    let change_value = change_after_fee(in_sum, fee)?;
 
     let mut tx = Transaction {
         version: 1,
@@ -960,7 +1167,7 @@ pub fn wallet_attest_submit(
         },
     };
 
-    sign_tx_all_inputs(&mut tx, &sk, &pk33)?;
+    signer.sign(&mut tx)?;
 
     let submit = submit_tx(rpc_url, &tx)
         .unwrap_or_else(|e| json!({ "http_ok": false, "error": e.to_string() }));
@@ -976,4 +1183,92 @@ pub fn wallet_attest_submit(
 #[allow(dead_code)]
 fn payload_hash_from_bytes(bytes: &[u8]) -> Hash32 {
     sha256d(bytes)
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    const OLD_TEST_KEY: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+    /// The 48 bytes 00 .. 2f: vector A of the key record file (tests/pq_key_record_vectors.rs).
+    fn seed_a() -> String {
+        hex::encode((0u8..48).collect::<Vec<u8>>())
+    }
+
+    // `--privkey` takes an old key, a new key, or a new key and the existing address it signs for.
+    #[test]
+    fn a_key_of_either_kind_and_the_address_it_signs_for() {
+        let old = Signer::parse(OLD_TEST_KEY).unwrap();
+        assert!(matches!(old, Signer::Old { .. }));
+        assert_eq!(hex::encode(old.addr()), "751e76e8199196d454941c45d1b3a323f1433bd6");
+
+        let new = Signer::parse(&format!("0x{}", seed_a())).unwrap();
+        let Signer::New { pub32, .. } = &new else { panic!("a new key") };
+        assert_eq!(hex::encode(pub32), "202122232425262728292a2b2c2d2e2f990ce6298792b128846a8e4a3a68954c");
+        assert_eq!(hex::encode(new.addr()), "03fc4f4d486941c2f49ad355e968e44df4f3083e", "its own new address");
+
+        let bound = Signer::parse(&format!("{}@0x751e76e8199196d454941c45d1b3a323f1433bd6", seed_a())).unwrap();
+        assert_eq!(bound.addr(), old.addr(), "the existing address it is told");
+
+        assert!(Signer::parse(&format!("{OLD_TEST_KEY}@751e76e8199196d454941c45d1b3a323f1433bd6")).is_err());
+        assert!(Signer::parse(&seed_a()[..94]).is_err(), "47 bytes are no key");
+        assert!(Signer::parse(&format!("{}@1234", seed_a())).is_err(), "nor is that an address");
+    }
+
+    // The wallet's key record for the old test key and vector A is, byte for byte, the whole
+    // binding transaction of the frozen vectors: 279 bytes, the same txid.
+    #[test]
+    fn the_wallets_key_record_is_the_one_in_the_vectors() {
+        let signer = Signer::parse(OLD_TEST_KEY).unwrap();
+        let seed: [u8; 48] = std::array::from_fn(|i| i as u8);
+        let coin = (OutPoint { txid: [0x11; 32], vout: 0 }, 100_000_000u64);
+        let tx = key_record_tx(&signer, &seed, &[coin], 25_000_000, 10_000_000).unwrap();
+        let bytes = c().serialize(&tx).unwrap();
+        assert_eq!(bytes.len(), 279);
+        assert_eq!(
+            hex::encode(crate::crypto::txid(&tx)),
+            "ecc7849813477114d2510cbd90163947bb6c1c5990571874fd0e2e8064bf430c"
+        );
+        assert_eq!(
+            hex::encode(&tx.inputs[0].script_sig),
+            "40278d0bb62a4361edb7ca8b02e5de07dfc7c43489bba6cab8a8a2c1cbf244ecf51ed17a9a895f803b564c1cd3b0e54d91a59e19a72b62fa2cbd9680ffbdeb3dcc210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        );
+        assert_eq!(crate::state::keys::key_record_commitment(&tx), Some(key_commitment(&slh_keypair_from_seed(&seed).1)));
+    }
+
+    // What the wallet will not sign: a record whose output would be under the floor, an expiry
+    // that makes it no key record, and a "change" to the key the address already answers to.
+    #[test]
+    fn a_key_record_the_wallet_refuses_to_make() {
+        let signer = Signer::parse(OLD_TEST_KEY).unwrap();
+        let seed: [u8; 48] = std::array::from_fn(|i| i as u8);
+        let coin = |v: u64| (OutPoint { txid: [0x11; 32], vout: 0 }, v);
+        assert!(key_record_tx(&signer, &seed, &[coin(25_000_000 + DUST_LIMIT - 1)], 25_000_000, 10_000_000).is_err());
+        assert!(key_record_tx(&signer, &seed, &[coin(25_000_000 + DUST_LIMIT)], 25_000_000, 10_000_000).is_ok());
+        assert!(key_record_tx(&signer, &seed, &[coin(100_000_000)], 25_000_000, u32::MAX as u64 + 1).is_err());
+        assert!(key_record_tx(&signer, &seed, &[], 25_000_000, 10_000_000).is_err());
+        let already = Signer::parse(&format!("{}@751e76e8199196d454941c45d1b3a323f1433bd6", seed_a())).unwrap();
+        assert!(key_record_tx(&already, &seed, &[coin(100_000_000)], 100_000, 10_000_000).is_err());
+    }
+
+    // A new key signs once for all its coins: the full form, then the single byte 2.
+    #[test]
+    fn a_new_key_signs_once_for_every_coin() {
+        let signer = Signer::parse(&seed_a()).unwrap();
+        let input = |n: u8| TxIn { prevout: OutPoint { txid: [n; 32], vout: 0 }, script_sig: vec![9, 9] };
+        let mut tx = Transaction {
+            version: 1,
+            inputs: vec![input(1), input(2), input(3)],
+            outputs: vec![TxOut { value: 1_000_000, script_pubkey: [0x77; 20] }],
+            locktime: 0,
+            app: AppPayload::None,
+        };
+        signer.sign(&mut tx).unwrap();
+        assert_eq!(tx.inputs[0].script_sig.len(), crate::params::SCRIPTSIG_NEW_BYTES);
+        assert_eq!(tx.inputs[1].script_sig, vec![2u8]);
+        assert_eq!(tx.inputs[2].script_sig, vec![2u8]);
+        let Signer::New { pub32, .. } = &signer else { panic!() };
+        let sig: [u8; crate::params::SLH_SIG_BYTES] = tx.inputs[0].script_sig[33..].try_into().unwrap();
+        verify_slh_digest(&sighash(&tx), &sig, pub32).unwrap();
+    }
 }
