@@ -453,6 +453,60 @@ mod tests {
         let r = index::parse_record(&t).unwrap();
         assert_eq!(r.burned, 75_000_000);
         assert!(r.uri.starts_with("ipfs://"));
+        assert_eq!(r.signer.as_deref().map(str::len), Some(40), "the old form names its key");
+    }
+
+    // A record, with a first input whose signature area is `script`
+    fn record_tx(script: &[u8], domain: &[u8], uri: &[u8]) -> Vec<u8> {
+        let mut t = Vec::new();
+        t.extend(1u32.to_le_bytes());
+        t.extend(2u64.to_le_bytes());
+        t.extend([7u8; 36]); t.extend((script.len() as u64).to_le_bytes()); t.extend(script);
+        t.extend([8u8; 36]); t.extend(1u64.to_le_bytes()); t.push(2); // a later coin of the same address
+        t.extend(1u64.to_le_bytes());
+        t.extend(10_000u64.to_le_bytes()); t.extend([9u8; 20]);
+        t.extend(0u32.to_le_bytes());
+        t.extend(1u32.to_le_bytes());
+        t.extend((domain.len() as u64).to_le_bytes()); t.extend(domain);
+        t.extend([0u8; 32]);
+        t.extend((uri.len() as u64).to_le_bytes()); t.extend(uri);
+        t.extend(5u64.to_le_bytes());
+        t
+    }
+
+    // From the height the network's rules change, a record may be signed with a new key: 7,889
+    // bytes that name no address. Its writer is who the node says, the owner of the coin it
+    // spends. A node from before that is read by the old form's key, as it always was.
+    #[test]
+    fn a_record_signed_with_a_new_key_has_the_writer_the_node_names() {
+        let mut new_form = vec![1u8]; new_form.extend([0x21u8; 32]); new_form.extend([0x5au8; 7856]);
+        let uri = br#"{"v":1,"t":"nprofile","name":"alice","p":{"contenthash":"ipfs://bafybeih4sszbxx3lao542tqhzwa37uk2clof5vxddvtbpqqp5nyaidsh24"}}"#;
+        let tx = record_tx(&new_form, b"cairnx:v1", uri);
+        let r = index::parse_record(&tx).expect("a record whatever signed it");
+        assert!(r.signer.is_none() && r.uri.starts_with("{"));
+
+        let named = serde_json::json!({ "tx_raw": format!("0x{}", hex::encode(&tx)), "author": format!("0x{}", "AB".repeat(20)), "height": 200_001 });
+        let (author, r) = index::event_record(&named).expect("the node names its writer");
+        assert_eq!(author, "ab".repeat(20));
+        assert!(index::profile_site(&r.uri).is_some(), "and it is the name's profile");
+        // without the node's word a new-form record has no writer, and is left out
+        let unnamed = serde_json::json!({ "tx_raw": hex::encode(&tx), "author": null });
+        assert!(index::event_record(&unnamed).is_none());
+        let badly = serde_json::json!({ "tx_raw": hex::encode(&tx), "author": "0x1234" });
+        assert!(index::event_record(&badly).is_none(), "an author that is no address is no author");
+
+        // the old form: the node's word when it gives one, the key's address when it does not
+        let mut old_form = vec![64u8]; old_form.extend([1u8; 64]); old_form.push(33); old_form.push(2); old_form.extend([3u8; 32]);
+        let old_tx = record_tx(&old_form, b"cairnx:v1", uri);
+        let by_key = index::parse_record(&old_tx).unwrap().signer.unwrap();
+        let (a, _) = index::event_record(&serde_json::json!({ "tx_raw": hex::encode(&old_tx) })).unwrap();
+        assert_eq!(a, by_key, "a node from before it named writers");
+        let (a, _) = index::event_record(&serde_json::json!({ "tx_raw": hex::encode(&old_tx), "author": format!("0x{}", "cd".repeat(20)) })).unwrap();
+        assert_eq!(a, "cd".repeat(20), "the node's word comes first");
+
+        // keeping a site reads no writer at all: a keep signed with a new key counts
+        let keep = record_tx(&new_form, b"csd.keep", b"ipfs://bafybeih4sszbxx3lao542tqhzwa37uk2clof5vxddvtbpqqp5nyaidsh24");
+        assert!(index::parse_record(&keep).map(|r| index::keep_site(&r.uri).is_some()).unwrap_or(false));
     }
 
     #[test]

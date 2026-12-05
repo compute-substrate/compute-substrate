@@ -97,14 +97,30 @@ pub fn profile_site(uri: &str) -> Option<(String, Option<String>)> {
     Some((name, site))
 }
 
-// A transaction in the node's encoding: (the key that signed its first input, its record's uri).
-// The node this reads from has checked every signature itself.
-pub fn parse_tx(b: &[u8]) -> Option<(String, String)> {
-    parse_record(b).map(|r| (r.author, r.uri))
+// One entry of the node's /events answer: (who wrote the record, the record).
+//
+// The node says who wrote it: the owner of the coin the transaction's first input spends. That is
+// how the network names a writer from the height its rules change, whatever kind of key signed,
+// and the node this reads from has checked every signature itself. A node from before it said so
+// is read as it always was, by the key in the old form of signature; that form is the only one
+// such a node's blocks can carry.
+//
+// Until this read the node's answer, a record signed with a new key had no writer here and was
+// dropped: from the height, a name pointed at a new site by someone on a new key would not have
+// moved on any door.
+pub fn event_record(e: &serde_json::Value) -> Option<(String, Record)> {
+    let raw = e["tx_raw"].as_str().unwrap_or("").trim_start_matches("0x");
+    let r = parse_record(&hex::decode(raw).ok()?)?;
+    let said = e["author"].as_str()
+        .map(|a| a.trim_start_matches("0x").to_ascii_lowercase())
+        .filter(|a| a.len() == 40 && a.bytes().all(|b| b.is_ascii_hexdigit()));
+    let author = said.or_else(|| r.signer.clone())?;
+    Some((author, r))
 }
 
 pub struct Record {
-    pub author: String,
+    // the address of the key in the first input's signature, when that is the old form (99 bytes)
+    pub signer: Option<String>,
     pub uri: String,
     // CSD sent to the all-zero address, which nobody can spend
     pub burned: u64,
@@ -146,10 +162,11 @@ pub fn parse_record(b: &[u8]) -> Option<Record> {
     let ul = u64_(&mut o)? as usize;
     if ul > 512 { return None; }
     let uri = String::from_utf8(take(&mut o, ul)?.to_vec()).ok()?;
+    // (a record is a record whatever signed it: the new form's 7,889 bytes are read past above)
     let s = script0?;
-    if s.len() < 99 || s[0] != 64 || s[65] != 33 { return None; }
-    let author = hex::encode(ripemd::Ripemd160::digest(Sha256::digest(&s[66..99])));
-    Some(Record { author, uri, burned })
+    let signer = (s.len() == 99 && s[0] == 64 && s[65] == 33)
+        .then(|| hex::encode(ripemd::Ripemd160::digest(Sha256::digest(&s[66..99]))));
+    Some(Record { signer, uri, burned })
 }
 
 // Read the node's keep records from `index.keep_next` up to its tip
@@ -196,10 +213,8 @@ pub fn catch_up(node: &str, index: &mut Index) -> Result<(), String> {
             return Err(format!("the node can't list names' records: {}", j));
         }
         for e in j["events"].as_array().cloned().unwrap_or_default() {
-            let raw = e["tx_raw"].as_str().unwrap_or("").trim_start_matches("0x");
-            let Ok(bytes) = hex::decode(raw) else { continue };
-            let Some((author, uri)) = parse_tx(&bytes) else { continue };
-            if let Some((name, site)) = profile_site(&uri) {
+            let Some((author, r)) = event_record(&e) else { continue };
+            if let Some((name, site)) = profile_site(&r.uri) {
                 index.apply(&name, &author, site, e["height"].as_u64().unwrap_or(0));
             }
         }
