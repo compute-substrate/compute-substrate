@@ -27,7 +27,10 @@
 # `test-height` lets the environment name the height and changes nothing else; it cannot be built
 # for release.
 #
-# Usage:   OLD_BIN=/path/to/old/csd [NEW_BIN=target/debug/csd] [H=12] scripts/height.sh
+# Usage:   OLD_BIN=/path/to/old/csd [NEW_BIN=target/debug/csd] [H=12] [KEEP=1] scripts/height.sh
+# With KEEP=1 the network is left running when every check has passed, mining on, so that other
+# software can be tried against it after the height (a pool's payout tool, a wallet): it prints
+# where each node answers and the miner's keys, and stops when this script is interrupted.
 # The first block is the genesis.bin at the root of the repository. Debug builds mine slowly:
 # allow about half an hour in all.
 # Leaves its folder behind when a check fails, with each node's log in it.
@@ -181,3 +184,19 @@ bound 2 || fail "n2 lost the key record over a restart"
 ok "restarted, the second node is back at the tip (block $TIP) with the same key record"
 
 echo "all passed"
+
+if [[ "${KEEP:-}" == 1 ]]; then
+  cat <<EOT
+
+The network stays up, past the height $H, until you press Ctrl-C.
+  n1  http://$(rpc 1)   mines, asks 0.001 and 10 base units a byte (the default)
+  n2  http://$(rpc 2)   follows, takes whatever the rules allow
+  the miner's address   $ADDR
+    it is bound to a new key: spend from it with   --privkey ${NEW_KEY}@${ADDR}
+    its rewards wait 100 blocks; what can be spent now:   curl -s "http://$(rpc 1)/utxos/${ADDR#0x}?available=true"
+  an address with no key record signs with its old key as before; fund one from the miner's to try that.
+  the folder, with each node's log:   $RUN
+EOT
+  FAILED=1   # (keeps the folder when the script stops)
+  while kill -0 "${PID[n1]}" 2>/dev/null; do sleep 5; done
+fi

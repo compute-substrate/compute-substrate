@@ -1207,8 +1207,8 @@ fn shared(name: &str) -> std::collections::HashMap<String, String> {
         .map(|(k, v)| (k.to_string(), v.trim().to_string()))
         .collect()
 }
-// From H the rules ask little and a node asks more. The floor of the rules is the lowest there
-// is to choose, set once. The price of a transaction is each node's own: ten times that floor
+// From H the rules ask little and a node asks more. The floor of the rules is set low, once, so
+// that it never has to be lowered. The price of a transaction is each node's own: ten times that floor
 // unless its operator says otherwise. So a block may carry a transaction at the rules' floor; a
 // node at its default does not keep one, and says so before it checks a signature; a node told to
 // ask no more than the rules takes it and mines it; and before H a node has no floor of its own.
