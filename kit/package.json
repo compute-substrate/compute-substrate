@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "build": "node build.mjs && tsc -p tsconfig.json",
-    "test": "tsx test/kit.test.mts && tsx test/newform.test.mts && tsx test/anchors.test.mts && tsx test/author.test.mts && tsx test/browser.test.mts && tsx test/keep.test.mts && tsx test/live.test.mts"
+    "test": "tsx test/kit.test.mts && tsx test/newform.test.mts && tsx test/authors.test.mts && tsx test/anchors.test.mts && tsx test/author.test.mts && tsx test/browser.test.mts && tsx test/keep.test.mts && tsx test/live.test.mts"
   },
   "dependencies": {
     "@intervalplace/aon-sdk": "0.1.0",

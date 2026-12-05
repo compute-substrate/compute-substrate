@@ -9,7 +9,8 @@
 // A record only says that its writer kept that copy, at that time: the copy is checked against its
 // own address, so nobody can change it later, but whether it matches the page as it really was rests
 // on whoever kept it. Several people keeping the same page, independently, is what settles that.
-import { deserializeTx, signerOf, EPOCH_LEN, MIN_FEE_PROPOSE, sha256d, utf8, type AppPayload, type Hex } from "../../../kit/src/core";
+import { deserializeTx, EPOCH_LEN, MIN_FEE_PROPOSE, sha256d, utf8, type AppPayload, type Hex } from "../../../kit/src/core";
+import { authorsAt } from "./authors";
 
 export const PAGES = "csd.pages";
 export const PAGES_FROM = 150_800;
@@ -64,23 +65,26 @@ const caches = new Map<string, { next: number; all: (Copy & { hash: string })[] 
 export async function allCopies(node: string): Promise<(Copy & { hash: string })[]> {
   let c = caches.get(node);
   if (!c) caches.set(node, c = { next: PAGES_FROM, all: [] });
-  const tip = (await (await fetch(`${node}/tip`)).json()).height as number;
+  // who wrote each record (authors.ts); records are read as far as that can be judged
+  const who = await authorsAt(node);
+  const tip = Math.min((await (await fetch(`${node}/tip`)).json()).height as number, who.readTo);
   while (c.next <= tip) {
     const r = await fetch(`${node}/events/${PAGES}/${c.next}/2000`);
     if (!r.ok) break;
     const j = await r.json();
     for (const e of j.events ?? []) {
+      if (e.height > tip) continue;
       let tx; try { tx = deserializeTx(Uint8Array.from((String(e.tx_raw).replace(/^0x/, "").match(/../g) ?? []).map(h => parseInt(h, 16)))); } catch { continue; }
       if (tx.app.kind !== "propose" || tx.app.domain !== PAGES) continue;
       const sp = tx.app.uri.indexOf(" "), sp2 = tx.app.uri.indexOf(" ", sp + 1);
       const cid = tx.app.uri.slice(0, sp), url = sp2 < 0 ? tx.app.uri.slice(sp + 1) : tx.app.uri.slice(sp + 1, sp2), title = sp2 < 0 ? "" : tx.app.uri.slice(sp2 + 1);
-      const by = signerOf(tx);
+      const by = who.of(tx, { height: e.height, pos: e.pos ?? 0, author: e.author });
       if (sp < 0 || !CID_RE.test(cid) || !by) continue;
       const hash = Array.from(tx.app.payloadHash, b => b.toString(16).padStart(2, "0")).join("");
       c.all.push({ cid, url, title, by: by.toLowerCase() as Hex, height: e.height, hash });
     }
     if (typeof j.to !== "number" || j.to < c.next) break;
-    c.next = j.to + 1;
+    c.next = Math.min(j.to, tip) + 1;
   }
   return c.all;
 }
@@ -141,22 +145,24 @@ const talkCaches = new Map<string, { next: number; all: (Said & { hash: string }
 async function allTalk(node: string): Promise<(Said & { hash: string })[]> {
   let c = talkCaches.get(node);
   if (!c) talkCaches.set(node, c = { next: TALK_FROM, all: [] });
-  const tip = (await (await fetch(`${node}/tip`)).json()).height as number;
+  const who = await authorsAt(node);
+  const tip = Math.min((await (await fetch(`${node}/tip`)).json()).height as number, who.readTo);
   while (c.next <= tip) {
     const r = await fetch(`${node}/events/${TALK}/${c.next}/2000`);
     if (!r.ok) break;
     const j = await r.json();
     for (const e of j.events ?? []) {
+      if (e.height > tip) continue;
       let tx; try { tx = deserializeTx(Uint8Array.from((String(e.tx_raw).replace(/^0x/, "").match(/../g) ?? []).map(h => parseInt(h, 16)))); } catch { continue; }
       if (tx.app.kind !== "propose" || tx.app.domain !== TALK) continue;
       const m = /^(\S+) (\S+) ([\s\S]+)$/.exec(tx.app.uri);
-      const by = signerOf(tx);
+      const by = who.of(tx, { height: e.height, pos: e.pos ?? 0, author: e.author });
       if (!m || !CID_RE.test(m[1]) || !by) continue;
       const hash = Array.from(tx.app.payloadHash, b => b.toString(16).padStart(2, "0")).join("");
       c.all.push({ id: String(e.txid ?? `${e.height}:${e.pos}`), copy: m[1], claim: m[2] === "-" ? "" : m[2], text: m[3], by: by.toLowerCase() as Hex, height: e.height, pos: e.pos ?? 0, hash });
     }
     if (typeof j.to !== "number" || j.to < c.next) break;
-    c.next = j.to + 1;
+    c.next = Math.min(j.to, tip) + 1;
   }
   return c.all;
 }

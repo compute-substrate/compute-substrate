@@ -50,9 +50,10 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { hkdf } from "@noble/hashes/hkdf";
 import { sha256 } from "@noble/hashes/sha256";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
-import { keyFromPrivate, hexToBytes, bytesToHex, concat, utf8, sha256d, hash160, deserializeTx, signerOf, EPOCH_LEN, MIN_FEE_PROPOSE, MIN_SEND, buildAppTx, buildSplitTx, type Hex, type Utxo, type AppPayload, type CsdKey } from "../../../kit/src/core";
+import { keyFromPrivate, hexToBytes, bytesToHex, concat, utf8, sha256d, hash160, deserializeTx, EPOCH_LEN, MIN_FEE_PROPOSE, MIN_SEND, buildAppTx, buildSplitTx, type Hex, type Utxo, type AppPayload, type CsdKey } from "../../../kit/src/core";
 import { connect } from "../../../kit/src/index";
 import { live, liveDoors } from "../../../kit/src/live";
+import { authorsAt } from "./authors";
 
 export const LETTERBOX = "csd.letterbox";
 export const LETTERS = "csd.letters";
@@ -513,9 +514,12 @@ async function getJson(url: string, ms = 60_000): Promise<any> {
   return r.json();
 }
 
-// A topic's records from `from` to the tip, each checked: its transaction decodes, and its writer's
-// signature is good (so a node or door passing them on can leave records out, but can't forge one)
+// A topic's records from `from` to the tip, each checked: its transaction decodes, and its
+// signature is the one the network takes for its writer (so a node or door passing them on can
+// leave records out, but can't forge one). Who the writer is: authors.ts.
 export async function records(node: string, topic: string, from: number, tip: number): Promise<Rec[]> {
+  const who = await authorsAt(node);
+  if (who.readTo < tip) throw new Error("This node can't list records (it needs a newer version).");
   const out: Rec[] = [], froms: number[] = [];
   for (let f = from; f <= tip; f += 2000) froms.push(f);
   for (let i = 0; i < froms.length; i += 6) {
@@ -526,9 +530,11 @@ export async function records(node: string, topic: string, from: number, tip: nu
         try {
           const tx = deserializeTx(hexToBytes(String(e.tx_raw).replace(/^(0x)?/, "0x") as Hex));
           if (tx.app.kind !== "propose" || tx.app.domain !== topic) continue;
-          const who = signerOf(tx);
-          if (!who) continue;
-          out.push({ id: String(e.txid).toLowerCase(), proposer: low(who), uri: tx.app.uri, height: Number(e.height), pos: Number(e.pos ?? 0) });
+          const at = { height: Number(e.height), pos: Number(e.pos ?? 0), author: e.author };
+          if (at.height > who.readTo) continue;
+          const by = who.of(tx, at);
+          if (!by) continue;
+          out.push({ id: String(e.txid).toLowerCase(), proposer: low(by), uri: tx.app.uri, height: at.height, pos: at.pos });
         } catch {}
       }
     }
