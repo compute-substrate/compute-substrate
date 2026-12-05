@@ -18,7 +18,8 @@ use crate::params::{
 };
 use crate::chain::index::get_hidx;
 use crate::state::app_state::{
-    apply_app_tx_as, epoch_of, k_proposal, rollback_app_undo, AppUndo, Proposal,
+    apply_app_tx_as, apply_app_tx_in_block, epoch_of, k_proposal, rank_topics, rollback_app_undo,
+    AppUndo, Proposal, TouchedTopics,
 };
 use crate::state::keys::{apply_key_record, get_key, in_key_topic, key_record_commitment};
 use crate::state::db::{
@@ -130,6 +131,11 @@ pub fn coinbase_sig_root(cb: &Transaction) -> Option<Hash32> {
 /// own bytes, 256 at most in all. The coinbase is inside its own id, so the header fixes all of it,
 /// and through the root every signature in the block.
 fn validate_coinbase_scriptsig_pq(cb: &Transaction, height: u64, txs: &[Transaction]) -> Result<()> {
+    // From H every transaction's version is 1, the coinbase's included: the check for ordinary
+    // transactions never sees a coinbase.
+    if cb.version != TX_VERSION {
+        bail!("coinbase tx version must be {TX_VERSION}");
+    }
     let got = cb
         .inputs
         .first()
@@ -514,10 +520,24 @@ if pq_block {
         verify_sig_jobs(&sig_jobs, crate::params::sig_workers())?;
     }
 
+    // A topic's ranking is computed once, after the block's last record, from the scores as they
+    // then stand: the same bytes as ranking after every record, which is what `per_record` still
+    // does in the test that compares the two.
+    let per_record = crate::params::rank_per_record();
+    let mut touched = TouchedTopics::new();
+    let mut apply_payload = |tx: &Transaction, txh: &Hash32, fee: u64, author: &Hash20| {
+        let who = pq.then_some(*author);
+        if per_record {
+            apply_app_tx_as(db, tx, height, txh, fee, who)
+        } else {
+            apply_app_tx_in_block(db, tx, height, txh, fee, who, &mut touched)
+        }
+    };
+
     // Phase 1: proposals
     for (tx, txh, fee, author) in applied_txs.iter() {
         if app_phase(tx) == 0 {
-            let app_undos = apply_app_tx_as(db, tx, height, txh, *fee, pq.then_some(*author))?;
+            let app_undos = apply_payload(tx, txh, *fee, author)?;
             undo.app_undo.extend(app_undos);
         }
     }
@@ -525,7 +545,7 @@ if pq_block {
     // Phase 2: attestations
     for (tx, txh, fee, author) in applied_txs.iter() {
         if app_phase(tx) == 1 {
-            let app_undos = apply_app_tx_as(db, tx, height, txh, *fee, pq.then_some(*author))?;
+            let app_undos = apply_payload(tx, txh, *fee, author)?;
             undo.app_undo.extend(app_undos);
         }
     }
@@ -533,10 +553,12 @@ if pq_block {
     // Phase 3: AppPayload::None (normally no-op, but keep deterministic structure explicit)
     for (tx, txh, fee, author) in applied_txs.iter() {
         if app_phase(tx) == 2 {
-            let app_undos = apply_app_tx_as(db, tx, height, txh, *fee, pq.then_some(*author))?;
+            let app_undos = apply_payload(tx, txh, *fee, author)?;
             undo.app_undo.extend(app_undos);
         }
     }
+
+    undo.app_undo.extend(rank_topics(db, height, &touched)?);
 
     // Coinbase must equal reward(height) + fees.
     {
@@ -869,11 +891,34 @@ enum Verify<'a> {
 /// nothing: what the pool re-checks today is enough for today's rules.
 pub fn recheck_tx_for_next_block(db: &Stores, tx: &Transaction) -> Result<()> {
     let height = next_block_height(db)?;
-    if !pq_active(height) {
+    if pq_active(height) {
+        validate_tx_structure_noncoinbase(tx, height)?;
+        check_inputs_pq(db, tx, height, Verify::Skip)?;
+        return validate_app_sanity(tx, height);
+    }
+    // The next block is before H. While no height is set, only today's rules ever admitted a
+    // transaction and no block changes what they say of it: no second look, as before.
+    if crate::params::pq_activation_height() == u64::MAX {
         return Ok(());
     }
+    // A height is set, and the tip may have been at H - 1 or above and gone back below it in a
+    // reorganization. The pool can then hold what only the new rules admit: a new-form signature,
+    // or a record paying the new minimum. Left there it could not be mined, would hold its coins,
+    // and would shut out an old-form transaction of the same txid. So it is judged by the rules
+    // of the next block again: the forms, the fee a record owes, the record rules. An old-form
+    // signature that passed under the new rules is the same signature under the old ones.
     validate_tx_structure_noncoinbase(tx, height)?;
-    check_inputs_pq(db, tx, height, Verify::Skip)?;
+    let mut in_sum: u64 = 0;
+    for inp in &tx.inputs {
+        let coin = get_utxo(db, &inp.prevout)?.ok_or_else(|| anyhow::anyhow!("missing utxo"))?;
+        in_sum = in_sum.checked_add(coin.value).ok_or_else(|| anyhow::anyhow!("overflow"))?;
+    }
+    let mut out_sum: u64 = 0;
+    for out in &tx.outputs {
+        out_sum = out_sum.checked_add(out.value).ok_or_else(|| anyhow::anyhow!("overflow"))?;
+    }
+    let fee = in_sum.checked_sub(out_sum).ok_or_else(|| anyhow::anyhow!("outputs exceed inputs"))?;
+    enforce_app_fee_floor(tx, fee, height)?;
     validate_app_sanity(tx, height)
 }
 
@@ -957,6 +1002,7 @@ fn check_inputs_pq(
                         bail!("this address has a key record: its old key signs nothing for it");
                     }
                     let (sig64, pub33) = parse_scriptsig(sig)?;
+                    old_key_prefix_ok(&pub33)?;
                     if hash160(&pub33) != addr {
                         bail!("pubkey hash mismatch");
                     }
@@ -973,8 +1019,12 @@ fn check_inputs_pq(
             }
             Some(SigForm::Old) => {
                 // An old key repeats its 99 bytes on every input, as before. Any other form here,
-                // the single byte 2 included, fails the parse.
+                // the single byte 2 included, is refused.
+                if sig.len() != MAX_SCRIPTSIG_BYTES {
+                    bail!("a later input of an address that signed in the old form repeats its 99 bytes");
+                }
                 let (sig64, pub33) = parse_scriptsig(sig)?;
+                old_key_prefix_ok(&pub33)?;
                 if hash160(&pub33) != addr {
                     bail!("pubkey hash mismatch");
                 }
@@ -995,6 +1045,18 @@ fn check_inputs_pq(
     }
 
     Ok((in_sum, out_sum, fee, author))
+}
+
+/// From H the key of the old form begins with the byte 2 or 3, as every compressed curve key
+/// does. A new address is the hash of the byte 1 and a new public key, 33 bytes that hash to it
+/// exactly as an old key would; they are no old key. Until now only the curve library's parsing
+/// said so. Said here as a rule, it holds whatever library checks the signature, and whatever
+/// becomes of the curve.
+fn old_key_prefix_ok(pub33: &[u8; 33]) -> Result<()> {
+    if pub33[0] != 2 && pub33[0] != 3 {
+        bail!("the key of the old form begins with the byte 2 or 3");
+    }
+    Ok(())
 }
 
 fn enforce_app_fee_floor(tx: &Transaction, fee: u64, height: u64) -> Result<()> {

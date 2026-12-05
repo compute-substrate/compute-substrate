@@ -159,6 +159,30 @@ thread_local! {
     static SIG_WORKERS_FOR_TESTS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(any(test, feature = "test-bypass"))]
+thread_local! {
+    static RANK_PER_RECORD_FOR_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests only: make block validation on this thread rank a topic after every record, as the node
+/// did before it ranked once per block, so that the two can be compared byte for byte.
+#[cfg(any(test, feature = "test-bypass"))]
+pub fn set_rank_per_record_for_tests(on: bool) {
+    RANK_PER_RECORD_FOR_TESTS.with(|c| c.set(on));
+}
+
+/// Whether a block ranks a topic after every record. Always false outside tests.
+pub fn rank_per_record() -> bool {
+    #[cfg(any(test, feature = "test-bypass"))]
+    {
+        RANK_PER_RECORD_FOR_TESTS.with(|c| c.get())
+    }
+    #[cfg(not(any(test, feature = "test-bypass")))]
+    {
+        false
+    }
+}
+
 /// Tests only: how many threads check a block's signatures, for the calling thread.
 #[cfg(any(test, feature = "test-bypass"))]
 pub fn set_sig_workers_for_tests(n: Option<usize>) {

@@ -110,6 +110,18 @@ fn mine_log_event(event: &str, height: u64, hash: Option<&Hash32>, msg: &str) {
 }
 
 
+/// What the miner's workers add to a coinbase after the template is built: a zero byte and
+/// "worker:<n>" (the longest n a machine can count to has 20 digits), then a zero byte and an
+/// 8-byte counter each time a worker has used up its nonces.
+pub const COINBASE_WORKER_BYTES: usize = 1 + 7 + 20 + 1 + 8;
+
+/// How many bytes of its own the miner puts into a coinbase from H, so that with what its workers
+/// add the whole area stays inside the 256 bytes a block may carry. A longer host name or miner id
+/// is cut here and not found out when the block is refused.
+pub const MINER_MEMO_BYTES_PQ: usize = crate::params::MAX_COINBASE_SCRIPTSIG_BYTES_PQ
+    - crate::params::COINBASE_FIXED_BYTES_PQ
+    - COINBASE_WORKER_BYTES;
+
 /// The coinbase from H: its signature area is the height, the version byte, the root of the
 /// signature tree over the block's other transactions, then the miner's own bytes.
 pub fn coinbase_pq(
@@ -335,10 +347,22 @@ fn build_template_with_byte_cap(
     // (feerate_ppm, txid, tx, fee, tx_bytes)
     let mut candidates: Vec<(u64, Hash32, Transaction, u64, u64)> = Vec::new();
 
+    // Every transaction in the pool had its signatures checked when it came in. From H what a
+    // block can change since then is looked up again without them (the key an address has now,
+    // the forms, the fee, a reward's wait): a signature that was good is still good, and at 8 KB
+    // each, checking them again for every template would cost the miner seconds. Before H the
+    // template checks as it always has.
+    let from_h = crate::params::pq_active(height);
     for tx in sampled {
         let id = txid(&tx);
 
-        if validate_tx_for_mempool(db, &tx).is_err() {
+        let admissible = if from_h {
+            crate::state::utxo::recheck_tx_for_next_block(db, &tx)
+                .and_then(|_| crate::state::utxo::validate_app_state_mempool(db, &tx))
+        } else {
+            validate_tx_for_mempool(db, &tx)
+        };
+        if admissible.is_err() {
             continue;
         }
 
@@ -386,8 +410,9 @@ let entropy = miner_entropy();
     let pq = crate::params::pq_active(height);
     let mut rekeyed: HashSet<Hash20> = HashSet::new();
     let mut inputs_in_template: usize = 0;
+    let entropy_pq = &entropy[..entropy.len().min(MINER_MEMO_BYTES_PQ)];
 let cb_placeholder = if pq {
-    coinbase_pq(miner_h160, reward, height, &[0u8; 32], Some(&entropy))
+    coinbase_pq(miner_h160, reward, height, &[0u8; 32], Some(entropy_pq))
 } else {
     coinbase(miner_h160, reward, height, Some(&entropy))
 };
@@ -481,7 +506,7 @@ included.push(tx);
     // The root is over the transactions after the coinbase, so it does not depend on the coinbase.
     final_txs[0] = if pq {
         let root = crate::crypto::sig_tree_root(&final_txs);
-        coinbase_pq(miner_h160, cb_value, height, &root, Some(&entropy))
+        coinbase_pq(miner_h160, cb_value, height, &root, Some(entropy_pq))
     } else {
         coinbase(miner_h160, cb_value, height, Some(&entropy))
     };
@@ -557,6 +582,13 @@ const HASH_COUNTER_FLUSH_EVERY_NONCES: u64 = 4_194_304;
 
     let _epoch = epoch_of(height);
 
+    // From H the template's size in bytes is what bounds a block of the miner's own, up to the
+    // count a block may hold: a count of 500 would stop it at a quarter of that.
+    let max_mempool_txs = if crate::params::pq_active(height) {
+        max_mempool_txs.max(crate::params::MAX_BLOCK_TXS - 1)
+    } else {
+        max_mempool_txs
+    };
     let (mut txs, mut included_ids, _fees) =
         build_template(db, mempool, miner_h160, height, max_mempool_txs)?;
 

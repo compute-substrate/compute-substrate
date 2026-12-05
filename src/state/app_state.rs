@@ -200,8 +200,61 @@ pub fn apply_app_tx_as(
     fee: u64,
     author: Option<[u8; 20]>,
 ) -> Result<Vec<AppUndo>> {
+    apply_app_tx_ranked(db, tx, height, txid, fee, author, None)
+}
+
+/// The topics a block's records touched, whose ranking is computed once the block's records are
+/// all applied (`rank_topics`).
+pub type TouchedTopics = std::collections::BTreeSet<String>;
+
+/// `apply_app_tx_as` for a block: the ranking of the record's topic is not computed here but
+/// noted in `touched`, for one `rank_topics` after the block's last record. A topic's ranking is
+/// a function of its scores alone, so ranking once gives the bytes that ranking after every
+/// record ends with, and a block of two thousand records in one topic reads that topic's scores
+/// once and not two thousand times.
+pub fn apply_app_tx_in_block(
+    db: &Stores,
+    tx: &Transaction,
+    height: u64,
+    txid: &Hash32,
+    fee: u64,
+    author: Option<[u8; 20]>,
+    touched: &mut TouchedTopics,
+) -> Result<Vec<AppUndo>> {
+    apply_app_tx_ranked(db, tx, height, txid, fee, author, Some(touched))
+}
+
+/// The ranking of every topic in `touched` for the epoch of `height`, computed from the scores as
+/// they now stand. On error its own writes are rolled back.
+pub fn rank_topics(db: &Stores, height: u64, touched: &TouchedTopics) -> Result<Vec<AppUndo>> {
+    let epoch = epoch_of(height);
     let mut undos: Vec<AppUndo> = vec![];
-    if let Err(e) = apply_app_tx_writes(db, tx, height, txid, fee, author, &mut undos) {
+    for domain in touched {
+        if let Err(e) = recompute_topk(db, epoch, domain.as_str(), &mut undos) {
+            if let Err(rollback_err) = rollback_app_undo(db, &undos) {
+                eprintln!(
+                    "[state] CRITICAL: rollback of a failed ranking failed: {rollback_err:#}. \
+                     Compare this datadir against a from-genesis rebuild before trusting it. \
+                     Original error: {e:#}"
+                );
+            }
+            return Err(e);
+        }
+    }
+    Ok(undos)
+}
+
+fn apply_app_tx_ranked(
+    db: &Stores,
+    tx: &Transaction,
+    height: u64,
+    txid: &Hash32,
+    fee: u64,
+    author: Option<[u8; 20]>,
+    touched: Option<&mut TouchedTopics>,
+) -> Result<Vec<AppUndo>> {
+    let mut undos: Vec<AppUndo> = vec![];
+    if let Err(e) = apply_app_tx_writes(db, tx, height, txid, fee, author, touched, &mut undos) {
         if let Err(rollback_err) = rollback_app_undo(db, &undos) {
             eprintln!(
                 "[state] CRITICAL: rollback of a rejected app payload failed: {rollback_err:#}. \
@@ -216,6 +269,7 @@ pub fn apply_app_tx_as(
     Ok(undos)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_app_tx_writes(
     db: &Stores,
     tx: &Transaction,
@@ -223,6 +277,7 @@ fn apply_app_tx_writes(
     txid: &Hash32,
     fee: u64,
     author: Option<[u8; 20]>,
+    touched: Option<&mut TouchedTopics>,
     undos: &mut Vec<AppUndo>,
 ) -> Result<()> {
     let epoch = epoch_of(height);
@@ -292,7 +347,12 @@ fn apply_app_tx_writes(
                 )?;
             }
 
-            recompute_topk(db, epoch, domain.as_str(), undos)?;
+            match touched {
+                Some(t) => {
+                    t.insert(domain.clone());
+                }
+                None => recompute_topk(db, epoch, domain.as_str(), undos)?,
+            }
         }
 
         AppPayload::Attest {
@@ -373,7 +433,12 @@ fn apply_app_tx_writes(
                 },
             )?;
 
-            recompute_topk(db, epoch, prop.domain.as_str(), undos)?;
+            match touched {
+                Some(t) => {
+                    t.insert(prop.domain.clone());
+                }
+                None => recompute_topk(db, epoch, prop.domain.as_str(), undos)?,
+            }
         }
     }
 

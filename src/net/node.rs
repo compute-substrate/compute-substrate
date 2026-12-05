@@ -75,18 +75,39 @@ fn rr_response_limit() -> u64 {
     }
 }
 
+/// A block's height where this node can tell it: from its own header index, or its parent's.
+fn block_height_if_known(db: &Stores, bh: &Hash32, block: &Block) -> Option<u64> {
+    get_hidx(db, bh)
+        .ok()
+        .flatten()
+        .map(|hi| hi.height)
+        .or_else(|| get_hidx(db, &block.header.prev).ok().flatten().map(|p| p.height + 1))
+}
+
+/// From H the coinbase commits to every signature of its block, and the txid root fixes the
+/// coinbase. A copy whose signatures do not give that root is not the block its header names: a
+/// bad copy, whoever made it. It is not stored, earns its sender nothing and is not served; the
+/// block is asked for again from another peer and is never marked invalid for it. A block whose
+/// coinbase carries no root at all is the same in every copy, and is left to block validation.
+/// At a height this node cannot tell yet the check waits until it can (the pending drain).
+fn sig_root_mismatch(db: &Stores, bh: &Hash32, block: &Block) -> bool {
+    match block_height_if_known(db, bh, block) {
+        Some(h) if crate::params::pq_active(h) => block
+            .txs
+            .first()
+            .and_then(crate::state::utxo::coinbase_sig_root)
+            .is_some_and(|root| root != crate::crypto::sig_tree_root(&block.txs)),
+        _ => false,
+    }
+}
+
 /// The most bytes a block may have where it is received, stored or served, by its height (its own
 /// header index, or its parent's plus one). From H: the rules' limit. Before H, or at a height
 /// this node cannot tell: MAX_BLOCK_BYTES while no switch-on height is set, exactly as before; and
 /// in a build that carries one, what the old response limit let through, since the response limit
 /// itself no longer holds a block below the height back.
 fn block_bytes_allowed(db: &Stores, bh: &Hash32, block: &Block) -> usize {
-    let height = get_hidx(db, bh)
-        .ok()
-        .flatten()
-        .map(|hi| hi.height)
-        .or_else(|| get_hidx(db, &block.header.prev).ok().flatten().map(|p| p.height + 1));
-    match height {
+    match block_height_if_known(db, bh, block) {
         Some(h) if crate::params::pq_active(h) => crate::params::MAX_BLOCK_BYTES_PQ,
         _ if crate::params::pq_activation_height() == u64::MAX => MAX_BLOCK_BYTES,
         _ => (MAX_RR_MSG_BYTES - RESPONSE_TAG_BYTES - 1) as usize,
@@ -1840,14 +1861,23 @@ const SERVE_PERMITS: usize = 1;
 /// handler.rs:113-116, :164-166; futures-bounded 0.3.0 futures_map.rs:62-69).
 const RR_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The timeout in use. A build that carries a switch-on height may be asked for a block of 8 MiB,
-/// which a slow link does not finish in 15 s, so it allows a minute: about 1.1 Mbit/s for the
-/// largest block.
+/// The slowest link a block is still fetched over, in bytes a second: 1.2 Mbit/s.
+const RR_SLOWEST_LINK_BYTES_PER_SEC: u64 = 150_000;
+
+/// How long an answer that is being read may bring no byte before it is given up, so that a peer
+/// that has stopped costs this much and not the whole of a block's time.
+const RR_STALL: Duration = Duration::from_secs(10);
+
+/// The longest a request may take. A build that carries a switch-on height may be asked for a
+/// block of the largest size, which a slow link does not finish in 15 s: the time is the largest
+/// answer over the slowest link, and a few seconds to open the stream, so it follows the block
+/// limit (a minute for 8 MiB). It is a block's time alone: the codec holds every other answer to
+/// the 15 s it has always had, and a block's answer to RR_STALL between bytes (`read_response`).
 fn rr_request_timeout() -> Duration {
     if crate::params::pq_activation_height() == u64::MAX {
         RR_REQUEST_TIMEOUT
     } else {
-        Duration::from_secs(60)
+        Duration::from_secs(rr_response_limit().div_ceil(RR_SLOWEST_LINK_BYTES_PER_SEC) + 3)
     }
 }
 
@@ -1994,6 +2024,10 @@ fn serve_request(db: &Stores, cfg: &NetConfig, request: SyncRequest, peer: PeerI
         let bh = header_hash(&block.header);
         if let Some(msg) = outbound_block_refusal(cfg, block, &bh) {
             return error(msg.into());
+        }
+        // A database written before the store refused such a copy may still hold one.
+        if sig_root_mismatch(db, &bh, block) {
+            return error("refusing to serve block whose signatures do not give its coinbase's root".into());
         }
         // By its height: a block below the switch-on height is served only at a size every node
         // can read.
@@ -2356,8 +2390,58 @@ fn request_limit(tag: u32) -> Option<u64> {
     })
 }
 
+/// One copy of the codec writes a request and reads its answer (libp2p-request-response 0.30.0
+/// handler.rs:185-192 clones it per stream), so it can remember what it asked for.
 #[derive(Clone, Default)]
-pub struct SyncCodec;
+pub struct SyncCodec {
+    /// The request this copy wrote asks for a block: the one answer that may be as large as a
+    /// block. Every other answer keeps the limit and the time it has always had.
+    asked_for_block: bool,
+}
+
+/// Reads an answer of less than `limit` bytes. With `stall`, an answer that brings no byte for
+/// that long is given up; with `whole`, so is one not complete in that time.
+async fn read_answer<T>(
+    io: &mut T,
+    limit: u64,
+    stall: Option<Duration>,
+    whole: Option<Duration>,
+) -> std::io::Result<Vec<u8>>
+where
+    T: futures::prelude::AsyncRead + Unpin + Send,
+{
+    let timed_out = |what: &'static str| std::io::Error::new(std::io::ErrorKind::TimedOut, what);
+    let read = async {
+        let mut buf = Vec::new();
+        let mut limited = io.take(limit);
+        match stall {
+            None => {
+                limited.read_to_end(&mut buf).await?;
+            }
+            Some(stall) => {
+                let mut chunk = vec![0u8; 64 * 1024];
+                loop {
+                    let n = tokio::time::timeout(stall, limited.read(&mut chunk))
+                        .await
+                        .map_err(|_| timed_out("response stalled"))??;
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+            }
+        }
+        Ok::<_, std::io::Error>(buf)
+    };
+    let buf = match whole {
+        None => read.await?,
+        Some(whole) => tokio::time::timeout(whole, read).await.map_err(|_| timed_out("response timed out"))??,
+    };
+    if buf.len() as u64 >= limit {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, RESPONSE_TOO_LARGE));
+    }
+    Ok(buf)
+}
 
 impl request_response::Codec for SyncCodec {
     type Protocol = &'static str;
@@ -2403,16 +2487,20 @@ let req: SyncRequest = decode_wire(&buf, limit)
     where
         T: futures::prelude::AsyncRead + Unpin + Send,
     {
-        let mut buf = Vec::new();
-        let limit = rr_response_limit();
-        let mut limited = io.take(limit);
-        limited.read_to_end(&mut buf).await?;
-        if buf.len() as u64 >= limit {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                RESPONSE_TOO_LARGE,
-            ));
-        }
+        // Only the answer to a request for a block may be as large as a block: a peer cannot make
+        // this node hold 8 MiB for anything else. While no switch-on height is set the two limits
+        // are one, and nothing here differs from before.
+        let limit = if self.asked_for_block { rr_response_limit() } else { MAX_RR_MSG_BYTES };
+        // A build that carries a height gives a block's answer longer than the 15 s every request
+        // had (`rr_request_timeout`). That time is for an answer that is arriving: one that brings
+        // nothing for RR_STALL is given up, and every other answer keeps its 15 s.
+        let timed = rr_request_timeout() != RR_REQUEST_TIMEOUT && tokio::runtime::Handle::try_current().is_ok();
+        let (stall, whole) = match (timed, self.asked_for_block) {
+            (false, _) => (None, None),
+            (true, true) => (Some(RR_STALL), None),
+            (true, false) => (None, Some(RR_REQUEST_TIMEOUT)),
+        };
+        let buf = read_answer(io, limit, stall, whole).await?;
 
 let resp: SyncResponse = decode_wire(&buf, limit)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -2429,6 +2517,7 @@ let resp: SyncResponse = decode_wire(&buf, limit)
     where
         T: futures::prelude::AsyncWrite + Unpin + Send,
     {
+        self.asked_for_block = matches!(req, SyncRequest::GetBlock { .. });
         let bytes = crate::codec::consensus_bincode()
             .serialize(&req)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -2457,7 +2546,8 @@ let resp: SyncResponse = decode_wire(&buf, limit)
             .serialize(&resp)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
-        if (bytes.len() as u64) >= rr_response_limit() {
+        let limit = if matches!(resp, SyncResponse::Block { .. }) { rr_response_limit() } else { MAX_RR_MSG_BYTES };
+        if (bytes.len() as u64) >= limit {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "response too large to send",
@@ -2734,6 +2824,9 @@ pub enum BlockStoreOutcome {
     /// The body binds to the header but repeats a txid: a merkle duplicate of the honest list
     /// (`chain::body_fault`) or an invalid block; no body that repeats a txid is valid.
     RejectedRepeatedTxid,
+    /// From H: the txids bind to the header, and the signatures do not give the root in the
+    /// coinbase. A bad copy (`sig_root_mismatch`).
+    RejectedSigRoot,
 }
 
 pub fn store_block_bytes_checked(
@@ -2748,6 +2841,9 @@ pub fn store_block_bytes_checked(
     }
     if crate::chain::body_fault::first_repeated_txid(block).is_some() {
         return Ok(BlockStoreOutcome::RejectedRepeatedTxid);
+    }
+    if sig_root_mismatch(db, bh, block) {
+        return Ok(BlockStoreOutcome::RejectedSigRoot);
     }
 
     if db.blocks.get(k_block(bh))?.is_some() {
@@ -3572,12 +3668,13 @@ impl BodyRefetch {
         peer: PeerId,
         bad_providers: &mut HashMap<Hash32, HashMap<PeerId, Instant>>,
         want_blocks: &mut VecDeque<Hash32>,
+        why: &str,
     ) {
         self.note_fault(h, peer, bad_providers);
         if !want_blocks.contains(&h) && want_blocks.len() < MAX_WANT_QUEUE {
             want_blocks.push_back(h);
         }
-        println!("[sync] refused a body for {} from {}: it repeats a txid", hex32(&h), peer);
+        println!("[sync] refused a body for {} from {}: {why}", hex32(&h), peer);
     }
 
     fn note_fault(
@@ -4303,9 +4400,16 @@ fn try_apply_pending(
                     // The network store refuses such a body before it reaches pending_apply,
                     // so this copy came from db.blocks (stored by a build without that refusal):
                     // drop that body, blame nobody, fetch the block again.
-                    Ok(BlockStoreOutcome::RejectedRepeatedTxid) => {
+                    // The same for a copy whose signatures do not give the coinbase's root: it
+                    // was stored before this node could tell the block's height.
+                    Ok(outcome @ (BlockStoreOutcome::RejectedRepeatedTxid | BlockStoreOutcome::RejectedSigRoot)) => {
+                        let why = if outcome == BlockStoreOutcome::RejectedSigRoot {
+                            "its signatures do not give the root in the coinbase"
+                        } else {
+                            "it repeats a txid"
+                        };
                         match crate::state::db::drop_block_body(db, &h) {
-                            Ok(()) => println!("[sync] dropped the stored body of {}: it repeats a txid", hex32(&h)),
+                            Ok(()) => println!("[sync] dropped the stored body of {}: {why}", hex32(&h)),
                             Err(e) => println!("[sync] could not drop the stored body of {}: {e:#}", hex32(&h)),
                         }
                         pending_apply.remove(&h);
@@ -7154,7 +7258,17 @@ if let Some(peers) = bad_providers.get_mut(&bh) {
                 continue;
             }
             BlockStoreOutcome::RejectedRepeatedTxid => {
-                body_refetch.note_refused(bh, peer, &mut bad_providers, &mut want_blocks);
+                body_refetch.note_refused(bh, peer, &mut bad_providers, &mut want_blocks, "it repeats a txid");
+                continue;
+            }
+            BlockStoreOutcome::RejectedSigRoot => {
+                body_refetch.note_refused(
+                    bh,
+                    peer,
+                    &mut bad_providers,
+                    &mut want_blocks,
+                    "its signatures do not give the root in the coinbase",
+                );
                 continue;
             }
         }
@@ -9756,10 +9870,10 @@ mod gossip_attribution_tests {
             .serialize(&SyncResponse::Peers { peers: vec!["x".into()] })
             .unwrap();
         let read_req = |b: Vec<u8>| {
-            futures::executor::block_on(SyncCodec.read_request(&SYNC_PROTOCOL, &mut Cursor::new(b)))
+            futures::executor::block_on(SyncCodec::default().read_request(&SYNC_PROTOCOL, &mut Cursor::new(b)))
         };
         let read_resp = |b: Vec<u8>| {
-            futures::executor::block_on(SyncCodec.read_response(&SYNC_PROTOCOL, &mut Cursor::new(b)))
+            futures::executor::block_on(SyncCodec::default().read_response(&SYNC_PROTOCOL, &mut Cursor::new(b)))
         };
         assert!(read_req(req.clone()).is_ok());
         assert!(read_resp(resp.clone()).is_ok());
@@ -9866,11 +9980,19 @@ mod sync_transport_cap_tests {
         crate::codec::consensus_bincode().serialized_size(m).unwrap()
     }
 
+    /// `resp` written, then read as the answer to a request for a block.
     fn write_then_read(resp: SyncResponse) -> std::io::Result<SyncResponse> {
+        write_then_read_as(SyncRequest::GetBlock { hash: [0u8; 32] }, resp)
+    }
+
+    fn write_then_read_as(req: SyncRequest, resp: SyncResponse) -> std::io::Result<SyncResponse> {
         futures::executor::block_on(async {
             let mut out = Cursor::new(Vec::new());
-            SyncCodec.write_response(&SYNC_PROTOCOL, &mut out, resp).await?;
-            SyncCodec.read_response(&SYNC_PROTOCOL, &mut Cursor::new(out.into_inner())).await
+            SyncCodec::default().write_response(&SYNC_PROTOCOL, &mut out, resp).await?;
+            // The copy of the codec that wrote the request reads its answer.
+            let mut codec = SyncCodec::default();
+            codec.write_request(&SYNC_PROTOCOL, &mut Cursor::new(Vec::new()), req).await?;
+            codec.read_response(&SYNC_PROTOCOL, &mut Cursor::new(out.into_inner())).await
         })
     }
 
@@ -9904,7 +10026,59 @@ mod sync_transport_cap_tests {
         assert!(write_then_read(full).is_ok(), "a block of 8 MiB");
         let over = SyncResponse::Block { block: block_of(crate::params::MAX_BLOCK_BYTES_PQ + 64 * 1024) };
         assert!(write_then_read(over).is_err(), "more than a block can be");
+        // The largest answer over the slowest link named, and 3 s: a minute at 8 MiB.
         assert_eq!(rr_request_timeout(), Duration::from_secs(60));
+    }
+
+    // The larger limit is for the answer to a request for a block and for nothing else: the same
+    // bytes sent in answer to any other request are refused at the old limit, and no answer but a
+    // block is written above it.
+    #[test]
+    fn only_a_block_that_was_asked_for_may_be_large() {
+        let _h = Height::set(100);
+        let big = || SyncResponse::Block { block: block_of(3 * 1024 * 1024) };
+        assert!(write_then_read_as(SyncRequest::GetBlock { hash: [7u8; 32] }, big()).is_ok());
+        let other = write_then_read_as(SyncRequest::GetPeers { max: 8 }, big());
+        assert_eq!(other.unwrap_err().to_string(), RESPONSE_TOO_LARGE, "a block nobody asked for");
+        let peers = SyncResponse::Peers { peers: vec!["0".repeat(MAX_RR_MSG_BYTES as usize)] };
+        let written = futures::executor::block_on(
+            SyncCodec::default().write_response(&SYNC_PROTOCOL, &mut Cursor::new(Vec::new()), peers),
+        );
+        assert!(written.is_err(), "no other answer is written above the old limit");
+    }
+
+    // An answer that stops arriving is given up after the stall time, not after the whole of a
+    // block's time; and an answer that is not a block's keeps a time for the whole of it.
+    #[test]
+    fn an_answer_that_stops_arriving_is_given_up() {
+        /// Some bytes, then nothing, for ever.
+        struct Stops(Vec<u8>);
+        impl futures::io::AsyncRead for Stops {
+            fn poll_read(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                buf: &mut [u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                if self.0.is_empty() {
+                    return std::task::Poll::Pending;
+                }
+                let n = self.0.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.0[..n]);
+                self.0.drain(..n);
+                std::task::Poll::Ready(Ok(n))
+            }
+        }
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let short = Duration::from_millis(40);
+        let t0 = Instant::now();
+        let stalled = rt.block_on(read_answer(&mut Stops(vec![1u8; 1000]), 1 << 20, Some(short), None));
+        assert_eq!(stalled.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        let whole = rt.block_on(read_answer(&mut Stops(vec![1u8; 1000]), 1 << 20, None, Some(short)));
+        assert_eq!(whole.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        // An answer that arrives whole is read as before.
+        let ok = rt.block_on(read_answer(&mut Cursor::new(vec![2u8; 1000]), 1 << 20, Some(short), Some(short)));
+        assert_eq!(ok.unwrap().len(), 1000);
     }
 
     // Until the height, an updated node and a node that has not updated read and write exactly the
@@ -9972,7 +10146,7 @@ mod sync_transport_cap_tests {
         let big = SyncResponse::Block { block: block_of(1_100_000) };
         assert!(wire(&big) > 1024 * 1024 && 1_100_000 <= MAX_BLOCK_BYTES, "fixture: above upstream's cap, within consensus");
         let bytes = crate::codec::consensus_bincode().serialize(&big).unwrap();
-        let read = futures::executor::block_on(SyncCodec.read_response(&SYNC_PROTOCOL, &mut Cursor::new(bytes)));
+        let read = futures::executor::block_on(SyncCodec::default().read_response(&SYNC_PROTOCOL, &mut Cursor::new(bytes)));
         let Err(err) = read else { panic!("a response above the cap must not be read") };
         assert_eq!((err.kind(), err.to_string()), (std::io::ErrorKind::InvalidData, RESPONSE_TOO_LARGE.to_string()));
         assert!(write_then_read(big).is_err(), "a response above the cap must not be written");
@@ -10025,15 +10199,15 @@ mod sync_transport_cap_tests {
 
     fn read_request_bytes(bytes: Vec<u8>) -> (std::io::Result<SyncRequest>, usize) {
         let mut io = Counted { inner: Cursor::new(bytes), taken: 0 };
-        let read = futures::executor::block_on(SyncCodec.read_request(&SYNC_PROTOCOL, &mut io));
+        let read = futures::executor::block_on(SyncCodec::default().read_request(&SYNC_PROTOCOL, &mut io));
         (read, io.taken)
     }
 
     fn write_then_read_request(req: SyncRequest) -> std::io::Result<SyncRequest> {
         futures::executor::block_on(async {
             let mut out = Cursor::new(Vec::new());
-            SyncCodec.write_request(&SYNC_PROTOCOL, &mut out, req).await?;
-            SyncCodec.read_request(&SYNC_PROTOCOL, &mut Cursor::new(out.into_inner())).await
+            SyncCodec::default().write_request(&SYNC_PROTOCOL, &mut out, req).await?;
+            SyncCodec::default().read_request(&SYNC_PROTOCOL, &mut Cursor::new(out.into_inner())).await
         })
     }
 

@@ -9,7 +9,9 @@ use crate::chain::stored_chain::{best_complete, RejectedChains};
 use crate::crypto::txid;
 use crate::net::mempool::Mempool;
 use crate::state::app_state::epoch_of;
-use crate::state::db::{get_tip, k_bad, k_bad_prefix, k_block, k_undo, set_tip, Stores};
+use crate::state::db::{
+    get_tip, k_bad, k_bad_prefix, k_block, k_meta_keys_gathered, k_undo, set_tip, Stores,
+};
 use crate::state::utxo::{undo_block, validate_and_apply_block};
 use crate::types::{Block, Hash32};
 use std::collections::HashSet;
@@ -699,6 +701,12 @@ fn rebuild_state_to_tip(db: &Stores, target_tip: &Hash32, mempool: Option<&Mempo
     db.utxo_meta.clear().context("rebuild utxo_meta.clear")?;
     db.undo.clear().context("rebuild undo.clear")?;
     db.app.clear().context("rebuild app.clear")?;
+    // Key records are state like the rest: gathered again from the first block. Left as they
+    // were, the replay would meet its own later records: before H an address's first record would
+    // find the address bound and write no undo, and from H a block signed with the key an address
+    // had at the time would be refused as signed with the wrong one.
+    db.keys.clear().context("rebuild keys.clear")?;
+    db.meta.remove(k_meta_keys_gathered()).context("rebuild keys marker remove")?;
     let cleared = clear_bad_marks(db).context("rebuild clear bad marks")?;
     println!("[reorg] rebuild: cleared {cleared} bad-block marks");
     flush_state_step(db).context("rebuild flush after clears")?;
@@ -712,7 +720,7 @@ fn rebuild_state_to_tip(db: &Stores, target_tip: &Hash32, mempool: Option<&Mempo
             let e = e.context(format!("rebuild validate_and_apply_block {}", hex32(bh)));
             return Err(if !is_block_fault(&e) {
                 e
-            } else if blame_rejection(db, bh, &blk)? == Blame::Body {
+            } else if blame_rejection(db, bh, &blk, height)? == Blame::Body {
                 e.context(BodyDropped(*bh))
             } else {
                 e.context(RejectedBlock(*bh))
@@ -731,12 +739,42 @@ fn rebuild_state_to_tip(db: &Stores, target_tip: &Hash32, mempool: Option<&Mempo
             flush_state_step(db).context("rebuild flush_state_step")?;
         }
     }
+    db.meta.insert(k_meta_keys_gathered(), &[1u8]).context("rebuild keys marker")?;
     flush_state_step(db).context("rebuild final flush")?;
 
     Ok(())
 }
 
 const REBUILD_FLUSH_EVERY: usize = 1000;
+
+/// Every block this node holds state for has had its key records gathered. A start that replays
+/// the chain makes that true by itself. Two starts do not replay (a journal whose new tip is
+/// already the tip, and no chain to rebuild to), and a database written before key records
+/// existed would come out of them with state at its tip and no key records: at H this node would
+/// then disagree with every other about who is bound. So such a database is replayed once here,
+/// and one that cannot be replayed does not start.
+fn ensure_keys_gathered(db: &Stores, mempool: Option<&Mempool>) -> Result<()> {
+    let gathered = |db: &Stores| -> Result<bool> { Ok(db.meta.get(k_meta_keys_gathered())?.is_some()) };
+    if gathered(db)? {
+        return Ok(());
+    }
+    if let Some(t) = get_tip(db).context("keys gathered: get_tip")? {
+        // The ordinary start: choose the chain and replay it, which gathers them.
+        println!("[reorg] key records not gathered for this database: replaying once");
+        recover_journal_less(db, mempool).context("keys gathered: replay")?;
+        if !gathered(db)? {
+            bail!(
+                "this database holds state at tip {} without its key records, and no chain in it \
+                 can be replayed: sync again into an empty datadir",
+                hex32(&t)
+            );
+        }
+        return Ok(());
+    }
+    // Nothing applied yet: key records are gathered from the first block on.
+    db.meta.insert(k_meta_keys_gathered(), &[1u8]).context("keys marker (empty database)")?;
+    flush_state_step(db).context("keys marker flush")
+}
 
 fn consider_best_tip(
     best: &mut Option<(Hash32, u64, u128, &'static str)>,
@@ -859,6 +897,11 @@ fn recover_journal_less_from(
 // ----------------------
 
 pub fn recover_if_needed(db: &Stores, mempool: Option<&Mempool>) -> Result<()> {
+    recover_state(db, mempool)?;
+    ensure_keys_gathered(db, mempool)
+}
+
+fn recover_state(db: &Stores, mempool: Option<&Mempool>) -> Result<()> {
     eprintln!("[reorg] ENTER recover_if_needed");
 
     let j_opt = journal_read(db).context("journal_read")?;
@@ -1118,7 +1161,7 @@ return recover_journal_less(db, mempool);
                     // The journal's target chain does not validate: recover as a boot without
                     // a journal would, skipping this block when the rejection holds for its hash.
                     let mut rejected = HashSet::new();
-                    if blame_rejection(db, &bh, &blk)? == Blame::Block {
+                    if blame_rejection(db, &bh, &blk, height)? == Blame::Block {
                         rejected.insert(bh);
                     }
                     println!("[reorg] recovery(journal): {e:#}; discarding the journal");
@@ -1348,7 +1391,7 @@ for (i, bh) in apply_path.iter().enumerate() {
         if !is_block_fault(&e) {
             return Err(e);
         }
-        if blame_rejection(db, bh, &blk)? == Blame::Body {
+        if blame_rejection(db, bh, &blk, hi.height)? == Blame::Body {
             return Err(e.context(BodyDropped(*bh)));
         }
         block_fault = true;

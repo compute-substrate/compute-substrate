@@ -152,6 +152,12 @@ pub fn k_meta_tip() -> &'static [u8] {
     b"meta:tip"
 }
 
+/// Set once this database's key records have been gathered by a replay from the first block. A
+/// database written by a node that did not gather them has no such entry (chain/reorg.rs).
+pub fn k_meta_keys_gathered() -> &'static [u8] {
+    b"meta:keys:v1"
+}
+
 pub fn k_bad_prefix() -> &'static [u8] {
     b"bad:"
 }

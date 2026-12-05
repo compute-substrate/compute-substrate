@@ -37,8 +37,10 @@ impl std::fmt::Display for BodyDropped {
 
 /// Blames a content rejection of `block` (hash `bh`) and, for `Blame::Body`, drops its stored body.
 /// Runs on the pre-block state, which `validate_and_apply_block` restores after a rejection.
-pub fn blame_rejection(db: &Stores, bh: &Hash32, block: &Block) -> Result<Blame> {
-    if let Some(why) = first_body_fault(db, block)? {
+/// `height` is the height the block was refused at: it decides which signature forms a copy is
+/// judged by.
+pub fn blame_rejection(db: &Stores, bh: &Hash32, block: &Block, height: u64) -> Result<Blame> {
+    if let Some(why) = first_body_fault(db, block, height)? {
         println!("[reorg] block 0x{}: {why}; dropping the body, not the hash", hex::encode(bh));
         drop_block_body(db, bh)?;
         return Ok(Blame::Body);
@@ -57,7 +59,7 @@ pub fn first_repeated_txid(block: &Block) -> Option<usize> {
 /// (utxo.rs: parse, pubkey hash against the spent output, signature), replayed over the block's
 /// own spends and creates in order. An input whose spent output does not exist is skipped: that
 /// failure is in data every such body shares.
-pub fn first_body_fault(db: &Stores, block: &Block) -> Result<Option<String>> {
+pub fn first_body_fault(db: &Stores, block: &Block, height: u64) -> Result<Option<String>> {
     if let Some(i) = first_repeated_txid(block) {
         return Ok(Some(format!("tx {i} repeats an earlier txid")));
     }
@@ -66,17 +68,16 @@ pub fn first_body_fault(db: &Stores, block: &Block) -> Result<Option<String>> {
     // signatures do not give that root is a bad copy. A copy that gives it holds exactly the bytes
     // the header fixes, so whatever rule it broke, no other copy can do better: the block is at
     // fault. So is a coinbase with no root at all, which every copy shares.
-    let height = crate::chain::index::get_hidx(db, &crate::chain::index::header_hash(&block.header))?
-        .map(|hi| hi.height);
-    if let Some(height) = height {
-        if crate::params::pq_active(height) {
-            return Ok(match block.txs.first().and_then(crate::state::utxo::coinbase_sig_root) {
-                Some(root) if root != crate::crypto::sig_tree_root(&block.txs) => {
-                    Some("the signatures do not give the root in the coinbase".to_string())
-                }
-                _ => None,
-            });
-        }
+    // The height comes from the caller, who refused the block at it. Looked up here it could be
+    // missing (a start that replays from stored blocks alone has no header index), and a block
+    // from H judged by the old form would have its copy blamed for a fault that is the block's.
+    if crate::params::pq_active(height) {
+        return Ok(match block.txs.first().and_then(crate::state::utxo::coinbase_sig_root) {
+            Some(root) if root != crate::crypto::sig_tree_root(&block.txs) => {
+                Some("the signatures do not give the root in the coinbase".to_string())
+            }
+            _ => None,
+        });
     }
 
     // Outputs this block spent (None) or created (Some), ahead of the stored UTXO set.

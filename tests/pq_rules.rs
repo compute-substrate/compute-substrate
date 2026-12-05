@@ -10,23 +10,31 @@ use tempfile::TempDir;
 
 use csd::chain::body_fault::first_body_fault;
 use csd::chain::index::{get_hidx, header_hash, index_header};
-use csd::chain::mine::{build_template_for_tests, coinbase, coinbase_pq};
+use csd::chain::mine::{build_template_for_tests, coinbase, coinbase_pq, COINBASE_WORKER_BYTES};
+use csd::chain::reorg::recover_if_needed;
+use csd::chain::reorg_journal::{journal_write, Phase, ReorgJournal};
 use csd::crypto::{
     hash160, hash160_new, key_commitment, sig_tree_root, sighash, sign_slh_digest,
     sign_tx_compact_secp256k1, slh_keypair_from_seed, txid,
 };
 use csd::net::mempool::Mempool;
 use csd::params::{
-    block_reward, pq_active, set_pq_activation_height_for_tests, set_sig_workers_for_tests, COIN,
+    block_reward, pq_active, set_pq_activation_height_for_tests, set_rank_per_record_for_tests,
+    set_sig_workers_for_tests, COIN, MIN_FEE_ATTEST,
     COINBASE_MATURITY, MAX_BLOCK_INPUTS_PQ,
     HEADER_VERSION_PQ, KEY_RECORD_DOMAIN, KEY_RECORD_URI, MAX_BLOCK_BYTES, MIN_FEE_PROPOSE,
     MIN_FEE_TX,
 };
-use csd::state::app_state::{epoch_of, get_proposal};
-use csd::state::db::{get_utxo_meta, k_block, put_utxo, put_utxo_meta, set_tip, Stores, UtxoMeta};
+use csd::state::app_state::{epoch_of, get_proposal, AppUndo};
+use csd::state::db::{
+    get_tip, get_utxo_meta, k_block, k_meta_keys_gathered, k_undo, put_utxo, put_utxo_meta, set_tip,
+    Stores, UtxoMeta,
+};
 use csd::state::fingerprint::{fingerprint, keys_root};
 use csd::state::keys::get_key;
-use csd::state::utxo::{undo_block, validate_and_apply_block, validate_tx_for_mempool};
+use csd::state::utxo::{
+    recheck_tx_for_next_block, undo_block, validate_and_apply_block, validate_tx_for_mempool, UndoLog,
+};
 use csd::types::{AppPayload, Block, Hash20, Hash32, OutPoint, Transaction, TxIn, TxOut};
 
 mod testutil_chain;
@@ -168,10 +176,27 @@ impl Net {
         self.next += 1;
         Ok(bh)
     }
-    fn refused(&mut self, txs: Vec<Transaction>, fees: u64, why: &str) {
+    /// A block of `txs` is refused, and for `reason`: a part of the node's own words for the rule
+    /// that `why` names. A block refused by another rule than the one under test fails here.
+    fn refused(&mut self, txs: Vec<Transaction>, fees: u64, why: &str, reason: &str) {
+        let blk = self.assemble(txs, fees, |_, _| {}).expect("assemble");
+        self.refused_block(blk, why, reason)
+    }
+    fn refused_block(&mut self, blk: Block, why: &str, reason: &str) {
         let before = self.keys();
-        let err = self.block(txs, fees).expect_err(why);
-        assert_eq!(before, self.keys(), "a refused block leaves the key state alone ({why}): {err:#}");
+        let err = self.apply(blk).expect_err(why);
+        let said = format!("{err:#}");
+        assert!(said.contains(reason), "{why}: refused, but for another reason than {reason:?}: {said}");
+        assert_eq!(before, self.keys(), "a refused block leaves the key state alone ({why}): {said}");
+    }
+    /// Takes the newest block back off the chain, as a reorganization does.
+    fn undo_tip(&mut self) -> Result<Block> {
+        let blk = self.block_at(&self.tip)?;
+        undo_block(&self.db, &self.tip)?;
+        set_tip(&self.db, &blk.header.prev)?;
+        self.tip = blk.header.prev;
+        self.next -= 1;
+        Ok(blk)
     }
     /// Empty blocks up to, not including, `height`.
     fn mine_to(&mut self, height: u64) -> Result<()> {
@@ -202,7 +227,7 @@ fn before_h_nothing_new_is_valid_and_key_records_are_gathered() -> Result<()> {
 
     // A new-form signature is not a signature before H, on any address.
     let c = net.coin(n);
-    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key))], MIN_FEE_TX, "new form before H");
+    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key))], MIN_FEE_TX, "new form before H", "bad scriptsig len");
     net.coins.push((n, c, COIN));
 
     // A record in the key topic with other text binds nothing and does not use up the first place.
@@ -224,6 +249,12 @@ fn before_h_nothing_new_is_valid_and_key_records_are_gathered() -> Result<()> {
     assert_eq!(get_key(&net.db, &a)?, None);
     let c = net.coin(a);
     net.block(vec![pay(c, 1, AppPayload::None, |t| old_sig(t, A_SK))], 1)?;
+
+    // Nobody checks a header's version before H: a block below H that carries the new one is
+    // valid, as it is today. A reader therefore keys its rules on the height, never on the version.
+    let blk = net.assemble(vec![], 0, |_, version| *version = HEADER_VERSION_PQ)?;
+    net.apply(blk).context("a header of version 2 before H")?;
+    assert!(!pq_active(net.next - 1));
     Ok(())
 }
 
@@ -244,7 +275,8 @@ fn from_h_the_three_forms_and_one_signature_per_address() -> Result<()> {
     // that is still the old rules; with the tip at H minus 1 the next block is H.
     let c = net.coin(n);
     let first_new = pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key));
-    assert!(validate_tx_for_mempool(&net.db, &first_new).is_err(), "new form two blocks before H");
+    let early = validate_tx_for_mempool(&net.db, &first_new).expect_err("new form two blocks before H");
+    assert!(format!("{early:#}").contains("bad scriptsig len"), "{early:#}");
     net.mine_to(h)?;
     validate_tx_for_mempool(&net.db, &first_new).context("new form waiting for block H")?;
     net.block(vec![first_new], MIN_FEE_TX).context("new form, new address")?;
@@ -255,35 +287,37 @@ fn from_h_the_three_forms_and_one_signature_per_address() -> Result<()> {
 
     // A bound address: its old key signs nothing, another new key is refused, its own is accepted.
     let c = net.coin(b);
-    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, B_SK))], MIN_FEE_TX, "old key on a bound address");
-    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &other))], MIN_FEE_TX, "another key on a bound address");
+    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, B_SK))], MIN_FEE_TX, "old key on a bound address", "its old key signs nothing");
+    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &other))], MIN_FEE_TX, "another key on a bound address", "not the key this address's key record commits to");
     net.block(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &k1))], MIN_FEE_TX).context("the bound key")?;
 
     // A new key that does not hash to the address it spends from.
     let c = net.coin(n);
-    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &other))], MIN_FEE_TX, "new key of another address");
+    net.refused(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &other))], MIN_FEE_TX, "new key of another address", "pubkey hash mismatch");
     net.coins.push((n, c, COIN));
 
     // One signature per address. Two coins of N: full form then the single byte 2.
     let (c1, c2) = (net.coin(n), net.coin(n));
-    let two = |second: &dyn Fn(&Transaction) -> Vec<u8>, first_same: bool| {
-        let mut t = tx_of(&[c1, c2], &[([0x77; 20], 2 * COIN - MIN_FEE_TX)], AppPayload::None);
+    // Two full signatures are 15,922 bytes, so these pay by the byte: the fee is not what refuses.
+    let big = 2 * MIN_FEE_TX;
+    let two = |second: &dyn Fn(&Transaction) -> Vec<u8>, first_same: bool, fee: u64| {
+        let mut t = tx_of(&[c1, c2], &[([0x77; 20], 2 * COIN - fee)], AppPayload::None);
         let full = new_sig(&t, &n_key);
         t.inputs[1].script_sig = second(&t);
         t.inputs[0].script_sig = if first_same { vec![2u8] } else { full };
         t
     };
-    net.refused(vec![two(&|t| new_sig(t, &n_key), false)], MIN_FEE_TX, "a second full signature for one address");
-    net.refused(vec![two(&|t| new_sig(t, &n_key), true)], MIN_FEE_TX, "the byte 2 before its address's full signature");
-    net.refused(vec![two(&|_| vec![3u8], false)], MIN_FEE_TX, "a single byte that is not 2");
-    net.block(vec![two(&|_| vec![2u8], false)], MIN_FEE_TX).context("full then the byte 2")?;
+    net.refused(vec![two(&|t| new_sig(t, &n_key), false, big)], big, "a second full signature for one address", "carries the single byte 2");
+    net.refused(vec![two(&|t| new_sig(t, &n_key), true, big)], big, "the byte 2 before its address's full signature", "bad signature form on the first input of an address");
+    net.refused(vec![two(&|_| vec![3u8], false, MIN_FEE_TX)], MIN_FEE_TX, "a single byte that is not 2", "carries the single byte 2");
+    net.block(vec![two(&|_| vec![2u8], false, MIN_FEE_TX)], MIN_FEE_TX).context("full then the byte 2")?;
 
     // Old keys repeat their 99 bytes: the byte 2 after an old-form signature is refused.
     let (c1, c2) = (net.coin(a), net.coin(a));
     let mut t = tx_of(&[c1, c2], &[([0x77; 20], 2 * COIN - MIN_FEE_TX)], AppPayload::None);
     t.inputs[0].script_sig = old_sig(&t, A_SK);
     t.inputs[1].script_sig = vec![2u8];
-    net.refused(vec![t.clone()], MIN_FEE_TX, "the byte 2 after an old-form signature");
+    net.refused(vec![t.clone()], MIN_FEE_TX, "the byte 2 after an old-form signature", "repeats its 99 bytes");
     t.inputs[1].script_sig = old_sig(&t, A_SK);
     net.block(vec![t], MIN_FEE_TX).context("old form on every input")?;
 
@@ -302,7 +336,7 @@ fn from_h_the_three_forms_and_one_signature_per_address() -> Result<()> {
     let mut t = tx_of(&[n1, b1], &[([0x77; 20], 2 * COIN - MIN_FEE_TX)], AppPayload::None);
     t.inputs[0].script_sig = new_sig(&t, &n_key);
     t.inputs[1].script_sig = vec![2u8];
-    net.refused(vec![t], MIN_FEE_TX, "the byte 2 on another address's input");
+    net.refused(vec![t], MIN_FEE_TX, "the byte 2 on another address's input", "bad signature form on the first input of an address");
     Ok(())
 }
 
@@ -317,7 +351,7 @@ fn from_h_fees_outputs_versions_and_the_rewards_wait() -> Result<()> {
 
     // The flat minimum, to the base unit.
     let c = net.coin(a);
-    net.refused(vec![pay(c, MIN_FEE_TX - 1, AppPayload::None, |t| old_sig(t, A_SK))], MIN_FEE_TX - 1, "one base unit under the flat minimum");
+    net.refused(vec![pay(c, MIN_FEE_TX - 1, AppPayload::None, |t| old_sig(t, A_SK))], MIN_FEE_TX - 1, "one base unit under the flat minimum", "is below the floor of 100000");
     net.block(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK))], MIN_FEE_TX)?;
 
     // The minimum per byte: two new-form signatures make a transaction over 10,000 bytes.
@@ -332,18 +366,18 @@ fn from_h_fees_outputs_versions_and_the_rewards_wait() -> Result<()> {
     let bytes = csd::codec::consensus_bincode().serialized_size(&build(MIN_FEE_TX))?;
     assert!(bytes > 10_000, "two signatures are {bytes} bytes");
     let floor = bytes * 10;
-    net.refused(vec![build(floor - 1)], floor - 1, "one base unit under ten a byte");
+    net.refused(vec![build(floor - 1)], floor - 1, "one base unit under ten a byte", "is below the floor of");
     net.block(vec![build(floor)], floor)?;
 
     // A new output under the floor, and a version other than 1.
     let c = net.coin(a);
     let mut t = tx_of(&[c], &[([0x77; 20], COIN - MIN_FEE_TX - 9_999), ([0x78; 20], 9_999)], AppPayload::None);
     t.inputs[0].script_sig = old_sig(&t, A_SK);
-    net.refused(vec![t], MIN_FEE_TX, "an output under the floor");
+    net.refused(vec![t], MIN_FEE_TX, "an output under the floor", "output below the floor");
     let mut t = tx_of(&[c], &[([0x77; 20], COIN - MIN_FEE_TX)], AppPayload::None);
     t.version = 2;
     t.inputs[0].script_sig = old_sig(&t, A_SK);
-    net.refused(vec![t], MIN_FEE_TX, "a transaction version other than 1");
+    net.refused(vec![t], MIN_FEE_TX, "a transaction version other than 1", "tx version must be 1");
 
     // A reward waits COINBASE_MATURITY blocks, whichever block made it. The miner's reward of
     // block 2 was mined before H and is spent after it.
@@ -362,7 +396,7 @@ fn from_h_fees_outputs_versions_and_the_rewards_wait() -> Result<()> {
         t
     };
     net.mine_to(2 + COINBASE_MATURITY - 1)?;
-    net.refused(vec![spend()], MIN_FEE_TX, "a reward spent one block early");
+    net.refused(vec![spend()], MIN_FEE_TX, "a reward spent one block early", "is not spendable before block");
     net.mine_to(2 + COINBASE_MATURITY)?;
     net.block(vec![spend()], MIN_FEE_TX).context("a reward spent on time")?;
     Ok(())
@@ -393,8 +427,8 @@ fn from_h_key_records_change_keys_in_order_and_name_the_author_by_the_coin() -> 
     let change = pay(c2, MIN_FEE_TX, key_record(key_commitment(&k2.1), KEY_RECORD_URI), |t| new_sig(t, &k1));
     let with_k2 = pay(c3, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &k2));
     let late_k1 = pay(c3, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &k1));
-    net.refused(vec![with_k1.clone(), change.clone(), late_k1.clone()], 3 * MIN_FEE_TX, "the replaced key after the record, in the same block");
-    net.refused(vec![with_k2.clone(), change.clone()], 2 * MIN_FEE_TX, "the next key before its record");
+    net.refused(vec![with_k1.clone(), change.clone(), late_k1.clone()], 3 * MIN_FEE_TX, "the replaced key after the record, in the same block", "not the key this address's key record commits to");
+    net.refused(vec![with_k2.clone(), change.clone()], 2 * MIN_FEE_TX, "the next key before its record", "not the key this address's key record commits to");
     let bh = net.block(vec![with_k1, change, with_k2], 3 * MIN_FEE_TX).context("spend, change of key, spend")?;
     assert_eq!(get_key(&net.db, &b)?, Some(key_commitment(&k2.1)));
 
@@ -413,12 +447,12 @@ fn from_h_key_records_change_keys_in_order_and_name_the_author_by_the_coin() -> 
     // transaction on that key signs nothing for it. Two addresses may name one key.
     let (c1, c2) = (net.coin(d), net.coin(d));
     net.block(vec![pay(c1, MIN_FEE_TX, key_record(key_commitment(&k2.1), KEY_RECORD_URI), |t| old_sig(t, D_SK))], MIN_FEE_TX)?;
-    net.refused(vec![pay(c2, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, D_SK))], MIN_FEE_TX, "the old key after the address's first record");
+    net.refused(vec![pay(c2, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, D_SK))], MIN_FEE_TX, "the old key after the address's first record", "its old key signs nothing");
     net.block(vec![pay(c2, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &k2))], MIN_FEE_TX).context("two addresses, one key")?;
 
     // From H the key topic holds key records and nothing else.
     let c = net.coin(a);
-    net.refused(vec![pay(c, MIN_FEE_TX, key_record(key_commitment(&k1.1), "slh-dsa-sha2-128s "), |t| old_sig(t, A_SK))], MIN_FEE_TX, "a key record with one trailing byte");
+    net.refused(vec![pay(c, MIN_FEE_TX, key_record(key_commitment(&k1.1), "slh-dsa-sha2-128s "), |t| old_sig(t, A_SK))], MIN_FEE_TX, "a key record with one trailing byte", "must have the text slh-dsa-sha2-128s exactly");
     assert_eq!(get_key(&net.db, &a)?, None);
     Ok(())
 }
@@ -430,12 +464,12 @@ fn from_h_the_record_rules() -> Result<()> {
     let mut net = Net::new(h, &[a, a])?;
     net.mine_to(h)?;
     let c = net.coin(a);
-    let mut no = |app: AppPayload, why: &str| net.refused(vec![pay(c, MIN_FEE_TX, app, |t| old_sig(t, A_SK))], MIN_FEE_TX, why);
-    no(note("csd talk", "x", 10), "a space in a topic");
-    no(note("csd.t\u{e4}lk", "x", 10), "a letter outside the set in a topic");
-    no(note("csd.talk", "line\r\nline", 1_000_000), "a carriage return in the text");
-    no(note("csd.talk", "nul\0", 1_000_000), "a NUL in the text");
-    no(note("csd.talk", "x", u32::MAX as u64 + 1), "an expiry that does not fit 32 bits");
+    let mut no = |app: AppPayload, why: &str, reason: &str| net.refused(vec![pay(c, MIN_FEE_TX, app, |t| old_sig(t, A_SK))], MIN_FEE_TX, why, reason);
+    no(note("csd talk", "x", 10), "a space in a topic", "character outside");
+    no(note("csd.t\u{e4}lk", "x", 10), "a letter outside the set in a topic", "character outside");
+    no(note("csd.talk", "line\r\nline", 1_000_000), "a carriage return in the text", "control character");
+    no(note("csd.talk", "nul\0", 1_000_000), "a NUL in the text", "control character");
+    no(note("csd.talk", "x", u32::MAX as u64 + 1), "an expiry that does not fit 32 bits", "does not fit 32 bits");
     // Line feeds, tabs and letters of any language are text. A record costs the flat minimum.
     net.block(vec![pay(c, MIN_FEE_TX, note("Csd.talk_1:a/b-c", "line\nline\ttab \u{e4}\u{4e16}", u32::MAX as u64), |t| old_sig(t, A_SK))], MIN_FEE_TX)?;
     Ok(())
@@ -452,17 +486,21 @@ fn from_h_the_coinbase_commits_to_the_signatures_and_the_header_names_the_rules(
     let good = pay(c, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK));
 
     {
-        let no = |why: &str, tweak: &dyn Fn(&mut Vec<Transaction>, &mut u32)| {
+        let no = |why: &str, reason: &str, tweak: &dyn Fn(&mut Vec<Transaction>, &mut u32)| {
             let blk = net.assemble(vec![good.clone()], MIN_FEE_TX, |t, v| tweak(t, v)).unwrap();
-            assert!(validate_and_apply_block(&net.db, &blk, epoch_of(height), height).is_err(), "{why}");
+            let err = validate_and_apply_block(&net.db, &blk, epoch_of(height), height).expect_err(why);
+            let said = format!("{err:#}");
+            assert!(said.contains(reason), "{why}: refused, but for another reason than {reason:?}: {said}");
         };
-        no("a coinbase with the height alone", &|t, _| t[0].inputs[0].script_sig.truncate(8));
-        no("a root that is not the block's", &|t, _| t[0].inputs[0].script_sig[20] ^= 1);
-        no("another version byte", &|t, _| t[0].inputs[0].script_sig[8] = 2);
-        no("another height", &|t, _| t[0].inputs[0].script_sig[0] ^= 1);
-        no("a coinbase of 257 bytes", &|t, _| t[0].inputs[0].script_sig.resize(257, 7));
-        no("a header of version 1", &|_, v| *v = 1);
-        no("a signature the root does not cover", &|t, _| t[1].inputs[0].script_sig[10] ^= 1);
+        no("a coinbase with the height alone", "coinbase script_sig must be", &|t, _| t[0].inputs[0].script_sig.truncate(8));
+        no("a root that is not the block's", "root does not match", &|t, _| t[0].inputs[0].script_sig[20] ^= 1);
+        no("another version byte", "coinbase version byte must be", &|t, _| t[0].inputs[0].script_sig[8] = 2);
+        no("another height", "must start with height", &|t, _| t[0].inputs[0].script_sig[0] ^= 1);
+        no("a coinbase of 257 bytes", "coinbase script_sig must be", &|t, _| t[0].inputs[0].script_sig.resize(257, 7));
+        no("a header of version 1", "header version", &|_, v| *v = 1);
+        no("a signature the root does not cover", "root does not match", &|t, _| t[1].inputs[0].script_sig[10] ^= 1);
+        // From H every transaction's version is 1, the coinbase's included.
+        no("a coinbase whose transaction version is 2", "coinbase tx version must be 1", &|t, _| t[0].version = 2);
     }
     // 256 bytes are allowed: the miner's own bytes after the root.
     let blk = net.assemble(vec![good], MIN_FEE_TX, |t, _| t[0].inputs[0].script_sig.resize(256, 7))?;
@@ -477,9 +515,18 @@ fn from_h_the_coinbase_commits_to_the_signatures_and_the_header_names_the_rules(
     copy.txs[1].inputs[0].script_sig[10] ^= 1;
     assert_eq!(header_hash(&honest.header), header_hash(&copy.header));
     let parent = get_hidx(&net.db, &net.tip)?;
+    // Judged by the height its caller gives, with or without a header index for the block.
+    assert!(first_body_fault(&net.db, &copy, net.next)?.is_some(), "a copy, before its header is indexed");
+    // The network side refuses the copy before it is stored, and stores the honest block.
+    use csd::net::node::{store_block_bytes_checked, BlockStoreOutcome};
+    let bh = header_hash(&honest.header);
+    assert_eq!(store_block_bytes_checked(&net.db, &bh, &copy)?, BlockStoreOutcome::RejectedSigRoot);
+    assert!(net.db.blocks.get(k_block(&bh))?.is_none(), "a bad copy is not stored");
+    assert_eq!(store_block_bytes_checked(&net.db, &bh, &honest)?, BlockStoreOutcome::Stored);
+    net.db.blocks.remove(k_block(&bh))?;
     index_header(&net.db, &honest.header, parent.as_ref())?;
-    assert!(first_body_fault(&net.db, &copy)?.is_some(), "a copy whose signatures do not give the root");
-    assert!(first_body_fault(&net.db, &honest)?.is_none());
+    assert!(first_body_fault(&net.db, &copy, net.next)?.is_some(), "a copy whose signatures do not give the root");
+    assert!(first_body_fault(&net.db, &honest, net.next)?.is_none());
 
     // A block whose own miner committed to a bad signature: the root covers it, so no other copy
     // can do better, and the block is at fault.
@@ -487,8 +534,9 @@ fn from_h_the_coinbase_commits_to_the_signatures_and_the_header_names_the_rules(
     bad_tx.inputs[0].script_sig[10] ^= 1;
     let bad = net.assemble(vec![bad_tx], MIN_FEE_TX, |_, _| {})?;
     index_header(&net.db, &bad.header, parent.as_ref())?;
-    assert!(validate_and_apply_block(&net.db, &bad, epoch_of(net.next), net.next).is_err());
-    assert!(first_body_fault(&net.db, &bad)?.is_none(), "the root covers the bad signature");
+    let err = validate_and_apply_block(&net.db, &bad, epoch_of(net.next), net.next).expect_err("a bad signature");
+    assert!(format!("{err:#}").contains("signature"), "{err:#}");
+    assert!(first_body_fault(&net.db, &bad, net.next)?.is_none(), "the root covers the bad signature");
 
     net.apply(honest).context("the honest block")?;
     Ok(())
@@ -535,20 +583,34 @@ fn the_miner_and_the_pool_follow_the_height_and_key_changes() -> Result<()> {
     let b = old_addr(B_SK);
     let (k1, k2) = (slh(1), slh(2));
     let h = 7;
-    let mut net = Net::new(h, &[b, b, b, b])?;
+    let a = old_addr(A_SK);
+    let mut net = Net::new(h, &[b, b, b, b, a, a])?;
     let c = net.coin(b);
     net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK))], MIN_FEE_PROPOSE)?;
     net.mine_to(h - 1)?;
 
-    // Two blocks before H the old rules still judge a waiting transaction: B's old key, a small fee.
+    // Two blocks before H the old rules still judge a waiting transaction. Three wait, each
+    // differing from a transaction that stays in one thing only: B's old key with a full fee (B
+    // is bound), a small fee from an address with no key record, and that address paying in full.
     let pool = Mempool::new();
-    let c = net.coin(b);
-    assert!(pool.insert_checked(&net.db, pay(c, 1_000, AppPayload::None, |t| old_sig(t, B_SK)))?);
+    let (cb, ca1, ca2) = (net.coin(b), net.coin(a), net.coin(a));
+    let bound_old = pay(cb, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, B_SK));
+    let cheap = pay(ca1, 1_000, AppPayload::None, |t| old_sig(t, A_SK));
+    let stays = pay(ca2, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK));
+    for t in [&bound_old, &cheap, &stays] {
+        assert!(pool.insert_checked(&net.db, t.clone())?);
+    }
     assert_eq!(pool.prune(&net.db), 0);
-    // With the newest block at H minus 1 the next block is H, and the pool drops what H refuses:
-    // an old key on a bound address, and a fee under the floor.
+    // With the newest block at H minus 1 the next block is H, and the pool drops what H refuses,
+    // each for its own reason.
     net.mine_to(h)?;
-    assert_eq!(pool.prune(&net.db), 1, "the pool at the height");
+    let why = |t: &Transaction| format!("{:#}", recheck_tx_for_next_block(&net.db, t).expect_err("refused at H"));
+    assert!(why(&bound_old).contains("its old key signs nothing"), "{}", why(&bound_old));
+    assert!(why(&cheap).contains("is below the floor"), "{}", why(&cheap));
+    recheck_tx_for_next_block(&net.db, &stays).context("an unbound old key paying the minimum")?;
+    assert_eq!(pool.prune(&net.db), 2, "the pool at the height");
+    assert!(pool.contains(&txid(&stays)));
+    let pool = Mempool::new();
 
     // A change of key and a spend with the key it replaces, both waiting, both valid against the
     // newest block. A record sorts first, so the miner leaves the spend out: after the record the
@@ -620,7 +682,10 @@ fn the_cairn_vectors_on_a_chain() -> Result<()> {
     let c = net.coin(a);
     for text in TEXTS {
         let text = String::from_utf8(hex::decode(text)?)?;
-        net.refused(vec![pay(c, MIN_FEE_TX, key_record(key_commitment(&key_a.1), &text), |t| old_sig(t, A_SK))], MIN_FEE_TX, "a wrong text from H");
+        // Five are refused as a key record with another text; the one with a trailing zero byte
+        // is refused sooner, as a text with a control character.
+        let reason = if text.contains('\0') { "control character" } else { "must have the text slh-dsa-sha2-128s exactly" };
+        net.refused(vec![pay(c, MIN_FEE_TX, key_record(key_commitment(&key_a.1), &text), |t| old_sig(t, A_SK))], MIN_FEE_TX, "a wrong text from H", reason);
     }
 
     // The rule everything rests on. The address is bound to the key of vector A.
@@ -630,8 +695,8 @@ fn the_cairn_vectors_on_a_chain() -> Result<()> {
         t.inputs[0].script_sig = sign(&t);
         t
     };
-    net.refused(vec![spend(&|t| old_sig(t, test_sk))], MIN_FEE_TX, "the old form with the test key, which hashes to the address");
-    net.refused(vec![spend(&|t| new_sig(t, &key_b))], MIN_FEE_TX, "the new form with the key of vector B");
+    net.refused(vec![spend(&|t| old_sig(t, test_sk))], MIN_FEE_TX, "the old form with the test key, which hashes to the address", "its old key signs nothing");
+    net.refused(vec![spend(&|t| new_sig(t, &key_b))], MIN_FEE_TX, "the new form with the key of vector B", "not the key this address's key record commits to");
     net.block(vec![spend(&|t| new_sig(t, &key_a))], MIN_FEE_TX).context("the new form with the key of vector A")?;
     Ok(())
 }
@@ -677,7 +742,8 @@ fn one_core_or_many_the_same_verdict_and_the_same_state() -> Result<()> {
         let before = (fingerprint(&one.db)?, keys_root(&one.db)?);
         for workers in [1usize, 4] {
             set_sig_workers_for_tests(Some(workers));
-            assert!(validate_and_apply_block(&one.db, &bad, epoch_of(one.next), one.next).is_err(), "{workers} threads");
+            let err = validate_and_apply_block(&one.db, &bad, epoch_of(one.next), one.next).expect_err("a bad signature");
+            assert!(format!("{err:#}").contains("signature"), "{workers} threads: refused for its signature: {err:#}");
             assert_eq!(before, (fingerprint(&one.db)?, keys_root(&one.db)?), "a refused block leaves nothing behind");
         }
     }
@@ -772,5 +838,343 @@ fn a_coinbase_from_before_h_repeated_at_the_height_it_names() -> Result<()> {
     set_tip(&net.db, &parent)?;
     assert_eq!(get_utxo_meta(&net.db, &coin)?.context("the early reward, back")?.height, early);
     assert_eq!(before, (fingerprint(&net.db)?, keys_root(&net.db)?), "as if the repeat had never been seen");
+    Ok(())
+}
+
+// A node that restarts replays the chain. The key records are state like the rest and are gathered
+// again from the first block: left as they were, the replay met its own later records. From H that
+// took a restarted node off the chain at the first block signed with a key its address had since
+// replaced; the Cairn developer found it and ran it (tip 8 back to 6).
+#[test]
+fn a_restart_gathers_the_key_records_again() -> Result<()> {
+    let (a, b) = (old_addr(A_SK), old_addr(B_SK));
+    let (k1, k2, k3) = (slh(1), slh(2), slh(3));
+    let h = 6;
+    let mut net = Net::new(h, &[a, a, b, b, b])?;
+    // Before H: B binds to K1 with its old key.
+    let c = net.coin(b);
+    net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK))], MIN_FEE_PROPOSE)?;
+    net.mine_to(h)?;
+    // From H: A, unbound until now, makes its first record with its old key; B changes its key
+    // with the key it has. Then each spends with its new key.
+    let (ca, cb) = (net.coin(a), net.coin(b));
+    net.block(
+        vec![
+            pay(ca, MIN_FEE_TX, key_record(key_commitment(&k3.1), KEY_RECORD_URI), |t| old_sig(t, A_SK)),
+            pay(cb, MIN_FEE_TX, key_record(key_commitment(&k2.1), KEY_RECORD_URI), |t| new_sig(t, &k1)),
+        ],
+        2 * MIN_FEE_TX,
+    )?;
+    let (ca, cb) = (net.coin(a), net.coin(b));
+    net.block(
+        vec![
+            pay(ca, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &k3)),
+            pay(cb, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &k2)),
+        ],
+        2 * MIN_FEE_TX,
+    )?;
+
+    let before = (net.tip, fingerprint(&net.db)?, net.keys());
+    recover_if_needed(&net.db, None).context("the restart")?;
+    assert_eq!(get_tip(&net.db)?, Some(net.tip), "the restarted node is at the same tip");
+    assert_eq!(before, (net.tip, fingerprint(&net.db)?, net.keys()));
+    recover_if_needed(&net.db, None).context("a second restart")?;
+    assert_eq!(before, (net.tip, fingerprint(&net.db)?, net.keys()));
+    Ok(())
+}
+
+// Before H, so on today's network: a binding in a block that is undone after a restart is gone,
+// as on a node that never restarted. With the key records left in place the replay found the
+// address bound, wrote no undo for the record, and the binding outlived its block.
+#[test]
+fn a_binding_undone_after_a_restart_is_gone() -> Result<()> {
+    let b = old_addr(B_SK);
+    let k1 = slh(1);
+    let mut net = Net::new(FAR, &[b, b])?;
+    net.block(vec![], 0)?;
+    let c = net.coin(b);
+    net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK))], MIN_FEE_PROPOSE)?;
+    assert_eq!(get_key(&net.db, &b)?, Some(key_commitment(&k1.1)));
+
+    recover_if_needed(&net.db, None).context("the restart")?;
+    assert_eq!(get_key(&net.db, &b)?, Some(key_commitment(&k1.1)), "the binding is there after the restart");
+    net.undo_tip()?;
+    assert_eq!(get_key(&net.db, &b)?, None, "and gone with its block");
+    assert!(net.keys().is_empty());
+    Ok(())
+}
+
+// A database written by a node that gathered no key records, started the one way that does not
+// replay the chain (a journal whose new tip is already the tip): the key records are gathered all
+// the same, once. Without that, this node would hold state at its tip and no bindings, and at H
+// it would disagree with every other node about who is bound.
+#[test]
+fn a_database_without_key_records_is_replayed_however_it_starts() -> Result<()> {
+    let b = old_addr(B_SK);
+    let k1 = slh(1);
+    let mut net = Net::new(FAR, &[b, b])?;
+    let c = net.coin(b);
+    net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK))], MIN_FEE_PROPOSE)?;
+    let parent = net.tip;
+    net.block(vec![], 0)?;
+    let state = fingerprint(&net.db)?;
+
+    // As the older node left it: blocks and state, no key records, nothing that says they were
+    // gathered; and a finished reorganization's journal still on disk.
+    net.db.keys.clear()?;
+    net.db.meta.remove(k_meta_keys_gathered())?;
+    let stale = ReorgJournal {
+        seq: 0,
+        old_tip: parent,
+        new_tip: net.tip,
+        ancestor: parent,
+        phase: Phase::Apply,
+        cursor: 1,
+        undo_path: vec![],
+        apply_path: vec![net.tip],
+    };
+    journal_write(&net.db, &stale)?;
+
+    recover_if_needed(&net.db, None).context("the first start of the new node")?;
+    assert_eq!(get_tip(&net.db)?, Some(net.tip));
+    assert_eq!(get_key(&net.db, &b)?, Some(key_commitment(&k1.1)), "the binding made before the update");
+    assert_eq!(fingerprint(&net.db)?, state);
+    assert!(net.db.meta.get(k_meta_keys_gathered())?.is_some());
+    Ok(())
+}
+
+// From H the key of the old form begins with the byte 2 or 3. A new address is the hash of the
+// byte 1 and a new public key: 33 bytes that hash to it exactly as an old key would. They are
+// refused as an old key by rule, whatever is put where the signature goes.
+#[test]
+fn from_h_the_33_bytes_of_a_new_address_are_no_old_key() -> Result<()> {
+    let n_key = slh(3);
+    let n = hash160_new(&n_key.1);
+    let h = 6;
+    let mut net = Net::new(h, &[n])?;
+    net.mine_to(h)?;
+    let c = net.coin(n);
+    let mut as_old_key = vec![1u8];
+    as_old_key.extend_from_slice(&n_key.1);
+    assert_eq!(hash160(&as_old_key), n);
+    let forged = pay(c, MIN_FEE_TX, AppPayload::None, |_| {
+        let mut s = vec![64u8];
+        s.extend_from_slice(&[0x11; 64]);
+        s.push(33);
+        s.extend_from_slice(&as_old_key);
+        s
+    });
+    let rule = "the key of the old form begins with the byte 2 or 3";
+    let waiting = validate_tx_for_mempool(&net.db, &forged).expect_err("in the pool");
+    assert!(format!("{waiting:#}").contains(rule), "{waiting:#}");
+    net.refused(vec![forged], MIN_FEE_TX, "the 33 bytes of a new address as an old key", rule);
+    net.block(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key))], MIN_FEE_TX).context("its own key")?;
+    Ok(())
+}
+
+/// A record or an attestation paid from one coin of `value`, signed with the old key `sk`.
+fn rec(coin: OutPoint, value: u64, fee: u64, app: AppPayload, sk: [u8; 32]) -> Transaction {
+    let mut t = tx_of(&[coin], &[([0x77; 20], value - fee)], app);
+    t.inputs[0].script_sig = old_sig(&t, sk);
+    t
+}
+
+// A topic's ranking is computed once a block, after its last record, and no longer after every
+// record. The same blocks applied both ways give the same application state byte for byte, after
+// every block and after blocks are undone again: in two epochs, on both sides of H, with records
+// and attestations that reorder a topic inside one block.
+#[test]
+fn ranking_once_a_block_gives_the_bytes_of_ranking_after_every_record() -> Result<()> {
+    let a = old_addr(A_SK);
+    let h = 31;
+    let value = COIN / 2;
+    let (mut once, mut each) = (Net::with_value(h, &vec![a; 60], value)?, Net::with_value(h, &vec![a; 60], value)?);
+    let app = |n: &Net| -> Vec<(Vec<u8>, Vec<u8>)> {
+        n.db.app.iter().map(|kv| kv.unwrap()).map(|(k, v)| (k.to_vec(), v.to_vec())).collect()
+    };
+    let rankings = |n: &Net, bh: &Hash32| -> Result<usize> {
+        let bytes = n.db.undo.get(k_undo(bh))?.context("undo log")?;
+        let undo: UndoLog = csd::codec::consensus_bincode().deserialize(&bytes)?;
+        Ok(undo.app_undo.iter().filter(|u| matches!(u, AppUndo::PutTopK { .. })).count())
+    };
+    // The same block on both nodes: one ranks once, the other after every record.
+    let mut both = |once: &mut Net, each: &mut Net, txs: Vec<Transaction>, fees: u64| -> Result<Hash32> {
+        let blk = once.assemble(txs, fees, |_, _| {})?;
+        set_rank_per_record_for_tests(false);
+        let bh = once.apply(blk.clone())?;
+        set_rank_per_record_for_tests(true);
+        let same = each.apply(blk);
+        set_rank_per_record_for_tests(false);
+        assert_eq!(same?, bh);
+        Ok(bh)
+    };
+
+    let mut earlier: Vec<Hash32> = vec![];
+    let mut before_last_two = None;
+    let heights = [5u64, 6, 29, 30, 31, 32];
+    for (round, height) in heights.into_iter().enumerate() {
+        while once.next < height {
+            both(&mut once, &mut each, vec![], 0)?;
+        }
+        if round == heights.len() - 2 {
+            before_last_two = Some(app(&once));
+        }
+        let from_h = pq_active(height);
+        let (record_fee, vote_fee) = if from_h { (MIN_FEE_TX, MIN_FEE_TX) } else { (MIN_FEE_PROPOSE, MIN_FEE_ATTEST) };
+        let mut txs = vec![];
+        let mut fees = 0;
+        let mut made: Vec<Hash32> = vec![];
+        for (i, topic) in ["t.one", "t.one", "t.one", "t.two", "t.two", "t.three"].into_iter().enumerate() {
+            let t = rec(once.coin(a), value, record_fee, note(topic, &format!("r{round}.{i}"), FAR), A_SK);
+            each.coin(a);
+            made.push(txid(&t));
+            fees += record_fee;
+            txs.push(t);
+        }
+        // Votes on this block's records and on earlier ones, of different weights: the second and
+        // third of this block's first topic change places, and an earlier record moves up.
+        let mut votes = vec![(made[2], 3u64), (made[1], 1), (made[4], 2)];
+        if let Some(old) = earlier.last() {
+            votes.push((*old, 5));
+        }
+        for (proposal_id, times) in votes {
+            let fee = vote_fee * times;
+            let t = rec(once.coin(a), value, fee, AppPayload::Attest { proposal_id, score: 7, confidence: 9 }, A_SK);
+            each.coin(a);
+            fees += fee;
+            txs.push(t);
+        }
+        let bh = both(&mut once, &mut each, txs, fees)?;
+        assert_eq!(app(&once), app(&each), "the application state after the block at {height}");
+        assert_eq!(fingerprint(&once.db)?, fingerprint(&each.db)?);
+        // One ranking for each topic the block touched, against one for each record.
+        // (An earlier record voted on again is in one of the same three topics.)
+        assert_eq!(rankings(&once, &bh)?, 3, "one ranking a topic at {height}");
+        assert!(rankings(&each, &bh)? >= 9, "one ranking a record at {height}");
+        earlier.extend(made);
+    }
+
+    // The last two blocks undone on both: the same bytes again, and the bytes from before them.
+    for _ in 0..2 {
+        once.undo_tip()?;
+        each.undo_tip()?;
+        assert_eq!(app(&once), app(&each));
+    }
+    assert_eq!(Some(app(&once)), before_last_two);
+    Ok(())
+}
+
+// The Cairn developer's measurement (2026-12-05): many cheap records in one topic, block after
+// block in one epoch. With a ranking after every record a block's time grew with every block
+// before it; ranked once a block it stays flat. Not part of the suite: run it for the numbers.
+//   CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test --locked --features test-bypass --test pq_rules \
+//     measure_many_records -- --ignored --nocapture --test-threads=1
+// PER_BLOCK and BLOCKS change the load (1999 and 8); RANK=each ranks after every record.
+#[test]
+#[ignore]
+fn measure_many_records_in_one_topic() -> Result<()> {
+    let a = old_addr(A_SK);
+    let h = 6;
+    let env = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let (per_block, blocks) = (env("PER_BLOCK", 1999), env("BLOCKS", 8));
+    let each = std::env::var("RANK").is_ok_and(|v| v == "each");
+    let mut net = Net::with_value(h, &[a], 40 * COIN)?;
+    net.mine_to(30)?; // the first block of an epoch of 30
+    set_rank_per_record_for_tests(each);
+    let mut prev = net.coin(a);
+    let mut value = 40 * COIN;
+    for b in 0..blocks {
+        let mut txs = Vec::with_capacity(per_block);
+        for _ in 0..per_block {
+            value -= MIN_FEE_TX;
+            let mut t = tx_of(&[prev], &[(a, value)], note("t", "x", FAR));
+            t.inputs[0].script_sig = old_sig(&t, A_SK);
+            prev = OutPoint { txid: txid(&t), vout: 0 };
+            txs.push(t);
+        }
+        let bytes: usize = txs.iter().map(|t| csd::codec::consensus_bincode().serialized_size(t).unwrap() as usize).sum();
+        let t0 = std::time::Instant::now();
+        net.block(txs, per_block as u64 * MIN_FEE_TX)?;
+        println!(
+            "MEASURE {} block {} at height {}: {} records, {} bytes, checked and applied in {:.2} s",
+            if each { "ranking after every record" } else { "ranking once a block" },
+            b + 1,
+            net.next - 1,
+            per_block,
+            bytes,
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    set_rank_per_record_for_tests(false);
+    Ok(())
+}
+
+// The tip was at H minus 1, so the pool took what the new rules admit; then a heavier branch left
+// the tip lower and the next block is before H again. What only the new rules admit leaves the
+// pool, and the coins are free for transactions the old rules take, one of them with the very
+// txid of a transaction that left.
+#[test]
+fn after_a_reorganization_to_below_h_the_pool_judges_by_the_old_rules_again() -> Result<()> {
+    let (a, b) = (old_addr(A_SK), old_addr(B_SK));
+    let (k1, n_key) = (slh(1), slh(3));
+    let n = hash160_new(&n_key.1);
+    let h = 8;
+    let mut net = Net::new(h, &[a, a, b, b, n])?;
+    let c = net.coin(b);
+    net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK))], MIN_FEE_PROPOSE)?;
+    net.mine_to(h)?;
+
+    let pool = Mempool::new();
+    let (ca, ca2, cb, cn) = (net.coin(a), net.coin(a), net.coin(b), net.coin(n));
+    let cheap_record = pay(ca, MIN_FEE_TX, note("csd.talk", "x", FAR), |t| old_sig(t, A_SK));
+    let new_address = pay(cn, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key));
+    let bound_new = pay(cb, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &k1));
+    let either_side = pay(ca2, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK));
+    for t in [&cheap_record, &new_address, &bound_new, &either_side] {
+        assert!(pool.insert_checked(&net.db, t.clone())?);
+    }
+    assert_eq!(pool.prune(&net.db), 0, "all four wait for block H");
+
+    net.undo_tip()?;
+    assert!(!pq_active(net.next));
+    let why = |t: &Transaction| format!("{:#}", recheck_tx_for_next_block(&net.db, t).expect_err("refused before H"));
+    assert!(why(&cheap_record).contains("fee too low for propose"), "{}", why(&cheap_record));
+    assert!(why(&new_address).contains("bad scriptsig len"), "{}", why(&new_address));
+    assert!(why(&bound_new).contains("bad scriptsig len"), "{}", why(&bound_new));
+    assert_eq!(pool.prune(&net.db), 3, "what only the new rules admit leaves the pool");
+    assert!(pool.contains(&txid(&either_side)));
+
+    // B's old key still spends before H: the same transaction in the old form, the same txid.
+    let bound_old = pay(cb, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, B_SK));
+    assert_eq!(txid(&bound_old), txid(&bound_new));
+    assert!(pool.insert_checked(&net.db, bound_old)?, "the old form of a transaction that left");
+    assert!(pool.insert_checked(&net.db, pay(ca, MIN_FEE_PROPOSE, note("csd.talk", "x", FAR), |t| old_sig(t, A_SK)))?);
+    Ok(())
+}
+
+// From H the whole of a coinbase's signature area is at most 256 bytes, and the miner's workers
+// add to it after the template is built. However long the host name and the miner's id, the
+// template leaves them the room, and the block they finish is valid.
+#[test]
+fn from_h_the_miners_coinbase_keeps_room_for_what_its_workers_add() -> Result<()> {
+    let a = old_addr(A_SK);
+    let h = 6;
+    let mut net = Net::new(h, &[a])?;
+    net.mine_to(h)?;
+    std::env::set_var("CSD_MINER_ID", "m".repeat(400));
+    let built = build_template_for_tests(&net.db, &Mempool::new(), [0x99; 20], net.next, 100, 1_000_000);
+    std::env::remove_var("CSD_MINER_ID");
+    let (mut txs, _ids, _fees) = built?;
+    assert_eq!(txs[0].inputs[0].script_sig.len(), 256 - COINBASE_WORKER_BYTES);
+    // The most a worker adds: a zero and its name, then a zero and its counter.
+    let area = &mut txs[0].inputs[0].script_sig;
+    area.push(0);
+    area.extend_from_slice(format!("worker:{}", u64::MAX).as_bytes());
+    area.push(0);
+    area.extend_from_slice(&u64::MAX.to_le_bytes());
+    assert_eq!(area.len(), 256);
+    let mut header = make_test_header(&net.db, net.tip, &txs, net.next)?;
+    header.version = HEADER_VERSION_PQ;
+    net.apply(Block { header, txs }).context("the block the workers finished")?;
     Ok(())
 }

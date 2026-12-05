@@ -87,10 +87,10 @@ fn a_valid_block_above_1_mib_is_accepted_by_consensus_and_refused_by_the_transpo
     // The transport refuses it: no server writes it, and no requester reads it.
     let answer = SyncResponse::Block { block };
     let bytes = c.serialize(&answer)?;
-    let read = futures::executor::block_on(SyncCodec.read_response(&SYNC_PROTO, &mut Cursor::new(bytes)));
+    let read = futures::executor::block_on(SyncCodec::default().read_response(&SYNC_PROTO, &mut Cursor::new(bytes)));
     let Err(err) = read else { panic!("a {size}-byte block answer was read") };
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{err}");
-    let written = futures::executor::block_on(SyncCodec.write_response(&SYNC_PROTO, &mut Cursor::new(Vec::new()), answer));
+    let written = futures::executor::block_on(SyncCodec::default().write_response(&SYNC_PROTO, &mut Cursor::new(Vec::new()), answer));
     assert!(written.is_err(), "a {size}-byte block answer was written");
     println!("[residual] a valid {size}-byte block: applied, and refused on read and on write");
     Ok(())

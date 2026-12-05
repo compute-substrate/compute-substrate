@@ -1209,6 +1209,21 @@ async fn tip(State(st): State<ApiState>) -> Json<TipResp> {
 /// What the next block is checked under, so a wallet need not carry these numbers: whether the
 /// post-quantum rules apply to it, the height they start at (null while none is set), and the
 /// least a transaction may pay. Amounts are in base units.
+/// The miner's own text in a coinbase's signature area. Before H it follows the height and one
+/// byte; from H it follows the height, the version byte and the signature root.
+fn coinbase_text(script_sig: &[u8], height: Option<u64>) -> Option<String> {
+    let start = if height.is_some_and(crate::params::pq_active) {
+        crate::params::COINBASE_FIXED_BYTES_PQ
+    } else {
+        9
+    };
+    if script_sig.len() > start {
+        std::str::from_utf8(&script_sig[start..]).ok().map(|s| s.to_string())
+    } else {
+        None
+    }
+}
+
 async fn rules_get(State(st): State<ApiState>) -> Json<serde_json::Value> {
     use crate::params::*;
     let tip = get_tip(&st.db).ok().flatten().unwrap_or([0u8; 32]);
@@ -1324,13 +1339,7 @@ let txs_json: Vec<serde_json::Value> = blk
             // So decode printable text after the first 0x00, if present.
 
 let script_sig_text = if inp.prevout.txid == [0u8; 32] && inp.prevout.vout == u32::MAX {
-    if inp.script_sig.len() > 9 {
-        std::str::from_utf8(&inp.script_sig[9..])
-            .ok()
-            .map(|s| s.to_string())
-    } else {
-        None
-    }
+    coinbase_text(&inp.script_sig, height)
 } else {
     None
 };
@@ -1772,13 +1781,7 @@ fn tx_get_blocking(
                 let script_sig_hex = format!("0x{}", hex::encode(&inp.script_sig));
 
                 let script_sig_text = if inp.prevout.txid == [0u8; 32] && inp.prevout.vout == u32::MAX {
-                    if inp.script_sig.len() > 9 {
-                        std::str::from_utf8(&inp.script_sig[9..])
-                            .ok()
-                            .map(|s| s.to_string())
-                    } else {
-                        None
-                    }
+                    coinbase_text(&inp.script_sig, Some(height))
                 } else {
                     None
                 };
@@ -4308,6 +4311,25 @@ mod pq_api_tests {
         let hi = HeaderIndex { hash: [height as u8 + 1; 32], parent: [0u8; 32], height, chainwork: height as u128, bits: 0, time: 0 };
         put_hidx(&st.db, &hi).unwrap();
         set_tip(&st.db, &hi.hash).unwrap();
+    }
+
+    // A coinbase's own text follows the height and one byte before the switch-on height, and the
+    // height, the version byte and the signature root from it: the root is not read as text.
+    #[test]
+    fn a_coinbase_s_text_starts_after_what_the_rules_put_before_it() {
+        let mut old = 7u64.to_le_bytes().to_vec();
+        old.push(0);
+        old.extend_from_slice(b"host:1:default");
+        assert_eq!(coinbase_text(&old, Some(7)).as_deref(), Some("host:1:default"));
+        assert_eq!(coinbase_text(&old, None).as_deref(), Some("host:1:default"));
+
+        let cb = crate::chain::mine::coinbase_pq([0u8; 20], 1, 12, &[b'r'; 32], Some(b"host:1:default"));
+        let area = &cb.inputs[0].script_sig;
+        crate::params::set_pq_activation_height_for_tests(Some(10));
+        let (at, before) = (coinbase_text(area, Some(12)), coinbase_text(&old, Some(7)));
+        crate::params::set_pq_activation_height_for_tests(None);
+        assert_eq!(at.as_deref(), Some("host:1:default"));
+        assert_eq!(before.as_deref(), Some("host:1:default"), "a block before the height reads as before");
     }
 
     // What a wallet reads instead of carrying the numbers: today's floors while the next block is
