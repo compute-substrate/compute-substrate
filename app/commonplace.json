@@ -1,7 +1,7 @@
 {
   "about": "The release of Commonplace this app carries and opens from your own computer. Commonplace is one example of an app built on Compute Substrate; anyone can build others. The build checks out this commit, builds it, and refuses to continue unless the result has exactly this IPFS address, so what ships is the published release, byte for byte.",
   "repository": "intervalplace/commonplace",
-  "commit": "40e1b2b0ef92fb855b7cdbc6c399027ba929a1a4",
-  "cid": "bafybeih23ol3ad7x6bbsuuvjbujks4lruojmnj7vdsid62no7dywcqht2y",
-  "release": "v0.5.60"
+  "commit": "44eacbf173406481cb5e4ee3cd19661662d5c7c5",
+  "cid": "bafybeidfcr2m2jpmu4q5vzi2uxbvbf6xsk2asiq27uywryuyda4sxfn6i4",
+  "release": "v0.5.61"
 }
