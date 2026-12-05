@@ -1237,6 +1237,10 @@ async fn rules_get(State(st): State<ApiState>) -> Json<serde_json::Value> {
         "new_rules": new,
         "min_fee": if new { serde_json::json!({ "per_tx": MIN_FEE_TX, "per_byte": MIN_FEE_PER_BYTE }) }
                    else { serde_json::json!({ "propose": MIN_FEE_PROPOSE, "attest": MIN_FEE_ATTEST }) },
+        // What this node passes on and mines under the new rules: its own floor, which is no
+        // rule. A wallet that sends through this node pays at least this.
+        "node_min_fee": if new { let (per_tx, per_byte) = st.mempool.min_fee(); serde_json::json!({ "per_tx": per_tx, "per_byte": per_byte }) }
+                        else { serde_json::Value::Null },
         "min_output": if new { MIN_OUTPUT_VALUE } else { 0 },
         "max_block_bytes": max_block_bytes(next),
         "reward_wait_blocks": if new { COINBASE_MATURITY } else { 0 },
@@ -4368,6 +4372,7 @@ mod pq_api_tests {
         let Json(v) = rules_get(State(st.clone())).await;
         assert_eq!((v["new_rules"].as_bool(), v["switch_on_height"].is_null(), v["next_height"].as_u64()), (Some(false), true, Some(9)));
         assert_eq!((v["min_fee"]["propose"].as_u64(), v["min_fee"]["attest"].as_u64()), (Some(25_000_000), Some(5_000_000)));
+        assert!(v["node_min_fee"].is_null(), "before the height a node has no floor of its own");
         assert_eq!(v["max_block_bytes"].as_u64(), Some(2 * 1024 * 1024));
 
         crate::params::set_pq_activation_height_for_tests(Some(10));
@@ -4377,7 +4382,8 @@ mod pq_api_tests {
         let Json(v) = rules_get(State(st.clone())).await;
         crate::params::set_pq_activation_height_for_tests(None);
         assert_eq!((v["new_rules"].as_bool(), v["next_height"].as_u64()), (Some(true), Some(10)), "the next block is the first under the new rules");
-        assert_eq!((v["min_fee"]["per_tx"].as_u64(), v["min_fee"]["per_byte"].as_u64(), v["min_output"].as_u64()), (Some(100_000), Some(10), Some(10_000)));
+        assert_eq!((v["min_fee"]["per_tx"].as_u64(), v["min_fee"]["per_byte"].as_u64(), v["min_output"].as_u64()), (Some(10_000), Some(1), Some(10_000)));
+        assert_eq!((v["node_min_fee"]["per_tx"].as_u64(), v["node_min_fee"]["per_byte"].as_u64()), (Some(100_000), Some(10)), "this node's own floor, which is no rule");
         assert_eq!((v["max_block_bytes"].as_u64(), v["reward_wait_blocks"].as_u64()), (Some(8 * 1024 * 1024), Some(100)));
         assert_eq!((v["key_record"]["topic"].as_str(), v["key_record"]["text"].as_str()), (Some("csd.key"), Some("slh-dsa-sha2-128s")));
     }

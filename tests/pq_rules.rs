@@ -17,13 +17,13 @@ use csd::crypto::{
     hash160, hash160_new, key_commitment, sig_tree_root, sighash, sign_slh_digest,
     sign_tx_compact_secp256k1, slh_keypair_from_seed, txid,
 };
-use csd::net::mempool::Mempool;
+use csd::net::mempool::{Mempool, DEFAULT_MIN_FEE_PER_BYTE, DEFAULT_MIN_FEE_TX};
 use csd::params::{
     block_reward, pq_active, set_pq_activation_height_for_tests, set_rank_per_record_for_tests,
     set_sig_workers_for_tests, COIN, MIN_FEE_ATTEST,
     COINBASE_MATURITY, MAX_BLOCK_INPUTS_PQ,
     HEADER_VERSION_PQ, KEY_RECORD_DOMAIN, KEY_RECORD_URI, MAX_BLOCK_BYTES, MIN_FEE_PROPOSE,
-    MIN_FEE_TX, SCRIPTSIG_NEW_BYTES,
+    MIN_FEE_PER_BYTE, MIN_FEE_TX, SCRIPTSIG_NEW_BYTES,
 };
 use csd::state::app_state::{epoch_of, get_proposal, record_author, AppUndo};
 use csd::state::db::{
@@ -217,6 +217,17 @@ fn pay(coin: OutPoint, fee: u64, app: AppPayload, sign: impl Fn(&Transaction) ->
     t
 }
 
+/// The pool of a node whose operator asks for no more than the rules do. The tests of what the
+/// rules do to a waiting transaction use it, so that only a rule removes one; what a node asks
+/// on its own has its test (`from_h_a_node_asks_more_than_the_rules_do`).
+fn pool_at_the_rules_floor() -> Mempool {
+    Mempool::new().with_min_fee(MIN_FEE_TX, MIN_FEE_PER_BYTE)
+}
+
+/// What the kit and the node's wallet paid in the two files they share: the fee a node passes on
+/// by default, ten times the floor of the rules.
+const SHARED_FEE: u64 = DEFAULT_MIN_FEE_TX;
+
 #[test]
 fn before_h_nothing_new_is_valid_and_key_records_are_gathered() -> Result<()> {
     let (a, b) = (old_addr(A_SK), old_addr(B_SK));
@@ -351,10 +362,11 @@ fn from_h_fees_outputs_versions_and_the_rewards_wait() -> Result<()> {
 
     // The flat minimum, to the base unit.
     let c = net.coin(a);
-    net.refused(vec![pay(c, MIN_FEE_TX - 1, AppPayload::None, |t| old_sig(t, A_SK))], MIN_FEE_TX - 1, "one base unit under the flat minimum", "is below the floor of 100000");
+    net.refused(vec![pay(c, MIN_FEE_TX - 1, AppPayload::None, |t| old_sig(t, A_SK))], MIN_FEE_TX - 1, "one base unit under the flat minimum", &format!("fee {} is below the floor of {MIN_FEE_TX}", MIN_FEE_TX - 1));
     net.block(vec![pay(c, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK))], MIN_FEE_TX)?;
 
-    // The minimum per byte: two new-form signatures make a transaction over 10,000 bytes.
+    // The minimum per byte: two new-form signatures make a transaction over 10,000 bytes, where
+    // the minimum per byte is the larger of the two.
     let (c1, c2) = (net.coin(n), net.coin(m));
     let build = |fee: u64| {
         let mut t = tx_of(&[c1, c2], &[([0x77; 20], 2 * COIN - fee)], AppPayload::None);
@@ -365,8 +377,9 @@ fn from_h_fees_outputs_versions_and_the_rewards_wait() -> Result<()> {
     };
     let bytes = csd::codec::consensus_bincode().serialized_size(&build(MIN_FEE_TX))?;
     assert!(bytes > 10_000, "two signatures are {bytes} bytes");
-    let floor = bytes * 10;
-    net.refused(vec![build(floor - 1)], floor - 1, "one base unit under ten a byte", "is below the floor of");
+    let floor = bytes * MIN_FEE_PER_BYTE;
+    assert!(floor > MIN_FEE_TX);
+    net.refused(vec![build(floor - 1)], floor - 1, "one base unit under the minimum per byte", &format!("fee {} is below the floor of {floor}", floor - 1));
     net.block(vec![build(floor)], floor)?;
 
     // A new output under the floor, and a version other than 1.
@@ -592,7 +605,7 @@ fn the_miner_and_the_pool_follow_the_height_and_key_changes() -> Result<()> {
     // Two blocks before H the old rules still judge a waiting transaction. Three wait, each
     // differing from a transaction that stays in one thing only: B's old key with a full fee (B
     // is bound), a small fee from an address with no key record, and that address paying in full.
-    let pool = Mempool::new();
+    let pool = pool_at_the_rules_floor();
     let (cb, ca1, ca2) = (net.coin(b), net.coin(a), net.coin(a));
     let bound_old = pay(cb, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, B_SK));
     let cheap = pay(ca1, 1_000, AppPayload::None, |t| old_sig(t, A_SK));
@@ -610,7 +623,7 @@ fn the_miner_and_the_pool_follow_the_height_and_key_changes() -> Result<()> {
     recheck_tx_for_next_block(&net.db, &stays).context("an unbound old key paying the minimum")?;
     assert_eq!(pool.prune(&net.db), 2, "the pool at the height");
     assert!(pool.contains(&txid(&stays)));
-    let pool = Mempool::new();
+    let pool = pool_at_the_rules_floor();
 
     // A change of key and a spend with the key it replaces, both waiting, both valid against the
     // newest block. A record sorts first, so the miner leaves the spend out: after the record the
@@ -1124,7 +1137,7 @@ fn after_a_reorganization_to_below_h_the_pool_judges_by_the_old_rules_again() ->
     net.block(vec![pay(c, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK))], MIN_FEE_PROPOSE)?;
     net.mine_to(h)?;
 
-    let pool = Mempool::new();
+    let pool = pool_at_the_rules_floor();
     let (ca, ca2, cb, cn) = (net.coin(a), net.coin(a), net.coin(b), net.coin(n));
     let cheap_record = pay(ca, MIN_FEE_TX, note("csd.talk", "x", FAR), |t| old_sig(t, A_SK));
     let new_address = pay(cn, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key));
@@ -1194,6 +1207,77 @@ fn shared(name: &str) -> std::collections::HashMap<String, String> {
         .map(|(k, v)| (k.to_string(), v.trim().to_string()))
         .collect()
 }
+// From H the rules ask little and a node asks more. The floor of the rules is the lowest there
+// is to choose, set once. The price of a transaction is each node's own: ten times that floor
+// unless its operator says otherwise. So a block may carry a transaction at the rules' floor; a
+// node at its default does not keep one, and says so before it checks a signature; a node told to
+// ask no more than the rules takes it and mines it; and before H a node has no floor of its own.
+#[test]
+fn from_h_a_node_asks_more_than_the_rules_do() -> Result<()> {
+    assert_eq!((DEFAULT_MIN_FEE_TX, DEFAULT_MIN_FEE_PER_BYTE), (10 * MIN_FEE_TX, 10 * MIN_FEE_PER_BYTE));
+    let a = old_addr(A_SK);
+    let (n_key, m_key) = (slh(3), slh(4));
+    let (n, m) = (hash160_new(&n_key.1), hash160_new(&m_key.1));
+    let h = 7;
+    let mut net = Net::new(h, &[a, a, a, a, n, m])?;
+    net.mine_to(h - 1)?;
+    let (default, asks_less) = (Mempool::new(), pool_at_the_rules_floor());
+    assert_eq!(default.min_fee(), (DEFAULT_MIN_FEE_TX, DEFAULT_MIN_FEE_PER_BYTE));
+    assert_eq!(Mempool::new().with_min_fee(0, 0).min_fee(), (MIN_FEE_TX, MIN_FEE_PER_BYTE), "asking for less than the rules changes nothing");
+    let refused = |pool: &Mempool, net: &Net, t: &Transaction| format!("{:#}", pool.insert_checked(&net.db, t.clone()).expect_err("refused"));
+    let own_floor = |floor: u64| format!("below what this node passes on ({floor} for this transaction)");
+
+    // Two blocks before H a payment with a small fee waits at any node, as it does today.
+    let early = pay(net.coin(a), 2 * MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK));
+    assert!(default.insert_checked(&net.db, early.clone())?, "before H a node has no floor of its own");
+    assert_eq!(default.prune(&net.db), 0);
+    // At H the rules still allow it, and the node no longer keeps what it would not take now.
+    net.mine_to(h)?;
+    recheck_tx_for_next_block(&net.db, &early).context("the rules allow twice their floor")?;
+    assert_eq!(default.prune(&net.db), 1, "a node does not keep, or mine, what is below its own floor");
+
+    // The flat floor. The rules take 0.0001; a node at its default takes 0.001, to the base unit.
+    let (c, c_bent) = (net.coin(a), net.coin(a));
+    let at_rules = pay(c, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK));
+    validate_tx_for_mempool(&net.db, &at_rules).context("the rules take their own floor")?;
+    assert!(refused(&default, &net, &at_rules).contains(&own_floor(DEFAULT_MIN_FEE_TX)), "{}", refused(&default, &net, &at_rules));
+    let under = pay(c, DEFAULT_MIN_FEE_TX - 1, AppPayload::None, |t| old_sig(t, A_SK));
+    assert!(refused(&default, &net, &under).contains(&own_floor(DEFAULT_MIN_FEE_TX)));
+    assert!(asks_less.insert_checked(&net.db, at_rules.clone())?, "a node told to ask no more than the rules");
+
+    // The node's floor comes first: a transaction it would not keep buys no signature check.
+    let mut bent = pay(c_bent, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK));
+    bent.inputs[0].script_sig[10] ^= 1;
+    assert!(refused(&default, &net, &bent).contains("below what this node passes on"), "{}", refused(&default, &net, &bent));
+    assert!(!refused(&asks_less, &net, &bent).contains("below what this node passes on"), "at the rules' floor it is the signature that fails");
+
+    // The floor per byte, with two new-form signatures: over 10,000 bytes.
+    let (c1, c2) = (net.coin(n), net.coin(m));
+    let build = |fee: u64| {
+        let mut t = tx_of(&[c1, c2], &[([0x77; 20], 2 * COIN - fee)], AppPayload::None);
+        let (s1, s2) = (new_sig(&t, &n_key), new_sig(&t, &m_key));
+        t.inputs[0].script_sig = s1;
+        t.inputs[1].script_sig = s2;
+        t
+    };
+    let bytes = csd::codec::consensus_bincode().serialized_size(&build(MIN_FEE_TX))?;
+    let (rules, node) = (bytes * MIN_FEE_PER_BYTE, bytes * DEFAULT_MIN_FEE_PER_BYTE);
+    assert!(rules > MIN_FEE_TX && node > DEFAULT_MIN_FEE_TX);
+    let wide = build(rules);
+    validate_tx_for_mempool(&net.db, &wide).context("the rules take one base unit a byte")?;
+    assert!(refused(&default, &net, &wide).contains(&own_floor(node)), "{}", refused(&default, &net, &wide));
+    assert!(refused(&default, &net, &build(node - 1)).contains(&own_floor(node)));
+    assert!(default.insert_checked(&net.db, build(node))?, "ten base units a byte");
+    assert!(default.insert_checked(&net.db, pay(c, DEFAULT_MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK)))?, "0.001");
+
+    // The node that asks less mines what it holds, and its block is a block like any other.
+    assert!(asks_less.insert_checked(&net.db, wide.clone())?);
+    let (txs, _ids, fees) = build_template_for_tests(&net.db, &asks_less, [0x99; 20], net.next, 100, 1_000_000)?;
+    assert_eq!((txs.len(), fees), (3, MIN_FEE_TX + rules), "the coinbase and both transactions at the rules' floor");
+    net.block(vec![at_rules, wide], MIN_FEE_TX + rules).context("a block of transactions at the rules' floor")?;
+    Ok(())
+}
+
 fn coin_text(c: &OutPoint) -> String {
     format!("{}:{}", hex::encode(c.txid), c.vout)
 }
@@ -1250,7 +1334,8 @@ fn a_transaction_the_kit_signed_is_taken_by_the_node() -> Result<()> {
     assert!(format!("{err:#}").contains("signature"), "{err:#}");
 
     validate_tx_for_mempool(&net.db, &tx).context("the kit's transaction, waiting")?;
-    net.block(vec![tx], MIN_FEE_TX).context("the kit's transaction, in a block")?;
+    assert!(Mempool::new().insert_checked(&net.db, tx.clone())?, "a node at its default takes what the kit pays");
+    net.block(vec![tx], SHARED_FEE).context("the kit's transaction, in a block")?;
     Ok(())
 }
 
@@ -1268,7 +1353,7 @@ fn the_transaction_the_kit_checks_is_one_the_node_takes() -> Result<()> {
     assert_eq!(tx.inputs[0].prevout, c);
     validate_tx_for_mempool(&net.db, &tx).context("the node's transaction, waiting")?;
     let id = txid(&tx);
-    net.block(vec![tx], MIN_FEE_TX)?;
+    net.block(vec![tx], SHARED_FEE)?;
     assert_eq!(get_proposal(&net.db, &id)?.context("the record")?.proposer, b, "the author is the coin's owner");
     Ok(())
 }
@@ -1284,7 +1369,7 @@ fn print_what_is_shared_with_the_kit() -> Result<()> {
     println!("KIT coin1 {}", coin_text(&c1));
     println!("KIT coin2 {}", coin_text(&c2));
     let (_net, b, k1, c) = node_scene()?;
-    let tx = pay(c, MIN_FEE_TX, note("csd.talk", "signed by the node", FAR), |t| new_sig(t, &k1));
+    let tx = pay(c, SHARED_FEE, note("csd.talk", "signed by the node", FAR), |t| new_sig(t, &k1));
     println!("NODE address {}", hex::encode(b));
     println!("NODE commitment {}", hex::encode(key_commitment(&k1.1)));
     println!("NODE coin {}", coin_text(&c));

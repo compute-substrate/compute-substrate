@@ -2,7 +2,7 @@
 # A local network of real nodes taken through the height the rules change.
 #
 #   n1  updated, mines
-#   n2  updated, follows n1
+#   n2  updated, follows n1, told to pass on whatever the rules allow (--min-fee 10000 --min-fee-per-byte 1)
 #   n3  not updated: the binary of the release before the change, follows n1
 #
 # Real proof of work from the real first block, on this machine's own ports, in a temporary
@@ -17,7 +17,9 @@
 #      node lists as available only the coin that is no young reward, and `csd spend` with the new
 #      key (`--privkey <newkey>@<address>`) picks it and pays. n2 takes that block. n3 does not,
 #      and stays at the block before it.
-#   4. n2 is stopped and started again, and comes back to n1's tip with the same key record.
+#   4. The price is the node's own: a payment at the floor of the rules (0.0001) is not taken by
+#      n1, which asks 0.001 as every node does by default, and is taken by n2.
+#   5. n2 is stopped and started again, and comes back to n1's tip with the same key record.
 #
 # Build first, both in debug:
 #   new binary   cargo build --features test-height --bin csd       (on the branch with the change)
@@ -93,7 +95,7 @@ wait_until 60 "n1 to answer" get 1 /tip >/dev/null
 PEER="$(get 1 /p2p/info | jq -r '.peer_id')"
 [[ -n "$PEER" && "$PEER" != null ]] || fail "n1 did not say its peer id"
 BOOT="$(p2p 1)/p2p/$PEER"
-start n2 2 "$NEW_BIN" --bootnodes "$BOOT"
+start n2 2 "$NEW_BIN" --bootnodes "$BOOT" --min-fee 10000 --min-fee-per-byte 1
 start n3 3 "$OLD_BIN" --bootnodes "$BOOT"
 wait_until 60 "n2 and n3 to answer" bash -c "curl -sf http://$(rpc 2)/tip >/dev/null && curl -sf http://$(rpc 3)/tip >/dev/null"
 [[ "$(get 1 /rules | jq -r '.switch_on_height')" == "$H" ]] || fail "n1 does not carry the height $H (was it built with --features test-height?)"
@@ -153,9 +155,25 @@ N3="$(height 3)"
 [[ "$N3" == "$((SPENT_AT - 1))" ]] || fail "the old node is at $N3; it should have stopped at $((SPENT_AT - 1)), the block before the first one that uses the new form"
 ok "the node from before the change stopped at block $N3, before the first block that uses the new form"
 
-# ── 4. a restart ─────────────────────────────────────────────────────────────
+# ── 4. the price is the node's own ───────────────────────────────────────────
+[[ "$(get 1 /rules | jq -c '[.min_fee.per_tx, .node_min_fee.per_tx]')" == "[10000,100000]" ]] || fail "n1 says of its floors: $(get 1 /rules | jq -c '{min_fee, node_min_fee}')"
+[[ "$(get 2 /rules | jq -c '[.min_fee.per_tx, .node_min_fee.per_tx]')" == "[10000,10000]" ]] || fail "n2 says of its floors: $(get 2 /rules | jq -c '{min_fee, node_min_fee}')"
+HOME="$RUN" "$NEW_BIN" spend --privkey "${NEW_KEY}@${ADDR}" --output "${ADDR}:500000" --fee 10000 \
+  --rpc-url "http://$(rpc 1)" >"$RUN/cheap.json" || fail "the wallet could not sign the payment at the rules' floor: $(tail -c 300 "$RUN/cheap.json")"
+jq -e '.submit.resp.ok == false' "$RUN/cheap.json" >/dev/null || fail "n1 took a payment below its own floor: $(jq -c .submit "$RUN/cheap.json")"
+grep -q "below what this node passes on" "$RUN/cheap.json" || fail "n1 refused the payment for another reason: $(jq -c .submit "$RUN/cheap.json")"
+CHEAP="$(jq -r .txid "$RUN/cheap.json")"
+TAKEN="$(jq -c '{tx: .tx}' "$RUN/cheap.json" | curl -s --max-time 30 -X POST -H 'content-type: application/json' --data-binary @- "http://$(rpc 2)/tx/submit")"
+[[ "$(jq -r .ok <<<"$TAKEN")" == true ]] || fail "n2, told to ask no more than the rules, refused it: $TAKEN"
+sleep 5
+POOL1="$(get 1 /mempool/txids)"; POOL2="$(get 2 /mempool/txids)"
+[[ "$POOL2" == *"${CHEAP#0x}"* ]] || fail "n2 does not hold the payment it took"
+[[ "$POOL1" != *"${CHEAP#0x}"* ]] || fail "n1 holds a payment below its own floor, passed on by n2"
+ok "the price is the node's own: a payment at the floor of the rules is not taken by n1 at its default, and is taken by n2"
+
+# ── 5. a restart ─────────────────────────────────────────────────────────────
 stop n2
-start n2 2 "$NEW_BIN" --bootnodes "$BOOT"
+start n2 2 "$NEW_BIN" --bootnodes "$BOOT" --min-fee 10000 --min-fee-per-byte 1
 wait_until 120 "n2 to answer again" get 2 /tip >/dev/null
 TIP="$(height 1)"
 wait_until 300 "n2 back at n1's tip" same_at "$TIP" 1 2

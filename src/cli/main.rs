@@ -232,6 +232,14 @@ pub enum Commands {
         #[arg(long)]
         stop_on_stdin_close: bool,
 
+        /// The lowest fee this node passes on and mines, in base units, once the new rules apply.
+        /// This node's own choice and no rule of the network, whose floor is 10000.
+        #[arg(long, default_value_t = crate::net::mempool::DEFAULT_MIN_FEE_TX)]
+        min_fee: u64,
+
+        /// The same for each byte of a transaction. The network's floor is 1.
+        #[arg(long, default_value_t = crate::net::mempool::DEFAULT_MIN_FEE_PER_BYTE)]
+        min_fee_per_byte: u64,
     },
 
     /// Wallet and transaction tools
@@ -1574,6 +1582,8 @@ Commands::Node {
     bootnode,
     rpc_allow_any_origin,
     stop_on_stdin_close,
+    min_fee,
+    min_fee_per_byte,
 } => {
 
             
@@ -1666,7 +1676,7 @@ Commands::Node {
             crate::chain::genesis::ensure_genesis(db.clone(), gblock.clone())?;
             let genesis_hash = crate::chain::index::header_hash(&gblock.header);
 
-            let mempool = Arc::new(crate::net::mempool::Mempool::new());
+            let mempool = Arc::new(crate::net::mempool::Mempool::new().with_min_fee(min_fee, min_fee_per_byte));
 
             let chain_lock = crate::chain::lock::new_chain_lock();
 

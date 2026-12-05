@@ -27,8 +27,23 @@ const MAX_MEMPOOL_SPENT: usize = 200_000; // cap spent-outpoint index growth (Do
 /// Unit: "ppm-per-byte" = fee * 1_000_000 / tx_bytes.
 const MIN_FEERATE_PPM: u64 = 1;
 
+/// The lowest fee this node passes on and mines from the switch-on height, unless its operator
+/// says otherwise (`csd node --min-fee`, `--min-fee-per-byte`): 0.001 for a transaction, and 10
+/// base units for each of its bytes.
+///
+/// This is no rule of the network. The rules have their own floor, ten times lower, which never
+/// moves (`params::MIN_FEE_TX`, `MIN_FEE_PER_BYTE`): a block that carries a cheaper transaction is
+/// as valid as any other, and a peer that sends one has done nothing wrong. The price lives here
+/// because here it can follow the worth of a unit: a miner or a node asks for more or for less
+/// by its own choice, and nobody has to agree.
+pub const DEFAULT_MIN_FEE_TX: u64 = 100_000; // 0.001
+pub const DEFAULT_MIN_FEE_PER_BYTE: u64 = 10;
+
 pub struct Mempool {
     inner: RwLock<Inner>,
+    /// This node's own fee floor from the switch-on height (DEFAULT_MIN_FEE_TX).
+    min_fee_tx: u64,
+    min_fee_per_byte: u64,
     max_txs: usize,
     max_bytes: usize,
     max_spent: usize,
@@ -92,15 +107,45 @@ impl Mempool {
     pub fn new() -> Self {
         Self {
             inner: RwLock::new(Inner::default()),
+            min_fee_tx: DEFAULT_MIN_FEE_TX,
+            min_fee_per_byte: DEFAULT_MIN_FEE_PER_BYTE,
             max_txs: MAX_MEMPOOL_TXS,
             max_bytes: MAX_MEMPOOL_BYTES,
             max_spent: MAX_MEMPOOL_SPENT,
         }
     }
 
+    /// The same pool with this node's own fee floor. Asking for less than the rules do changes
+    /// nothing, so the floor is never below theirs.
+    pub fn with_min_fee(mut self, per_tx: u64, per_byte: u64) -> Self {
+        self.min_fee_tx = per_tx.max(crate::params::MIN_FEE_TX);
+        self.min_fee_per_byte = per_byte.max(crate::params::MIN_FEE_PER_BYTE);
+        self
+    }
+
+    /// This node's own fee floor from the switch-on height: (for a transaction, for each byte).
+    pub fn min_fee(&self) -> (u64, u64) {
+        (self.min_fee_tx, self.min_fee_per_byte)
+    }
+
+    /// The fee this node asks of `tx` and is not paid, once the new rules apply to the next
+    /// block. None before then, when the fee is enough, and for a transaction whose coins
+    /// cannot be read (the checks of the rules say what is wrong with that one).
+    fn own_floor_unpaid(&self, db: &crate::state::db::Stores, tx: &Transaction, tx_bytes: u64) -> Option<u64> {
+        let next = crate::state::utxo::next_block_height(db).ok()?;
+        if !crate::params::pq_active(next) {
+            return None;
+        }
+        let (fee, _) = compute_fee_and_feerate_ppm(db, tx, tx_bytes).ok()?;
+        let floor = self.min_fee_tx.max(tx_bytes.saturating_mul(self.min_fee_per_byte));
+        (fee < floor).then_some(floor)
+    }
+
     pub fn new_with_limits(max_txs: usize, max_bytes: usize, max_spent: usize) -> Self {
         Self {
             inner: RwLock::new(Inner::default()),
+            min_fee_tx: DEFAULT_MIN_FEE_TX,
+            min_fee_per_byte: DEFAULT_MIN_FEE_PER_BYTE,
             max_txs,
             max_bytes,
             max_spent,
@@ -271,6 +316,12 @@ impl Mempool {
         let id = txid(&tx);
         if self.contains(&id) {
             return Ok(false);
+        }
+
+        // This node's own floor first, so that a transaction it would not keep buys no signature
+        // check here. It is refused, not faulted: the rules may well allow it.
+        if let Some(floor) = self.own_floor_unpaid(db, &tx, tx_bytes_u64) {
+            bail!("the fee is below what this node passes on ({floor} for this transaction); the network's own floor is lower, and another node may take it");
         }
 
         // Strong checks against current canonical UTXO set.
@@ -482,7 +533,13 @@ impl Mempool {
                 None => false,
             };
 
-            if oversized || too_low_feerate || expired || still_admissible(db, &tx).is_err() {
+            // Held from before the new rules applied, or put back by a reorganisation: what
+            // this node would not take now, it does not keep or mine either.
+            let below_own_floor = c
+                .serialized_size(&tx)
+                .is_ok_and(|n| self.own_floor_unpaid(db, &tx, n).is_some());
+
+            if oversized || too_low_feerate || below_own_floor || expired || still_admissible(db, &tx).is_err() {
                 if self.remove(&id) {
                     removed += 1;
                     // log only after the removal actually happened (a racing remove could win)

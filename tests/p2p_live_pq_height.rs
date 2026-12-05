@@ -35,7 +35,7 @@ use csd::crypto::{
     hash160, hash160_new, key_commitment, sig_tree_root, sighash, sign_slh_digest,
     sign_tx_compact_secp256k1, slh_keypair_from_seed, txid,
 };
-use csd::net::mempool::Mempool;
+use csd::net::mempool::{Mempool, DEFAULT_MIN_FEE_TX};
 use csd::net::node::{spawn_p2p, NetConfig, NetHandle, TestPeerMode};
 use csd::net::{GossipTxEvent, MinedHeaderEvent};
 use csd::params::{
@@ -360,8 +360,14 @@ async fn a_local_network_goes_through_the_height() -> Result<()> {
     assert_eq!(get_key(&node_d.db, &b)?, Some(key_commitment(&slh(1).1)), "D gathered the key record made before H, as today's nodes do");
 
     // A transaction in the new form crosses A - B - C. D hears it from A and does not take it.
+    // The chain above carries transactions that pay the floor of the rules, and every updated
+    // node took its blocks. A waiting transaction is another matter: what a node passes on has
+    // its own floor, ten times that, and the payment that crosses pays it.
     let n_key = slh(4);
-    let spend = pay(built.spare, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key));
+    let cheap = pay(built.spare, MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key));
+    let refused = node_a.mp.insert_checked(&node_a.db, cheap).expect_err("below A's own floor");
+    assert!(format!("{refused:#}").contains("below what this node passes on"), "{refused:#}");
+    let spend = pay(built.spare, DEFAULT_MIN_FEE_TX, AppPayload::None, |t| new_sig(t, &n_key));
     let id = txid(&spend);
     assert!(node_a.mp.insert_checked(&node_a.db, spend.clone())?, "A takes it");
     node_a.gossip.send(GossipTxEvent { tx: spend, insure: true })?;

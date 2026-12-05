@@ -124,8 +124,21 @@ pub const COINBASE_MATURITY: u64 = 100;
 /// Fee floor from H, replacing MIN_FEE_PROPOSE and MIN_FEE_ATTEST: every transaction pays at least
 /// MIN_FEE_TX and at least MIN_FEE_PER_BYTE for each byte of its whole encoding, signatures
 /// included. The two meet at 10,000 bytes. A new output holds at least MIN_OUTPUT_VALUE.
-pub const MIN_FEE_TX: u64 = 100_000; // 0.001
-pub const MIN_FEE_PER_BYTE: u64 = 10;
+///
+/// These are set low so that they never have to be chosen again. One base unit is the smallest
+/// rate a byte can pay. The flat floor is just above what a transaction with one signature of the
+/// new form pays by its bytes (about 8,000), so that such a transaction costs the same with an old
+/// key as with a new one, and nothing is saved by staying on an old key. A floor in the rules can
+/// be exceeded and never undercut: if it is too low, people outbid each other when blocks fill,
+/// and every node can ask for more on its own; if it is too high, only a change of the rules
+/// lowers it, and over the years the worth of a unit will move by far more than any margin chosen
+/// here. So the price of a transaction is not kept in the rules. What a node passes on and mines
+/// has its own floor, ten times these by default, which is that node's to set (`net::mempool`).
+///
+/// A transaction has at least one output, so spending takes coins worth the fee and
+/// MIN_OUTPUT_VALUE together: 0.0002 at these floors.
+pub const MIN_FEE_TX: u64 = 10_000; // 0.0001
+pub const MIN_FEE_PER_BYTE: u64 = 1;
 pub const MIN_OUTPUT_VALUE: u64 = 10_000; // 0.0001
 
 /// From H a transaction's version is exactly this (every transaction so far already carries it).
