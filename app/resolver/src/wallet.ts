@@ -159,6 +159,14 @@ export function signingKeyWorks(secret: Hex): boolean {
   } catch { return false; }
 }
 
+// The same new key in the form the node's command line takes for --privkey: its 48 bytes, then
+// the address it signs for (compute-substrate, src/cli/wallet.rs `Signer::parse`). From the height
+// the rules change, that one line spends from this address there, so a key whose new lock was
+// registered in Doorway is not tied to Doorway. It is the key itself: whoever has it has the
+// address from that height on.
+export const commandLineKey = (secret: Hex, address: Hex): string =>
+  bytesToHex(signingSeed(secret)) + "@" + address.toLowerCase();
+
 // Where an address stands, read from what the node says it has done:
 //   "none"   no key record yet            "ours"   its key record commits to this secret's key
 //   "other"  its key record commits to another key: made by another wallet that holds this key,

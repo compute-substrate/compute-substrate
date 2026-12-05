@@ -511,6 +511,7 @@
       <div class="row" id="walletKeyRow" hidden>
         <div style="min-width:0">Its new lock<small id="walletKeyNote"></small></div>
         <button id="walletKeyBtn" hidden>Register</button>
+        <button id="walletKeyCli" hidden>Copy for the command line</button>
       </div>
       <form class="row" id="walletRestore">
         <input id="walletRestoreText" placeholder="Paste a key to use it here instead" spellcheck="false" autocomplete="off" style="flex:1;min-width:0;font:inherit;font-size:13px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)">
@@ -1396,9 +1397,9 @@
   // since the record shows the old key, which one that never wrote has never shown.
   let keyLockAt = 0;
   async function showKeyLock() {
-    const row = $("walletKeyRow"), note = $("walletKeyNote"), btn = $("walletKeyBtn");
+    const row = $("walletKeyRow"), note = $("walletKeyNote"), btn = $("walletKeyBtn"), cli = $("walletKeyCli");
     if (!wallet?.secret) { row.hidden = true; return; }
-    row.hidden = false; btn.hidden = true;
+    row.hidden = false; btn.hidden = true; cli.hidden = true;
     let st;
     try { st = await W.keyStanding(await readingNode(), wallet.address, wallet.secret); }
     catch { if (!note.textContent) note.textContent = "Can't tell just now."; return; }
@@ -1406,6 +1407,8 @@
     if (st.state === "ours") {
       store.set("doorway.keyRecord", null);
       note.textContent = "Registered. It takes over when the network changes over. Keep your key copy safe: it is the only way to the new lock.";
+      // the same key for the node's command line, so a key registered here can be used there too
+      cli.hidden = false;
     } else if (st.state === "other") {
       note.textContent = "This key's new lock was registered somewhere else. If you use this key in another app, that app did it, and after the change only that app can use the key. If you don't, someone else has your key: move what you hold to a new one.";
     } else if (sent && sent.addr === wallet.address && Date.now() - sent.at < 30 * 60_000) {
@@ -2591,6 +2594,7 @@
   const copyKey = () => navigator.clipboard.writeText(W.backupOf(wallet)).then(() => { if (wallet.secret) store.set("doorway.keyCopied", wallet.address); return true; });
   $("walletBackup").onclick = () => copyKey().then(() => { $("walletStatus").textContent = "Key copied. Keep it somewhere safe: whoever has it can use your balance and read your letters."; renderLetters(); showKeyLock(); }).catch(() => {});
   $("walletKeyBtn").onclick = registerKeyLock;
+  $("walletKeyCli").onclick = () => navigator.clipboard.writeText(W.commandLineKey(wallet.secret, wallet.address)).then(() => { $("walletStatus").textContent = "New lock's key copied, as the node's command line takes it for --privkey once the network has changed over. Keep it as safe as your key: whoever has it can use your balance from then on."; }).catch(() => {});
   $("walletRestore").onsubmit = async e => {
     e.preventDefault();
     const t = $("walletRestoreText").value.trim();

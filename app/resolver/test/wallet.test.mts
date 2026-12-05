@@ -184,6 +184,9 @@ const PUB_OF_5A = "46d1d11f71567c4cbb8ae6eac920d9abafd8a612e3a1dff0925f7b8a64071
   ok(hex(mine.publicKey) === PUB_OF_5A, "and the key they give");
   ok(hex(wallet.signingSeed(("0x" + "5b".repeat(32)) as any)) !== hex(wallet.signingSeed(secret)), "another secret, another key");
   ok(wallet.signingKeyWorks(secret), "the key signs, and its signature checks under the transactions' label only");
+  // the same key as the node's command line takes it: the 48 bytes, then the address it signs for
+  const forCli = wallet.commandLineKey(secret, "0xAbCdEf0123456789abcdef0123456789ABCDEF01" as any);
+  ok(forCli === "0x" + SEED_OF_5A + "@0xabcdef0123456789abcdef0123456789abcdef01", "the key for the command line: its 48 bytes, @, the address");
 
   const ask = wallet.keyRecordAsk(secret, 156_000);
   ok(ask.app.kind === "propose" && ask.app.domain === "csd.key" && ask.app.uri === "slh-dsa-sha2-128s" && hex(ask.app.payloadHash) === hex(wallet.keyCommitment(mine.publicKey)), "the key record: the topic, the text, the commitment");
