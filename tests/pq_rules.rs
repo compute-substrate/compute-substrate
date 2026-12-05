@@ -25,7 +25,7 @@ use csd::params::{
     HEADER_VERSION_PQ, KEY_RECORD_DOMAIN, KEY_RECORD_URI, MAX_BLOCK_BYTES, MIN_FEE_PROPOSE,
     MIN_FEE_TX, SCRIPTSIG_NEW_BYTES,
 };
-use csd::state::app_state::{epoch_of, get_proposal, AppUndo};
+use csd::state::app_state::{epoch_of, get_proposal, record_author, AppUndo};
 use csd::state::db::{
     get_tip, get_utxo_meta, k_block, k_meta_keys_gathered, k_undo, put_utxo, put_utxo_meta, set_tip,
     Stores, UtxoMeta,
@@ -1341,5 +1341,46 @@ fn what_the_nodes_wallet_signs_the_node_takes() -> Result<()> {
     let mut from_new = tx_of(&[c], &[([0x77; 20], COIN - MIN_FEE_TX)], AppPayload::None);
     own.sign(&mut from_new)?;
     net.block(vec![from_new], MIN_FEE_TX)?;
+    Ok(())
+}
+
+// Who wrote a record, as the node tells a reader in its list of a topic's records. Before H it
+// is the address the signing key hashes to. From H it is the owner of the coin: for an address
+// bound to a new key, and for two addresses bound to one key, no signature shows which.
+#[test]
+fn the_node_says_who_wrote_each_record() -> Result<()> {
+    let (a, b, d) = (old_addr(A_SK), old_addr(B_SK), old_addr(D_SK));
+    let (k1, n_key) = (slh(1), slh(3));
+    let n = hash160_new(&n_key.1);
+    let h = 7;
+    let mut net = Net::new(h, &[a, a, b, b, d, d, n])?;
+
+    // Before H: a record and a vote signed with old keys; B and D both bind to the same key.
+    let (ca, cb, cd) = (net.coin(a), net.coin(b), net.coin(d));
+    let said = pay(ca, MIN_FEE_PROPOSE, note("csd.talk", "before", FAR), |t| old_sig(t, A_SK));
+    let bind_b = pay(cb, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, B_SK));
+    let bind_d = pay(cd, MIN_FEE_PROPOSE, key_record(key_commitment(&k1.1), KEY_RECORD_URI), |t| old_sig(t, D_SK));
+    net.block(vec![said.clone(), bind_b.clone(), bind_d.clone()], 3 * MIN_FEE_PROPOSE)?;
+    let ca = net.coin(a);
+    let vote = pay(ca, MIN_FEE_ATTEST, AppPayload::Attest { proposal_id: txid(&said), score: 1, confidence: 1 }, |t| old_sig(t, A_SK));
+    net.block(vec![vote.clone()], MIN_FEE_ATTEST)?;
+    let who = |net: &Net, t: &Transaction| record_author(&net.db, t, &txid(t));
+    assert_eq!((who(&net, &said), who(&net, &vote)), (Some(a), Some(a)));
+    assert_eq!((who(&net, &bind_b), who(&net, &bind_d)), (Some(b), Some(d)));
+    net.mine_to(h)?;
+
+    // From H: B and D write with the one key they share, and a new address with its own.
+    let (cb, cd, cn) = (net.coin(b), net.coin(d), net.coin(n));
+    let by_b = pay(cb, MIN_FEE_TX, note("csd.talk", "from B", FAR), |t| new_sig(t, &k1));
+    let by_d = pay(cd, MIN_FEE_TX, note("csd.talk", "from D", FAR), |t| new_sig(t, &k1));
+    let by_n = pay(cn, MIN_FEE_TX, note("csd.talk", "from N", FAR), |t| new_sig(t, &n_key));
+    net.block(vec![by_b.clone(), by_d.clone(), by_n.clone()], 3 * MIN_FEE_TX)?;
+    assert_eq!(by_b.inputs[0].script_sig[1..33], by_d.inputs[0].script_sig[1..33], "the same key signed both");
+    assert_eq!((who(&net, &by_b), who(&net, &by_d), who(&net, &by_n)), (Some(b), Some(d), Some(n)));
+
+    // A payment carries no record, and a record this node has not applied has no author here.
+    let plain = pay(OutPoint { txid: [9; 32], vout: 0 }, MIN_FEE_TX, AppPayload::None, |t| old_sig(t, A_SK));
+    let unseen = pay(OutPoint { txid: [9; 32], vout: 0 }, MIN_FEE_TX, note("csd.talk", "never mined", FAR), |t| old_sig(t, A_SK));
+    assert_eq!((who(&net, &plain), who(&net, &unseen)), (None, None));
     Ok(())
 }

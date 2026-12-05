@@ -1960,10 +1960,17 @@ fn domain_events_blocking(st: ApiState, domain: String, from: u64, count: u64) -
                     continue;
                 }
                 let Ok(raw) = c().serialize(tx) else { continue };
+                let id = txid(tx);
+                // Who wrote it. From the switch-on height a signature alone no longer says: an
+                // address bound to a new key signs with a key that does not hash to it. A reader
+                // checks the signature against this author (kit/src/authors.ts).
+                let author = crate::state::app_state::record_author(&st.db, tx, &id)
+                    .map(|a| format!("0x{}", hex::encode(a)));
                 events.push(serde_json::json!({
-                    "txid": format!("0x{}", hex::encode(txid(tx))),
+                    "txid": format!("0x{}", hex::encode(id)),
                     "height": h,
                     "pos": pos,
+                    "author": author,
                     "tx_raw": format!("0x{}", hex::encode(raw)),
                 }));
             }

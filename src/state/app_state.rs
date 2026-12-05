@@ -520,6 +520,23 @@ fn restore(tree: &sled::Tree, key: &[u8], prev: &Option<Vec<u8>>) -> Result<()> 
 
 // ----------------- convenience getters (non-consensus, but must decode stored consensus bytes) -----------------
 
+/// Who wrote a record that this node has applied: a proposal's proposer or an attestation's
+/// attester, as the block's rules named them when it was applied. Before H that is the address
+/// the key in the first input's signature hashes to; from H it is the owner of the coin the
+/// first input spends, which no signature shows for an address bound to a new key. `None` for a
+/// transaction that carries no record, or one this node has not applied.
+pub fn record_author(db: &Stores, tx: &Transaction, txid: &Hash32) -> Option<[u8; 20]> {
+    match &tx.app {
+        AppPayload::Propose { .. } => get_proposal(db, txid).ok().flatten().map(|p| p.proposer),
+        AppPayload::Attest { .. } => {
+            let bytes = db.app.get(k_attest(txid)).ok().flatten()?;
+            let att: Attestation = crate::codec::consensus_bincode().deserialize(&bytes).ok()?;
+            Some(att.attester)
+        }
+        AppPayload::None => None,
+    }
+}
+
 pub fn get_proposal(db: &Stores, id: &Hash32) -> Result<Option<Proposal>> {
     let k = k_proposal(id);
     let Some(v) = db.app.get(k)? else {
