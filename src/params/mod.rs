@@ -137,13 +137,19 @@ thread_local! {
 }
 
 /// H as the rules read it. In a release build this is PQ_ACTIVATION_HEIGHT and nothing else: the
-/// two ways to move it exist only in test builds (`test-bypass` cannot be built for release).
+/// ways to move it exist only in test builds (`test-bypass` and `test-height` cannot be built for
+/// release).
 pub fn pq_activation_height() -> u64 {
     #[cfg(any(test, feature = "test-bypass"))]
     {
         if let Some(h) = PQ_HEIGHT_FOR_TESTS.with(|c| c.get()) {
             return h;
         }
+    }
+    // `test-height` reads the environment and nothing else: a local network of real nodes, with
+    // real proof of work, taken through the height (scripts/height.sh).
+    #[cfg(any(test, feature = "test-bypass", feature = "test-height"))]
+    {
         static FROM_ENV: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
         let from_env = FROM_ENV
             .get_or_init(|| std::env::var("CSD_TEST_PQ_HEIGHT").ok().and_then(|v| v.parse().ok()));

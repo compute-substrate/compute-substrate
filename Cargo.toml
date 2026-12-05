@@ -69,6 +69,10 @@ tikv-jemallocator = "0.6"
 [features]
 default = []
 test-bypass = []
+# A local network of real nodes taken through the switch-on height (scripts/height.sh): lets the
+# environment name the height (CSD_TEST_PQ_HEIGHT) and changes nothing else, proof of work
+# included. Debug builds only, like test-bypass.
+test-height = []
 cuda = []
 
 [[bin]]

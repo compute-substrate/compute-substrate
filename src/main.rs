@@ -6,6 +6,8 @@
 // test-bypass` trips this guard by design.
 #[cfg(all(feature = "test-bypass", not(debug_assertions)))]
 compile_error!("test-bypass is a test-only feature: never build a release csd binary with it");
+#[cfg(all(feature = "test-height", not(debug_assertions)))]
+compile_error!("test-height is a test-only feature: never build a release csd binary with it");
 
 mod api;
 mod chain;
