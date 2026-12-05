@@ -354,6 +354,19 @@ fn parse_txout_from_value(v: &[u8]) -> Option<TxOut> {
     None
 }
 
+/// Whether `op` is a reward the next block cannot spend yet: from the height the rules change a
+/// reward waits COINBASE_MATURITY blocks. A coin picked while it waits is refused.
+fn reward_still_waits(db: &Stores, op: &OutPoint) -> bool {
+    let Ok(next) = crate::state::utxo::next_block_height(db) else { return false };
+    if !crate::params::pq_active(next) {
+        return false;
+    }
+    match crate::state::db::get_utxo_meta(db, op) {
+        Ok(Some(meta)) => meta.coinbase && next < meta.height.saturating_add(crate::params::COINBASE_MATURITY),
+        _ => false,
+    }
+}
+
 /// Pick one input for addr20.
 /// - smallest=false => pick largest (default)
 /// - smallest=true  => pick smallest sufficient
@@ -385,6 +398,9 @@ fn pick_input_from_db(
         if value < min_value {
             continue;
         }
+        if reward_still_waits(&db, &op) {
+            continue;
+        }
 
         best = match best {
             None => Some((op, value)),
@@ -414,15 +430,17 @@ hint: pass --datadir or run `csd wallet set-datadir --datadir <path>`",
     })
 }
 
-fn sum_balance_from_db(datadir: &str, addr20: [u8; 20]) -> Result<(u64, usize)> {
+/// (all coins, those the next block can spend, how many coins).
+fn sum_balance_from_db(datadir: &str, addr20: [u8; 20]) -> Result<(u64, u64, usize)> {
     let db = Stores::open(datadir).with_context(|| format!("open db at {datadir}"))?;
     let iter = db.utxo.iter();
 
     let mut sum: u64 = 0;
+    let mut spendable: u64 = 0;
     let mut count: usize = 0;
 
     for item in iter {
-        let (_k, v) = item?;
+        let (k, v) = item?;
         let Some(txout) = parse_txout_from_value(&v) else {
             continue;
         };
@@ -431,9 +449,13 @@ fn sum_balance_from_db(datadir: &str, addr20: [u8; 20]) -> Result<(u64, usize)> 
         }
         sum = sum.saturating_add(txout.value);
         count += 1;
+        let waits = parse_outpoint_from_key(&k).is_some_and(|op| reward_still_waits(&db, &op));
+        if !waits {
+            spendable = spendable.saturating_add(txout.value);
+        }
     }
 
-    Ok((sum, count))
+    Ok((sum, spendable, count))
 }
 
 /// ------------------------------
@@ -661,12 +683,34 @@ fn http_get_json(rpc_url: &str, path: &str) -> Result<serde_json::Value> {
     Ok(serde_json::from_str(extract_http_body(&resp))?)
 }
 
-/// Whether the node at `rpc_url` already holds a key record for `addr`: its txid if so. `None`
-/// for an address with none; an error when the node cannot be asked (an older node has no such
-/// answer).
-fn key_record_on_node(rpc_url: &str, addr: &[u8; 20]) -> Result<Option<String>> {
-    let j = http_get_json(rpc_url, &format!("/key/{}", hex::encode(addr)))?;
-    Ok(j.get("key").filter(|k| !k.is_null()).map(|k| k["txid"].as_str().unwrap_or("").to_string()))
+/// What the node at `rpc_url` knows of a key record for an address.
+#[derive(Debug, PartialEq)]
+pub enum KeyRecordOnNode {
+    None,
+    /// In a block: the txid of the record the address answers to.
+    Bound(String),
+    /// Waiting in the node's pool: its txid.
+    Waiting(String),
+}
+
+/// Reads the node's answer to /key/<addr20>. Only an answer that says `ok` and names neither a
+/// record nor a waiting one means "none": anything else is an error, and nothing gets signed on
+/// it (an older node has no such answer; a failing one says ok: false).
+pub fn key_record_in_answer(j: &serde_json::Value) -> Result<KeyRecordOnNode> {
+    if j.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        bail!("the node did not answer about this address: {}", j.get("err").and_then(|e| e.as_str()).unwrap_or("no reason given"));
+    }
+    let txid_of = |v: &serde_json::Value| v.get("txid").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    match (j.get("key").filter(|k| !k.is_null()), j.get("pending").filter(|k| !k.is_null())) {
+        (Some(k), _) => Ok(KeyRecordOnNode::Bound(txid_of(k))),
+        (None, Some(p)) => Ok(KeyRecordOnNode::Waiting(txid_of(p))),
+        (None, None) if j.get("key").is_some() => Ok(KeyRecordOnNode::None),
+        (None, None) => bail!("the node's answer names no key at all: it is not a node that keeps key records"),
+    }
+}
+
+fn key_record_on_node(rpc_url: &str, addr: &[u8; 20]) -> Result<KeyRecordOnNode> {
+    key_record_in_answer(&http_get_json(rpc_url, &format!("/key/{}", hex::encode(addr)))?)
 }
 
 /// Build + sign + SUBMIT a key record (one-shot).
@@ -685,18 +729,22 @@ pub fn wallet_key_record_submit(
     // Look first. With its old key an address makes its first key record and no other: before
     // the rules change a second one is ignored and its fee is gone, and from then on the node
     // refuses it. Only the key the address is bound to changes its record.
-    if matches!(signer, Signer::Old { .. }) {
-        match key_record_on_node(rpc_url, &signer.addr()) {
-            Ok(Some(txid)) => bail!(
-                "this address already has a key record ({txid}). Its old key cannot make another: \
-                 sign with the key that record commits to, as --privkey <newkey>@<addr20>."
-            ),
-            Ok(None) => {}
-            Err(e) => bail!(
-                "could not ask the node whether this address already has a key record ({e:#}). \
-                 Nothing was signed: a second record would cost its fee and change nothing."
-            ),
-        }
+    // A record still waiting to be mined counts too, for either kind of key: a second one signed
+    // now would be judged after the first has taken effect.
+    match key_record_on_node(rpc_url, &signer.addr()) {
+        Ok(KeyRecordOnNode::Waiting(txid)) => bail!(
+            "a key record for this address is already waiting to be mined ({txid}). Nothing was \
+             signed: wait for it to be in a block."
+        ),
+        Ok(KeyRecordOnNode::Bound(txid)) if matches!(signer, Signer::Old { .. }) => bail!(
+            "this address already has a key record ({txid}). Its old key cannot make another: \
+             sign with the key that record commits to, as --privkey <newkey>@<addr20>."
+        ),
+        Ok(_) => {}
+        Err(e) => bail!(
+            "could not ask the node whether this address already has a key record ({e:#}). \
+             Nothing was signed: a second record would cost its fee and change nothing."
+        ),
     }
 
     let tx = key_record_tx(&signer, &new_seed, &ins, fee, expires_epoch)?;
@@ -729,13 +777,13 @@ pub fn wallet_input(
 /// Show a minimal balance summary.
 pub fn wallet_balance(datadir: &str, address: &str) -> Result<()> {
     let addr20 = parse_addr20(address)?;
-    let (sum, count) = sum_balance_from_db(datadir, addr20)?;
+    let (sum, spendable, count) = sum_balance_from_db(datadir, addr20)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "addr20": format!("0x{}", hex::encode(addr20)),
             "confirmed": sum,
-            "spendable": sum,
+            "spendable": spendable,
             "utxo_count": count
         }))?
     );
@@ -1249,6 +1297,23 @@ mod key_tests {
         assert!(key_record_tx(&signer, &seed, &[], 25_000_000, 10_000_000).is_err());
         let already = Signer::parse(&format!("{}@751e76e8199196d454941c45d1b3a323f1433bd6", seed_a())).unwrap();
         assert!(key_record_tx(&already, &seed, &[coin(100_000_000)], 100_000, 10_000_000).is_err());
+    }
+
+    // Look first: what the wallet reads from the node before it signs a key record. Only a plain
+    // "none" lets it go on. A node that says ok: false, or that is too old to answer, is no
+    // "none", and a record that still waits to be mined counts.
+    #[test]
+    fn what_the_node_says_of_a_key_record() {
+        use serde_json::json;
+        let none = json!({ "ok": true, "address": "0x51", "key": null, "pending": null });
+        assert_eq!(key_record_in_answer(&none).unwrap(), KeyRecordOnNode::None);
+        let bound = json!({ "ok": true, "key": { "commitment": "0xc0", "txid": "0xdd", "height": 7 }, "pending": null });
+        assert_eq!(key_record_in_answer(&bound).unwrap(), KeyRecordOnNode::Bound("0xdd".into()));
+        let waiting = json!({ "ok": true, "key": null, "pending": { "commitment": "0xc1", "txid": "0xee" } });
+        assert_eq!(key_record_in_answer(&waiting).unwrap(), KeyRecordOnNode::Waiting("0xee".into()));
+        assert!(key_record_in_answer(&json!({ "ok": false, "err": "the database could not be read" })).is_err());
+        assert!(key_record_in_answer(&json!({ "ok": true })).is_err(), "an answer that names no key at all");
+        assert!(key_record_in_answer(&json!({})).is_err());
     }
 
     // A new key signs once for all its coins: the full form, then the single byte 2.

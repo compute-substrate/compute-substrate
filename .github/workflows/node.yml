@@ -1,0 +1,46 @@
+# Runs the node's tests on every change to the node.
+#
+# Two builds, because the tests are split between them:
+#   with test-bypass   a block needs no proof of work, so a test can make a chain of its own. The
+#                      tests of the rules are only in this build.
+#   without            the node as it is released. The tests that need real proof of work are only
+#                      in this one.
+# Plain `cargo test` is the second: it passes without having run one test of the rules.
+name: node
+
+on:
+  push:
+    branches: [main, pq]
+    paths: ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "genesis.bin", ".github/workflows/node.yml"]
+  pull_request:
+    paths: ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "genesis.bin", ".github/workflows/node.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: blocks without proof of work
+            features: --features test-bypass
+          - name: the node as released
+            features: ""
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The node's tests
+        run: cargo test --locked ${{ matrix.features }}

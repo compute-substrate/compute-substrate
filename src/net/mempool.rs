@@ -389,6 +389,12 @@ impl Mempool {
         id
     }
 
+    /// A waiting transaction that `is` holds for, if there is one.
+    pub fn find(&self, is: impl Fn(&Transaction) -> bool) -> Option<Transaction> {
+        let r = self.inner.read().unwrap();
+        r.txs.values().find(|tx| is(tx)).cloned()
+    }
+
     pub fn sample(&self, max_txs: usize) -> Vec<Transaction> {
         let r = self.inner.read().unwrap();
         let mut out = Vec::with_capacity(max_txs.min(r.txs.len()));

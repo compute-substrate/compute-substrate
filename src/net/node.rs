@@ -1935,7 +1935,10 @@ impl Serves {
         logged: bool,
     ) {
         let (permits, db, cfg) = (self.permits.clone(), db.clone(), self.cfg.clone());
-        let expires = tokio::time::Instant::now() + rr_request_timeout();
+        // A request waits its turn for as long as its sender waits for a first byte: the 15 s
+        // every request had before. The longer time a block's answer may take is for sending
+        // it, not for getting to it; served later, nobody would be listening.
+        let expires = tokio::time::Instant::now() + RR_REQUEST_TIMEOUT;
         self.running.spawn(async move {
             let Some(permit) = wait_for_turn(permits, &channel, expires).await? else {
                 return Ok(Served { channel, response: None });
@@ -2399,12 +2402,14 @@ pub struct SyncCodec {
     asked_for_block: bool,
 }
 
-/// Reads an answer of less than `limit` bytes. With `stall`, an answer that brings no byte for
-/// that long is given up; with `whole`, so is one not complete in that time.
+/// Reads an answer of less than `limit` bytes. With `stall`, an answer that has begun and then
+/// brings no byte for that long is given up; its first byte may take `first`, since a serving
+/// node may have the request waiting its turn. With `whole`, an answer not complete in that time
+/// is given up.
 async fn read_answer<T>(
     io: &mut T,
     limit: u64,
-    stall: Option<Duration>,
+    stall: Option<(Duration, Duration)>,
     whole: Option<Duration>,
 ) -> std::io::Result<Vec<u8>>
 where
@@ -2418,12 +2423,13 @@ where
             None => {
                 limited.read_to_end(&mut buf).await?;
             }
-            Some(stall) => {
+            Some((first, stall)) => {
                 let mut chunk = vec![0u8; 64 * 1024];
                 loop {
-                    let n = tokio::time::timeout(stall, limited.read(&mut chunk))
+                    let wait = if buf.is_empty() { first } else { stall };
+                    let n = tokio::time::timeout(wait, limited.read(&mut chunk))
                         .await
-                        .map_err(|_| timed_out("response stalled"))??;
+                        .map_err(|_| timed_out(if buf.is_empty() { "no response" } else { "response stalled" }))??;
                     if n == 0 {
                         break;
                     }
@@ -2492,12 +2498,14 @@ let req: SyncRequest = decode_wire(&buf, limit)
         // are one, and nothing here differs from before.
         let limit = if self.asked_for_block { rr_response_limit() } else { MAX_RR_MSG_BYTES };
         // A build that carries a height gives a block's answer longer than the 15 s every request
-        // had (`rr_request_timeout`). That time is for an answer that is arriving: one that brings
-        // nothing for RR_STALL is given up, and every other answer keeps its 15 s.
+        // had (`rr_request_timeout`). That time is for an answer that is arriving. Its first byte
+        // gets the 15 s a whole answer used to get, since the serving node may have the request
+        // waiting its turn; once begun, an answer that brings nothing for RR_STALL is given up.
+        // Every other answer keeps its 15 s.
         let timed = rr_request_timeout() != RR_REQUEST_TIMEOUT && tokio::runtime::Handle::try_current().is_ok();
         let (stall, whole) = match (timed, self.asked_for_block) {
             (false, _) => (None, None),
-            (true, true) => (Some(RR_STALL), None),
+            (true, true) => (Some((RR_REQUEST_TIMEOUT, RR_STALL)), None),
             (true, false) => (None, Some(RR_REQUEST_TIMEOUT)),
         };
         let buf = read_answer(io, limit, stall, whole).await?;
@@ -10071,13 +10079,19 @@ mod sync_transport_cap_tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
         let short = Duration::from_millis(40);
         let t0 = Instant::now();
-        let stalled = rt.block_on(read_answer(&mut Stops(vec![1u8; 1000]), 1 << 20, Some(short), None));
-        assert_eq!(stalled.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        let long = Duration::from_millis(400);
+        let stalled = rt.block_on(read_answer(&mut Stops(vec![1u8; 1000]), 1 << 20, Some((long, short)), None));
+        assert_eq!(stalled.unwrap_err().to_string(), "response stalled");
+        // Before its first byte an answer gets the longer wait: a serving node may be busy.
+        let t1 = Instant::now();
+        let silent = rt.block_on(read_answer(&mut Stops(vec![]), 1 << 20, Some((long, short)), None));
+        assert_eq!(silent.unwrap_err().to_string(), "no response");
+        assert!(t1.elapsed() >= long, "the first byte is waited for longer than a stall");
         let whole = rt.block_on(read_answer(&mut Stops(vec![1u8; 1000]), 1 << 20, None, Some(short)));
         assert_eq!(whole.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
         assert!(t0.elapsed() < Duration::from_secs(5));
         // An answer that arrives whole is read as before.
-        let ok = rt.block_on(read_answer(&mut Cursor::new(vec![2u8; 1000]), 1 << 20, Some(short), Some(short)));
+        let ok = rt.block_on(read_answer(&mut Cursor::new(vec![2u8; 1000]), 1 << 20, Some((short, short)), Some(short)));
         assert_eq!(ok.unwrap().len(), 1000);
     }
 

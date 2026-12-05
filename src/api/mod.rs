@@ -1254,6 +1254,12 @@ async fn key_get(Path(addr): Path<String>, State(st): State<ApiState>) -> Json<s
         Ok(a) => a,
         Err(e) => return Json(serde_json::json!({ "ok": false, "err": e })),
     };
+    // A key record of this address that waits in the pool: the next block may bind the address
+    // to it. A wallet that looked only at `key` would sign a second record and lose its fee.
+    let pending = st.mempool.find(|tx| {
+        crate::state::keys::key_record_commitment(tx).is_some()
+            && tx.inputs.first().and_then(|i| crate::state::db::get_utxo(&st.db, &i.prevout).ok().flatten()).map(|c| c.script_pubkey) == Some(a)
+    });
     match crate::state::keys::get_key_state(&st.db, &a) {
         Ok(k) => Json(serde_json::json!({
             "ok": true,
@@ -1262,6 +1268,10 @@ async fn key_get(Path(addr): Path<String>, State(st): State<ApiState>) -> Json<s
                 "commitment": format!("0x{}", hex::encode(k.commitment)),
                 "txid": format!("0x{}", hex::encode(k.txid)),
                 "height": k.height,
+            })),
+            "pending": pending.map(|tx| serde_json::json!({
+                "commitment": crate::state::keys::key_record_commitment(&tx).map(|c| format!("0x{}", hex::encode(c))),
+                "txid": format!("0x{}", hex::encode(txid(&tx))),
             })),
         })),
         Err(e) => Json(serde_json::json!({ "ok": false, "err": e.to_string() })),
@@ -2187,6 +2197,14 @@ fn utxos_resp(a: [u8; 20], read: crate::state::addr_index::AddrRead, q: &UtxosQu
 
     if q.available.unwrap_or(false) {
         out.retain(|u| !mempool.has_spent_outpoint_hex(&u.txid, u.vout));
+        // From the switch-on height a reward waits COINBASE_MATURITY blocks. One the next block
+        // cannot spend is not available: whoever picks coins from this list (the node's own
+        // commands, the kit, Doorway) would sign with it and be refused, and a mining address
+        // holds mostly such coins.
+        let next = tip_height.saturating_add(1);
+        if crate::params::pq_active(next) {
+            out.retain(|u| !u.coinbase || next >= u.height.saturating_add(crate::params::COINBASE_MATURITY));
+        }
     }
     if let Some(min) = q.min_value {
         out.retain(|u| u.value >= min);
@@ -4390,5 +4408,70 @@ mod pq_api_tests {
 
         let Json(v) = key_get(Path("not an address".into()), State(st)).await;
         assert_eq!(v["ok"].as_bool(), Some(false));
+    }
+
+    // A key record that waits in the pool is said too: the next block may bind the address, and
+    // a wallet that saw only "no record" would sign a second one and lose its fee.
+    #[tokio::test]
+    async fn a_key_record_that_waits_to_be_mined() {
+        use crate::types::{OutPoint, TxIn, TxOut};
+        let dir = tempfile::tempdir().unwrap();
+        let st = test_api_state(&dir);
+        let (addr, other) = ([0x51u8; 20], [0x52u8; 20]);
+        let coin = OutPoint { txid: [7u8; 32], vout: 0 };
+        crate::state::db::put_utxo(&st.db, &coin, &TxOut { value: 100_000_000, script_pubkey: addr }).unwrap();
+        let record = Transaction {
+            version: 1,
+            inputs: vec![TxIn { prevout: coin, script_sig: vec![] }],
+            outputs: vec![],
+            locktime: 0,
+            app: AppPayload::Propose { domain: "csd.key".into(), payload_hash: [0xC1; 32], uri: "slh-dsa-sha2-128s".into(), expires_epoch: 10_000_000 },
+        };
+        let id = st.mempool.force_insert_for_test(record, 1);
+
+        let Json(v) = key_get(Path(format!("0x{}", hex::encode(addr))), State(st.clone())).await;
+        assert_eq!((v["ok"].as_bool(), v["key"].is_null()), (Some(true), true));
+        assert_eq!(v["pending"]["txid"].as_str(), Some(format!("0x{}", hex::encode(id)).as_str()));
+        assert_eq!(v["pending"]["commitment"].as_str(), Some(format!("0x{}", "c1".repeat(32)).as_str()));
+        // It is this address's record and nobody else's.
+        let Json(v) = key_get(Path(format!("0x{}", hex::encode(other))), State(st)).await;
+        assert_eq!((v["ok"].as_bool(), v["pending"].is_null()), (Some(true), true));
+    }
+
+    // A reward the next block cannot spend is not "available": from the switch-on height a
+    // reward waits 100 blocks, and whoever picks coins from this list would be refused with it.
+    #[test]
+    fn a_reward_that_still_waits_is_not_available() {
+        use crate::state::addr_index::{AddrRead, AddrUtxo};
+        use crate::types::OutPoint;
+        let coin = |n: u8, height: u64, coinbase: bool| AddrUtxo { op: OutPoint { txid: [n; 32], vout: 0 }, value: 10 + n as u64, height, coinbase };
+        // The tip is 150, so the next block is 151: a reward of block 51 can be spent in it, one
+        // of block 52 cannot. A coin that is no reward never waits.
+        let read = || AddrRead {
+            tip: Some([1u8; 32]),
+            tip_height: 150,
+            utxos: vec![coin(1, 51, true), coin(2, 52, true), coin(3, 150, true), coin(4, 150, false)],
+            lifetime: None,
+            via_index: true,
+        };
+        let pool = Mempool::new();
+        let listed = |q: &UtxosQuery| -> Vec<u64> {
+            let mut v: Vec<u64> = utxos_resp([9u8; 20], read(), q, &pool).utxos.iter().map(|u| u.value).collect();
+            v.sort();
+            v
+        };
+        let available = UtxosQuery { available: Some(true), ..Default::default() };
+
+        assert_eq!(listed(&available), vec![11, 12, 13, 14], "no height set: as before");
+        crate::params::set_pq_activation_height_for_tests(Some(100));
+        let (from_h, all) = (listed(&available), listed(&UtxosQuery::default()));
+        let balance = utxos_resp([9u8; 20], read(), &available, &pool).confirmed_balance;
+        crate::params::set_pq_activation_height_for_tests(Some(200));
+        let before_h = listed(&available);
+        crate::params::set_pq_activation_height_for_tests(None);
+        assert_eq!(from_h, vec![11, 14], "from the height: the old enough reward and the coin that is no reward");
+        assert_eq!(balance, 25, "and the balance of what is available counts those two");
+        assert_eq!(all, vec![11, 12, 13, 14], "the whole list still shows every coin");
+        assert_eq!(before_h, vec![11, 12, 13, 14], "before the height a reward does not wait");
     }
 }

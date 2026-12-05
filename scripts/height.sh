@@ -13,9 +13,10 @@
 #      signed with its old key. All three nodes take the block; n1 and n2 show the key record.
 #   2. Through the height: n1 and n2 go on together. n3 follows too, as long as blocks carry
 #      nothing the old rules refuse.
-#   3. After the height: the wallet refuses to make a second key record with the old key; a
-#      payment signed with the new key (`--privkey <newkey>@<address>`) is mined. n2 takes that
-#      block. n3 does not, and stays at the block before it.
+#   3. After the height: the wallet refuses to make a second key record with the old key. The
+#      node lists as available only the coin that is no young reward, and `csd spend` with the new
+#      key (`--privkey <newkey>@<address>`) picks it and pays. n2 takes that block. n3 does not,
+#      and stays at the block before it.
 #   4. n2 is stopped and started again, and comes back to n1's tip with the same key record.
 #
 # Build first, both in debug:
@@ -24,16 +25,16 @@
 # `test-height` lets the environment name the height and changes nothing else; it cannot be built
 # for release.
 #
-# Usage:   OLD_BIN=/path/to/old/csd [NEW_BIN=target/debug/csd] [H=12] [GENESIS=genesis.bin] scripts/height.sh
-# Without GENESIS the first block is made again from its fixed ingredients, which takes a debug
-# build a couple of minutes. Debug builds mine slowly: allow about half an hour in all.
+# Usage:   OLD_BIN=/path/to/old/csd [NEW_BIN=target/debug/csd] [H=12] scripts/height.sh
+# The first block is the genesis.bin at the root of the repository. Debug builds mine slowly:
+# allow about half an hour in all.
 # Leaves its folder behind when a check fails, with each node's log in it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NEW_BIN="${NEW_BIN:-$ROOT/target/debug/csd}"
 OLD_BIN="${OLD_BIN:?set OLD_BIN to a csd built from the release before the change}"
-GENESIS="${GENESIS:-}"
+GENESIS="${GENESIS:-$ROOT/genesis.bin}"
 H="${H:-12}"
 BASE_PORT="${BASE_PORT:-28700}"
 RUN="${RUN:-$(mktemp -d "${TMPDIR:-/tmp}/csd-height.XXXXXX")}"
@@ -76,14 +77,6 @@ same_at() { # height, node, node: both hold the same block there
 
 echo "the height is $H; folder $RUN"
 
-# The network's first block: every node checks it against the hash it carries. It pays the
-# all-zero address, and its nonce is found by counting up from 0, so it can be made again.
-if [[ -z "$GENESIS" ]]; then
-  GENESIS="$RUN/genesis.bin"
-  echo "making the first block again (a debug build takes a couple of minutes)"
-  "$OLD_BIN" genesis --out "$GENESIS" --burn-addr20 0x0000000000000000000000000000000000000000 >"$RUN/genesis.log" 2>&1 \
-    || { FAILED=1; echo "FAIL  could not make the first block: $(tail -1 "$RUN/genesis.log")" >&2; exit 1; }
-fi
 [[ -f "$GENESIS" ]] || { echo "not found: $GENESIS" >&2; exit 2; }
 
 # ── the miner's keys ─────────────────────────────────────────────────────────
@@ -140,11 +133,14 @@ fi
 grep -q "already has a key record" "$RUN/second-record.txt" || fail "the wallet refused for another reason: $(head -c 300 "$RUN/second-record.txt")"
 ok "the wallet will not make a second key record with the old key"
 
-"$NEW_BIN" wallet spend --privkey "${NEW_KEY}@${ADDR}" --input "$RECORD:0:$CHANGE" \
-  --output "${ADDR}:$((CHANGE - 100000))" --fee 100000 >"$RUN/spend.json" || fail "the wallet could not sign with the new key"
+# The command picks its own coin. The address holds one coin that is no reward (the key record's
+# change) and a reward for every block, none of them 100 blocks old: only the first can be spent.
+AVAILABLE="$(get 1 "/utxos/${ADDR#0x}?available=true" | jq -c '[.utxos[] | {coinbase, value}]')"
+[[ "$AVAILABLE" == "[{\"coinbase\":false,\"value\":$CHANGE}]" ]] || fail "after the height the node lists as available: $AVAILABLE (expected only the coin that is no reward)"
+HOME="$RUN" "$NEW_BIN" spend --privkey "${NEW_KEY}@${ADDR}" --output "${ADDR}:1000000" --fee 100000 \
+  --rpc-url "http://$(rpc 1)" >"$RUN/spend.json" || fail "the wallet could not pay with the new key: $(tail -c 300 "$RUN/spend.json")"
+jq -e '.submit.resp.ok == true' "$RUN/spend.json" >/dev/null || fail "n1 refused the payment signed with the new key: $(jq -c .submit "$RUN/spend.json")"
 SPEND="$(jq -r .txid "$RUN/spend.json")"
-SENT="$(jq -c '{tx: .tx}' "$RUN/spend.json" | curl -s --max-time 30 -X POST -H 'content-type: application/json' --data-binary @- "http://$(rpc 1)/tx/submit")"
-[[ "$(jq -r .ok <<<"$SENT")" == true ]] || fail "n1 refused the payment signed with the new key: $SENT"
 mined() { get 1 "/tx/${SPEND#0x}" | jq -e '.ok and (.height != null)' >/dev/null 2>&1; }
 wait_until 900 "the new-key payment in a block" mined
 SPENT_AT="$(get 1 "/tx/${SPEND#0x}" | jq -r .height)"

@@ -10,3 +10,7 @@ rules. See [computesubstrate.org](https://computesubstrate.org).
   and a whole app in one static page to start from ([`kit/template`](kit/template)).
 - **Run a door**, one command on any server: it lets anyone use the network from a browser and
   keeps every named site up. [Running a door](docs/public-node.md).
+- **Change the node:** run its tests in both builds, as [every push does](.github/workflows/node.yml).
+  `cargo test --locked --features test-bypass` runs the tests of the rules, in a build where a
+  block needs no proof of work. `cargo test --locked` alone runs none of those, only the tests of
+  the node as it is released.

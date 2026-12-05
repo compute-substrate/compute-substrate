@@ -45,7 +45,8 @@ pub enum Commands {
 
     /// Build, sign, and submit a proposal transaction (easy path)
     Propose {
-        /// 32-byte private key hex; falls back to wallet config if omitted
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs for an
+        /// existing address bound to it); falls back to wallet config if omitted
         #[arg(long)]
         privkey: Option<String>,
 
@@ -100,7 +101,8 @@ pub enum Commands {
 
     /// Build, sign, and submit an attestation transaction (easy path)
     Attest {
-        /// 32-byte private key hex; falls back to wallet config if omitted
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs for an
+        /// existing address bound to it); falls back to wallet config if omitted
         #[arg(long)]
         privkey: Option<String>,
 
@@ -147,7 +149,8 @@ pub enum Commands {
 
     /// Build and sign a plain spend transaction (easy path)
     Spend {
-        /// 32-byte private key hex; falls back to wallet config if omitted
+        /// An old key (32 bytes hex), or a new key (48 bytes hex, with @<addr20> when it signs for an
+        /// existing address bound to it); falls back to wallet config if omitted
         #[arg(long)]
         privkey: Option<String>,
 
@@ -179,9 +182,10 @@ pub enum Commands {
         #[arg(long)]
         change: Option<String>,
 
+        /// Node RPC base URL; falls back to wallet config if omitted
+        #[arg(long)]
+        rpc_url: Option<String>,
     },
-
-
 
     /// Run a node or miner
     Node {
@@ -738,22 +742,11 @@ fn current_epoch_from_rpc(rpc_url: &str) -> Result<u64> {
     Ok(tip.height / crate::params::EPOCH_LEN)
 }
 
+/// The address a key signs for, for the commands that pick their own coins: an old key's own
+/// address, a new key's own, or the existing address named after the @ (`wallet::Signer`).
 fn privkey_to_addr20_hex(privkey: &str) -> Result<String> {
-    let s = privkey.strip_prefix("0x").unwrap_or(privkey);
-    let sk_bytes = hex::decode(s)
-        .map_err(|e| anyhow::anyhow!("invalid privkey hex: {}", e))?;
-    if sk_bytes.len() != 32 {
-        anyhow::bail!("privkey must be 32 bytes");
-    }
-
-    let secp = secp256k1::Secp256k1::new();
-    let secret = secp256k1::SecretKey::from_slice(&sk_bytes)
-        .map_err(|e| anyhow::anyhow!("invalid secp256k1 privkey: {}", e))?;
-    let pubkey = secp256k1::PublicKey::from_secret_key(&secp, &secret);
-    let pub33 = pubkey.serialize();
-
-    let addr20 = crate::crypto::hash160(&pub33);
-    Ok(format!("0x{}", hex::encode(addr20)))
+    let signer = crate::cli::wallet::Signer::parse(privkey)?;
+    Ok(format!("0x{}", hex::encode(signer.addr())))
 }
 
 fn normalize_hex_0x(s: &str) -> String {
@@ -1052,6 +1045,7 @@ pub async fn run() -> Result<()> {
             output,
             fee,
             change,
+            rpc_url,
         } => {
             use crate::cli::wallet::*;
 
@@ -1059,7 +1053,7 @@ pub async fn run() -> Result<()> {
 
             let privkey = resolve_privkey(privkey, &cfg)?;
 
-            let rpc_url = resolve_rpc_url(None, &cfg);
+            let rpc_url = resolve_rpc_url(rpc_url, &cfg);
             let _datadir = resolve_datadir(datadir, &cfg);
             let change = resolve_change(change, &cfg);
 
@@ -2014,5 +2008,23 @@ struct NoSignal;
 impl NoSignal {
     async fn recv(&mut self) -> Option<()> {
         std::future::pending().await
+    }
+}
+
+#[cfg(test)]
+mod key_arg_tests {
+    use super::privkey_to_addr20_hex;
+
+    // The commands that pick their own coins take the address from the key they are given, of
+    // either kind: until now only a 32-byte key was read here.
+    #[test]
+    fn the_address_a_key_of_either_kind_signs_for() {
+        let old = "0x0000000000000000000000000000000000000000000000000000000000000001";
+        assert_eq!(privkey_to_addr20_hex(old).unwrap(), "0x751e76e8199196d454941c45d1b3a323f1433bd6");
+        let new: String = (0u8..48).map(|b| format!("{b:02x}")).collect();
+        assert_eq!(privkey_to_addr20_hex(&new).unwrap(), "0x03fc4f4d486941c2f49ad355e968e44df4f3083e");
+        let bound = format!("{new}@0x751e76e8199196d454941c45d1b3a323f1433bd6");
+        assert_eq!(privkey_to_addr20_hex(&bound).unwrap(), "0x751e76e8199196d454941c45d1b3a323f1433bd6");
+        assert!(privkey_to_addr20_hex("0x1234").is_err());
     }
 }

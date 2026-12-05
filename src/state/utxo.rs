@@ -292,7 +292,7 @@ pub fn validate_app_state_mempool(db: &Stores, tx: &Transaction) -> Result<()> {
 
 /// The height of the block after the tip: the one a template is built for, and the earliest a
 /// waiting transaction can be in. No tip yet (early sync, a toy chain) counts as height 1.
-fn next_block_height(db: &Stores) -> Result<u64> {
+pub fn next_block_height(db: &Stores) -> Result<u64> {
     let tip_height = match get_tip(db)? {
         Some(h) => get_hidx(db, &h)?.map(|hi| hi.height).unwrap_or(0),
         None => 0,
