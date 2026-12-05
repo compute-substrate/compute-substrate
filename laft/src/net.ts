@@ -17,7 +17,12 @@ export type Score = { cart: string; by: string; who: string; score: number; fram
 // Where a newcomer's free start comes from, in order: 512's own pool, then the one every app shares.
 // (Anyone can leave invites in either. Under Doorway it's Doorway that welcomes its key, from the shared one.)
 export const FREE_STARTS = ["laft.welcome", "csd.welcome"];
-const NEED = 25_000_000n;                   // what one record takes to write
+// What one record takes to write: 0.25 today, and from the height the network's rules change
+// what the node asks (0.001 unless its operator set it otherwise).
+const need = async (n: { rules?: () => Promise<{ newRules: boolean; minFeeTx: bigint } | null> }): Promise<bigint> => {
+  const r = await n.rules?.().catch(() => null);
+  return r?.newRules ? r.minFeeTx : 25_000_000n;
+};
 export const AWAY_BLOCK = 5000;             // away from the network, a "block" is this long on the clock (ms)
 const AWAY_FROM = Date.UTC(2026, 10, 1);    // and they're counted from here
 
@@ -195,7 +200,7 @@ export async function open(nodeParam?: string | null) {
     const total = 1 + p.rest.length, What = what[0].toUpperCase() + what.slice(1);
     const sum = (us: { value: bigint | number | string }[]) => us.reduce((t, u) => t + BigInt(u.value), 0n);
     const wallet = async () => { try { const [now, all] = await Promise.all([net.api.utxos(k.address), net.api.utxos(k.address, true)]); return { now: sum(now), settling: sum(all) > sum(now) }; } catch { return null; } };
-    const waitFor = async (line: string, ms: number) => { say(line); for (const end = Date.now() + ms; Date.now() < end; await sleep(6000)) { const w = await wallet(); if (w && w.now >= NEED) return true; } return false; };
+    const waitFor = async (line: string, ms: number) => { say(line); for (const end = Date.now() + ms; Date.now() < end; await sleep(6000)) { const w = await wallet(); if (w && w.now >= await need(net as any)) return true; } return false; };
     for (let tries = 0; sent < total; tries++) {
       try {
         say(total > 1 ? `Writing ${what}: page ${sent + 1} of ${total}…` : `Writing ${what}…`);

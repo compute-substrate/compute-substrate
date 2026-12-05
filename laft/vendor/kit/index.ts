@@ -9,19 +9,22 @@
 //
 // What a record means is up to your app: the network only guarantees who wrote what, and when.
 
-import { MIN_FEE_ATTEST, MIN_FEE_PROPOSE, EPOCH_LEN, MAX_URI_BYTES, MAX_DOMAIN_BYTES, buildAppTx, buildSplitTx, bytesToHex, hexToBytes, keyFromPrivate, node, sha256d, utf8,
+import { MIN_FEE_ATTEST, MIN_FEE_PROPOSE, EPOCH_LEN, MAX_URI_BYTES, MAX_DOMAIN_BYTES, bytesToHex, hexToBytes, keyFromPrivate, node, sha256d, utf8, type Rules,
   type AppPayload, type Hex } from "./core";
 import { lightClient, type Anchors } from "./light";
 import { cairnConnect, cairnSubmit, discoverCairn, type CairnProvider } from "./cairn";
 
 export * from "./core";
 export { lightClient, GENESIS_HASH, type Verified } from "./light";
+export { authors, authorsOn, KEY_FROM, type Authors, type Place } from "./authors";
 export { friendlyName, looksFriendly } from "./friendly";
 export { keepRecord, keptSites, keepCost, heightToDate, KEEP_TOPIC, BURN, YEAR_BLOCKS, PER_YEAR, MAX_YEARS, monthYear } from "./keep";
-import { keepRecord, keptSites, BURN } from "./keep";
+import { keepRecord, keptSites } from "./keep";
+import { sendAs } from "./browser";
+export { sendAs };
 export { discoverCairn, type CairnProvider } from "./cairn";
 export { live, liveDoors, signSaid, signGrant, whoSaid, saidDigest, grantDigest, LIVE_TEXT_MAX, type Live, type Said, type Grant, type Wire } from "./live";
-export { browserKey, writingKey, doorwayKey, doorwayAdd, claimInvite, inviteKeyFrom, makeInvites, openInvites, welcome, INVITES_MAX, WELCOME_TOPIC, type BrowserKey } from "./browser";
+export { browserKey, writingKey, doorwayKey, doorwayAdd, claimInvite, inviteKeyFrom, inviteSize, makeInvites, openInvites, welcome, INVITES_MAX, WELCOME_TOPIC, type BrowserKey } from "./browser";
 
 export const PUBLIC_NODE = "https://csd.aon.network";
 // how long a record stays open for attestations: far beyond any reader's lifetime
@@ -63,6 +66,17 @@ export function connect(opts: { node?: string; fetch?: typeof fetch; anchors?: A
   const api = node(base, opts.fetch);
   const light = lightClient(base, { fetch: opts.fetch, anchors: opts.anchors });
 
+  // The rules the next block is under, asked of the node at most twice a minute. Null: today's
+  // rules (a node that cannot be asked just now is taken at its last answer).
+  let ruled: { at: number; r: Rules | null } | null = null;
+  const rules = async (): Promise<Rules | null> => {
+    if (ruled && Date.now() - ruled.at < 30_000) return ruled.r;
+    let r: Rules | null = ruled?.r ?? null;
+    try { r = await api.rules(); } catch { /* its last answer stands */ }
+    ruled = { at: Date.now(), r };
+    return r;
+  };
+
   // Prove a record from the node's answer alone: it's exactly these bytes, its author signed it,
   // and it sits in a block with the network's proof-of-work above it
   const check = async (id: Hex): Promise<Checked> => {
@@ -75,6 +89,8 @@ export function connect(opts: { node?: string; fetch?: typeof fetch; anchors?: A
   return {
     node: base,
     api,
+    // the rules the next block is under (null: today's), for whoever builds a transaction
+    rules,
     tip: () => api.tip(),
     check,
     // A topic's newest records (at most `limit`, newest first), as the node lists them. With
@@ -101,7 +117,7 @@ export function connect(opts: { node?: string; fetch?: typeof fetch; anchors?: A
       if (!text || utf8(text).length > MAX_URI_BYTES) throw new Error(`A record's text is 1 to ${MAX_URI_BYTES} bytes.`);
       const t = await api.tip();
       const payloadHash = o.payloadHash ? hexToBytes(o.payloadHash) : sha256d(utf8(text));
-      const id = (await signer.send({ kind: "propose", domain, payloadHash, uri: text, expiresEpoch: BigInt(Math.floor(t.height / EPOCH_LEN)) + KEEP_EPOCHS }, o.fee ?? MIN_FEE_PROPOSE)).toLowerCase() as Hex;
+      const id = (await signer.send({ kind: "propose", domain, payloadHash, uri: text, expiresEpoch: BigInt(Math.floor(t.height / EPOCH_LEN)) + KEEP_EPOCHS }, o.fee ?? ((await rules())?.newRules ? 0n : MIN_FEE_PROPOSE))).toLowerCase() as Hex;
       // shown by `read` at once, as on its way, until it's in a block
       const p = { id, domain, text, height: t.height + 1, time: Math.floor(Date.now() / 1000), pending: true, author: signer.address.toLowerCase() as Hex, at: Date.now() };
       const waiting = [p, ...(memPending.get(domain) ?? pendingStore.get(domain))];
@@ -117,8 +133,10 @@ export function connect(opts: { node?: string; fetch?: typeof fetch; anchors?: A
     },
     // Every site someone keeps, and until which block
     kept: () => keptSites(api as any),
-    attest(signer: Signer, id: Hex, score: number, o: { confidence?: number; fee?: bigint } = {}): Promise<Hex> {
-      return signer.send({ kind: "attest", proposalId: id, score, confidence: o.confidence ?? 1 }, o.fee ?? MIN_FEE_ATTEST);
+    // (its fee is its weight. Without one it is today's fixed fee, and from the height the rules
+    // change the least a node takes)
+    async attest(signer: Signer, id: Hex, score: number, o: { confidence?: number; fee?: bigint } = {}): Promise<Hex> {
+      return signer.send({ kind: "attest", proposalId: id, score, confidence: o.confidence ?? 1 }, o.fee ?? ((await rules())?.newRules ? 0n : MIN_FEE_ATTEST));
     },
     // CSD at an address, in whole CSD
     async balance(address: Hex): Promise<number> {
@@ -139,10 +157,7 @@ export function keySigner(net: Network, privateKey: Hex): Signer {
   return {
     address: key.addr20,
     async send(app, fee, o = {}) {
-      const utxos = await net.api.utxos(key.addr20);
-      const burn = o.burn ?? 0n;
-      if (utxos.reduce((s, u) => s + u.value, 0n) < fee + burn) throw new Error(`Not enough CSD at ${key.addr20}: writing this costs ${Number(fee + burn) / 1e8} CSD.`);
-      return (await net.api.submit(burn ? buildSplitTx(utxos, key, [{ to: BURN, value: burn }], fee, app) : buildAppTx(utxos, key, app, fee))).toLowerCase() as Hex;
+      return (await sendAs(net, key, app, fee, o.burn ?? 0n)).txid;
     },
   };
 }

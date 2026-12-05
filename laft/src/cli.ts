@@ -37,7 +37,12 @@ import { deflateSync } from "node:zlib";
 export type Io = { out: (s: string) => void; err: (s: string) => void };
 type Cart = { id: string; title: string; parent: string | null; code: string; by: string; who: string; height: number; pages: number; bytes: number; broken: string | null; shared: boolean; seeing: boolean; built: { alias: string; id: string; title: string; see: boolean }[] };
 class Stop extends Error {}                 // something to say, and nothing more to do
-const NEED = 25_000_000n;                   // what one record takes to write
+// What one record takes to write: 0.25 today, and from the height the network's rules change
+// what the node asks (0.001 unless its operator set it otherwise).
+const need = async (n: { rules?: () => Promise<{ newRules: boolean; minFeeTx: bigint } | null> }): Promise<bigint> => {
+  const r = await n.rules?.().catch(() => null);
+  return r?.newRules ? r.minFeeTx : 25_000_000n;
+};
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const short = (id: string) => id.replace(/^0x/, "").slice(0, 12);
 const and = (l: string[]) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`;
@@ -156,7 +161,7 @@ async function run(argv: string[], io: Io): Promise<number> {
     const k = readFileSync(keyFile, "utf8").trim(); if (!/^(0x)?[0-9a-f]{64}$/i.test(k)) throw new Stop(`The key in ${keyFile} isn't one.`);
     return keySigner(net as any, k as any);
   };
-  const canPost = async (address: string) => { try { return Number((await net.api.utxos(address as any)).reduce((t: bigint, u: { value: bigint | number | string }) => t + BigInt(u.value), 0n) / NEED); } catch { throw new Stop("The network didn't answer."); } };
+  const canPost = async (address: string) => { try { return Number((await net.api.utxos(address as any)).reduce((t: bigint, u: { value: bigint | number | string }) => t + BigInt(u.value), 0n) / await need(net as any)); } catch { throw new Stop("The network didn't answer."); } };
   // write records one after another: the first, then the rest pointing back at it. A page that has to
   // wait for the one before it to settle waits, and goes by itself.
   async function write(topic: string, p: { first: string; rest: string[]; more: (id: string, i: number) => string }, what: string): Promise<string> {
