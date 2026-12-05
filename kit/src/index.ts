@@ -24,7 +24,7 @@ import { sendAs } from "./browser";
 export { sendAs };
 export { discoverCairn, type CairnProvider } from "./cairn";
 export { live, liveDoors, signSaid, signGrant, whoSaid, saidDigest, grantDigest, LIVE_TEXT_MAX, type Live, type Said, type Grant, type Wire } from "./live";
-export { browserKey, writingKey, doorwayKey, doorwayAdd, claimInvite, inviteKeyFrom, makeInvites, openInvites, welcome, INVITES_MAX, WELCOME_TOPIC, type BrowserKey } from "./browser";
+export { browserKey, writingKey, doorwayKey, doorwayAdd, claimInvite, inviteKeyFrom, inviteSize, makeInvites, openInvites, welcome, INVITES_MAX, WELCOME_TOPIC, type BrowserKey } from "./browser";
 
 export const PUBLIC_NODE = "https://csd.aon.network";
 // how long a record stays open for attestations: far beyond any reader's lifetime

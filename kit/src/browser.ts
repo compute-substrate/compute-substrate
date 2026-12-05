@@ -10,7 +10,7 @@
 // anyone with more to protect, and one identity across apps.
 
 import { type AnyKey, type AppPayload, type Rules, type Tx,
-  EPOCH_LEN, MIN_FEE_PROPOSE, SEND_FEE, buildAppTx, buildSendTx, buildSplitTx, bytesToHex, hexToBytes, keyFromPrivate, sha256d, utf8, type CsdKey, type Hex } from "./core";
+  splitCoin, EPOCH_LEN, MIN_FEE_PROPOSE, SEND_FEE, buildAppTx, buildSendTx, buildSplitTx, bytesToHex, hexToBytes, keyFromPrivate, sha256d, utf8, type CsdKey, type Hex } from "./core";
 import { signSaid, whoSaid, type Grant } from "./live";
 
 type Net = { rules?: () => Promise<Rules | null>; api: { utxos: (a: Hex) => Promise<{ txid: Hex; vout: number; value: bigint }[]>; submit: (tx: any) => Promise<Hex>; tip: () => Promise<{ height: number }>; proposalsIn: (d: string, limit?: number) => Promise<{ uri?: string; height: number | bigint }[]> } };
@@ -174,8 +174,10 @@ export async function claimInvite(net: Net, linkOrCode: string, to: Hex): Promis
   // It arrives as a few coins rather than one. The node only spends coins that are already in a block,
   // so someone whose whole start was one coin could write one record and then had to wait for it to
   // settle before the next; with a few, their first few records go straight out.
-  const value = held - SEND_FEE, n = value >= 60_000_000n ? BigInt(Math.min(4, Number(value / 30_000_000n))) : 1n;
-  const tx = n > 1n ? buildSplitTx(utxos, k, [...Array(Number(n))].map((_, i) => ({ to, value: i === 0 ? value - (value / n) * (n - 1n) : value / n })), SEND_FEE) : buildSendTx(utxos, k, to, "all");
+  // (a coin is worth a record with room to spare: 0.3 today, and ten records' worth under the new rules)
+  const r = (await net.rules?.()) ?? null, fee = moveFee(r), coin = splitCoin(r);
+  const value = held - fee, n = value >= coin * 2n ? BigInt(Math.min(4, Number(value / coin))) : 1n;
+  const tx = n > 1n ? buildSplitTx(utxos, k, [...Array(Number(n))].map((_, i) => ({ to, value: i === 0 ? value - (value / n) * (n - 1n) : value / n })), fee, { kind: "none" }, r) : buildSendTx(utxos, k, to, "all", fee, r);
   const txid = (await net.api.submit(tx)).toLowerCase() as Hex;
   return { csd: Number(tx.outputs.reduce((s, o) => s + o.value, 0n)) / 1e8, txid };
 }
@@ -195,17 +197,24 @@ export const WELCOME_TOPIC = "csd.welcome"; // codes per listing: they share one
 
 // Split `each` CSD per invite, `count` times, off a key you hold, and list them under `topic`. Each
 // invite also carries the fee for moving it on, so it arrives whole. Returns the invite links' codes.
-export async function makeInvites(net: Net, privateKey: Hex | BrowserKey, o: { topic?: string; count: number; each: number }): Promise<string[]> {
+// What moving an invite on costs: the kit's fee for a payment, or what the node asks if that is more
+const moveFee = (r: Rules | null): bigint => (r?.newRules && r.minFeeTx > SEND_FEE ? r.minFeeTx : SEND_FEE);
+// What an invite holds when its maker names no size, in CSD: enough for a start. Eight records'
+// worth today, and fifty from the height the rules change, when a record costs what the node asks.
+export const inviteSize = (r: Rules | null): number => (r?.newRules ? 0.05 : 2);
+
+export async function makeInvites(net: Net, privateKey: Hex | BrowserKey, o: { topic?: string; count: number; each?: number }): Promise<string[]> {
   const n = Math.floor(o.count);
   if (n < 1 || n > INVITES_MAX) throw new Error(`From 1 to ${INVITES_MAX} invites at a time.`);
   const maker = keyFromPrivate(hexToBytes(typeof privateKey === "string" ? privateKey : privateKey.backup()));
   const keys = Array.from({ length: n }, () => crypto.getRandomValues(new Uint8Array(32)));
   const codes = keys.map(toCode);
-  const value = BigInt(Math.round(o.each * 1e8)) + SEND_FEE;
+  const r = (await net.rules?.()) ?? null;
+  const value = BigInt(Math.round((o.each ?? inviteSize(r)) * 1e8)) + moveFee(r);
   const uri = `invites:${codes.join(",")}`;
   const t = await net.api.tip();
   const app = { kind: "propose" as const, domain: o.topic ?? WELCOME_TOPIC, payloadHash: sha256d(utf8(uri)), uri, expiresEpoch: BigInt(Math.floor(t.height / EPOCH_LEN)) + 10_000_000n };
-  const tx = buildSplitTx(await net.api.utxos(maker.addr20), maker, keys.map(k => ({ to: keyFromPrivate(k).addr20, value })), MIN_FEE_PROPOSE, app);
+  const tx = buildSplitTx(await net.api.utxos(maker.addr20), maker, keys.map(k => ({ to: keyFromPrivate(k).addr20, value })), r?.newRules ? 0n : MIN_FEE_PROPOSE, app, r);
   await net.api.submit(tx);
   return codes;
 }

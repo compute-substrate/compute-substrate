@@ -252,6 +252,8 @@ export function feeFloor(signed: Tx): bigint {
 export type Utxo = { txid: Hex; vout: number; value: bigint };
 
 const SPLIT_MIN = 30_000_000n; // 0.3 CSD: enough for an entry with room to spare
+// The same under the new rules, where a record costs what the node asks: ten records' worth.
+export const splitCoin = (r: Rules | null | undefined): bigint => (r?.newRules ? r.minFeeTx * 10n : SPLIT_MIN);
 
 // What the builders below need to know of the rules the next block is under (a node's `rules()`).
 // Without it, or before the height the rules change, they build as they always have.
@@ -272,11 +274,11 @@ const coinsIn = (utxos: Utxo[], tx: Tx): bigint => {
 // least, and the size depends on the coins it takes, which depend on the fee: so the draft is
 // made again with the fee its size calls for, until it pays enough. That is once more at most
 // for anything ordinary (under 10,000 bytes the fee does not depend on the size).
-function finish(utxos: Utxo[], key: AnyKey, fee: bigint, r: Rules | null | undefined, draft: (fee: bigint, minOutput: bigint) => Tx): Tx {
-  if (!r?.newRules) return signTx(draft(fee, 0n), key);
+function finish(utxos: Utxo[], key: AnyKey, fee: bigint, r: Rules | null | undefined, draft: (fee: bigint, minOutput: bigint, coin: bigint) => Tx): Tx {
+  if (!r?.newRules) return signTx(draft(fee, 0n, SPLIT_MIN), key);
   let ask = fee > r.minFeeTx ? fee : r.minFeeTx;
   for (let i = 0; i < 8; i++) {
-    const tx = draft(ask, r.minOutput);
+    const tx = draft(ask, r.minOutput, splitCoin(r));
     const byBytes = BigInt(signedBytes(tx, key)) * r.minFeePerByte, need = byBytes > r.minFeeTx ? byBytes : r.minFeeTx;
     if (coinsIn(utxos, tx) - tx.outputs.reduce((s, o) => s + o.value, 0n) >= need) return signTx(tx, key);
     ask = need;
@@ -289,7 +291,7 @@ function finish(utxos: Utxo[], key: AnyKey, fee: bigint, r: Rules | null | undef
 // what the node asks, and no output is smaller than the rules allow.
 export function buildAppTx(utxos: Utxo[], key: AnyKey, app: AppPayload, fee: bigint, r?: Rules | null): Tx {
   const sorted = [...utxos].sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0));
-  return finish(utxos, key, fee, r, (fee, minOutput) => {
+  return finish(utxos, key, fee, r, (fee, minOutput, coin) => {
     const picked: Utxo[] = []; let total = 0n;
     // take coins until there's change worth sending back, or all of them
     for (const u of sorted) { if (total >= fee + MIN_SEND) break; picked.push(u); total += u.value; }
@@ -297,7 +299,7 @@ export function buildAppTx(utxos: Utxo[], key: AnyKey, app: AppPayload, fee: big
     // Change comes back as up to four coins rather than one. The node only spends coins that are
     // already in a block, so with a single coin, writing twice before the next block would fail;
     // with a few, the next entries and resonances have a coin ready.
-    const change = total - fee, parts = change >= SPLIT_MIN * 2n ? BigInt(Math.min(4, Number(change / SPLIT_MIN))) : change > 0n ? 1n : 0n;
+    const change = total - fee, parts = change >= coin * 2n ? BigInt(Math.min(4, Number(change / coin))) : change > 0n ? 1n : 0n;
     const outputs: TxOut[] = [];
     for (let k = 0n; k < parts; k++) outputs.push({ value: k === 0n ? change - (change / parts) * (parts - 1n) : change / parts, addr20: key.addr20 });
     if (minOutput > 0n) {

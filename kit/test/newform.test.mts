@@ -6,6 +6,8 @@ import { buildAppTx, buildSendTx, buildSplitTx, signedBytes, MIN_FEE_PER_BYTE, M
   bytesToHex, concat, deserializeTx, feeFloor, hexToBytes, isNewKey, keyCommitment, keyFromPrivate, newAddress, newKeyFromSeed,
   newSignature, newSignerOf, node, serializeTx, sighash, signerOf, signsFor, signTx, txid, MIN_FEE_TX, NEW_FORM_BYTES, NEW_SIG_BYTES, TX_CONTEXT, type Hex, type Tx } from "../src/core";
 
+import { claimInvite, inviteKeyFrom, inviteSize, makeInvites } from "../src/browser";
+
 let failures = 0;
 const ok = (c: unknown, what: string) => { console.log(`${c ? "ok  " : "FAIL"} ${what}`); if (!c) failures++; };
 const hex = (b: Uint8Array) => bytesToHex(b).slice(2);
@@ -113,6 +115,36 @@ const least = buildAppTx(just, oldKey, note, 0n, asked);
 ok(least.outputs.length === 1 && least.outputs[0].value === MIN_OUTPUT && paid(just, least) === MIN_FEE_TX, "the least an address can write with is the fee and the smallest coin");
 const notYet: Rules = { ...asked, newRules: false };
 ok(paid(whole, buildSendTx(whole, oldKey, dest, 50_000_000n, 1n, notYet)) === 1n && buildAppTx(exact, oldKey, note, MIN_FEE_TX, notYet).outputs[0].value === 0n, "a node that says the new rules do not apply yet changes nothing");
+
+// a small balance still comes back as a few coins, so several records fit in one block: a coin
+// is worth ten records under the new rules, where today it is 0.3
+const small = [utxo(4, 5_000_000n)];
+const firstWrite = buildAppTx(small, oldKey, note, 0n, asked);
+ok(firstWrite.outputs.length === 4 && firstWrite.outputs.every(o => o.value >= 10n * MIN_FEE_TX) && paid(small, firstWrite) === MIN_FEE_TX, "0.05 writes once and comes back as four coins, each worth ten records");
+ok(buildAppTx(small, oldKey, note, 1_000_000n).outputs.length === 1, "today the same balance comes back as one coin, as before");
+
+// invites under the new rules: fifty records' worth unless their maker says otherwise, arriving
+// as a few coins
+{
+  const held = new Map<string, Utxo[]>([[oldKey.addr20, [utxo(5, 100_000_000n)]]]), txs: Tx[] = [];
+  const net = { rules: async () => asked, api: {
+    utxos: async (a: Hex) => held.get(a.toLowerCase()) ?? [],
+    tip: async () => ({ height: 200_000 }),
+    proposalsIn: async () => [],
+    submit: async (tx: Tx) => {
+      const id = txid(tx); txs.push(tx);
+      for (const [a, us] of held) held.set(a, us.filter(u => !tx.inputs.some(i => i.txid === u.txid && i.vout === u.vout)));
+      tx.outputs.forEach((o, vout) => held.set(o.addr20, [...(held.get(o.addr20) ?? []), { txid: id, vout, value: o.value }]));
+      return id;
+    } } };
+  ok(inviteSize(asked) === 0.05 && inviteSize(null) === 2, "an invite holds 0.05 from the height, and 2 today");
+  const codes = await makeInvites(net as any, ("0x" + "00".repeat(31) + "01") as Hex, { count: 2 });
+  const inviteAddr = inviteKeyFrom(codes[0])!.addr20;
+  ok(held.get(inviteAddr)?.[0].value === 5_100_000n && txs[0].outputs.filter(o => o.value === 5_100_000n).length === 2, "each invite is funded with 0.05 and the fee for moving it on");
+  ok(100_000_000n - txs[0].outputs.reduce((s, o) => s + o.value, 0n) === MIN_FEE_TX, "and listing them costs one record at what the node asks");
+  const got = await claimInvite(net as any, codes[0], dest);
+  ok(got.csd === 0.05 && txs[1].outputs.length === 4 && txs[1].outputs.every(o => o.addr20 === dest && o.value >= 10n * MIN_FEE_TX), "a newcomer gets the whole 0.05, as four coins");
+}
 
 // ── transactions exchanged with the node ────────────────────────────────────
 // Two files are the same bytes here (test/fixtures) and in the node's tests on the branch pq
