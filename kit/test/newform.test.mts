@@ -1,5 +1,6 @@
 // The new signature form, against the values the node and the Cairn developer's vectors fix
 // (compute-substrate, branch pq: tests/pq_key_record_vectors.rs, tests/pq_rules.rs).
+import { readFileSync } from "node:fs";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, concat, deserializeTx, feeFloor, hexToBytes, isNewKey, keyCommitment, keyFromPrivate, newAddress, newKeyFromSeed,
   newSignature, newSignerOf, serializeTx, sighash, signerOf, signsFor, signTx, txid, MIN_FEE_TX, NEW_FORM_BYTES, NEW_SIG_BYTES, TX_CONTEXT, type Hex, type Tx } from "../src/core";
@@ -57,6 +58,28 @@ ok(bound.addr20 === oldKey.addr20 && hex(bound.pub32) === hex(keyA.pub32), "a ke
 ok(feeFloor(oldSigned) === MIN_FEE_TX && feeFloor(signed) === MIN_FEE_TX, "under 10,000 bytes the flat minimum, whichever key signed");
 const twoKeys: Tx = { ...three, inputs: [{ ...coin(1), scriptSig: signed.inputs[0].scriptSig }, { ...coin(2), scriptSig: signed.inputs[0].scriptSig }] };
 ok(serializeTx(twoKeys).length === 15_922 && feeFloor(twoKeys) === 159_220n, "over 10,000 bytes, 10 base units a byte");
+
+// ── transactions exchanged with the node ────────────────────────────────────
+// Two files are the same bytes here (test/fixtures) and in the node's tests on the branch pq
+// (tests/fixtures, tests/pq_rules.rs): a transaction the kit signs, which the node takes in its
+// pool and in a block, and one the node's own signer made, which the kit's check takes.
+const shared = (name: string): Record<string, string> => Object.fromEntries(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")
+  .split("\n").filter(l => l.trim() && !l.startsWith("#")).map(l => [l.slice(0, l.indexOf(" ")), l.slice(l.indexOf(" ") + 1).trim()]));
+
+const forNode = shared("pq_kit_tx.txt");
+const spent = (c: string) => ({ txid: ("0x" + c.split(":")[0]) as Hex, vout: Number(c.split(":")[1]), scriptSig: new Uint8Array(0) });
+const spend: Tx = { version: 1, inputs: [spent(forNode.coin1), spent(forNode.coin2)], outputs: [{ value: 200_000_000n - MIN_FEE_TX, addr20: ("0x" + "77".repeat(20)) as Hex }], locktime: 0, app: { kind: "none" } };
+const forNodeTx = signTx(spend, keyA, true);
+ok(hex(serializeTx(forNodeTx)) === forNode.tx, "the kit makes, byte for byte, the transaction the node's tests take");
+ok(signsFor(forNodeTx, keyA.addr20) && feeFloor(forNodeTx) === MIN_FEE_TX, "two coins of a new address, one signature, the minimum paid");
+
+const fromNode = shared("pq_node_tx.txt");
+const nodeTx = deserializeTx(hexToBytes("0x" + fromNode.tx));
+const nodeAddr = ("0x" + fromNode.address) as Hex;
+ok(hex(serializeTx(nodeTx)) === fromNode.tx && txid(nodeTx).length === 66, "the node's transaction reads and writes back the same");
+ok(signsFor(nodeTx, nodeAddr, hexToBytes("0x" + fromNode.commitment)), "a transaction the node signed passes the kit's check, for the address its key record binds");
+ok(!signsFor(nodeTx, nodeAddr) && !signsFor(nodeTx, nodeAddr, keyCommitment(keyA.pub32)), "and for nothing else: not without the record, not under another key's");
+ok(nodeTx.app.kind === "propose" && nodeTx.app.domain === "csd.talk" && nodeTx.inputs.length === 1 && `${nodeTx.inputs[0].txid.slice(2)}:${nodeTx.inputs[0].vout}` === fromNode.coin, "it is the record the node's test describes");
 
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);
