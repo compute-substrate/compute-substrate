@@ -66,13 +66,13 @@
     </div>
     <p id="status" aria-live="polite"></p>
     <div class="panel" id="needCsd" hidden>
-      <p><strong>Posting costs a little CSD</strong> <span class="small">(0.25 a post), and your writing key has none yet. Your post waits here while you get some:</span></p>
+      <p><strong>Posting costs a little CSD</strong> <span class="small">(<span class="price">0.25</span> a post), and your writing key has none yet. Your post waits here while you get some:</span></p>
       <div class="row"><button id="freeInvite">Take a free invite</button><span class="small" id="freeSaid">someone left these for newcomers</span></div>
       <div class="row"><button id="buyUsdc">Buy with 1 USDC</button><span class="small" id="buySaid">from your Ethereum wallet, no gas</span></div>
       <p class="small">Or send CSD to your writing key: <button class="link" id="needAddr">copy its address</button></p>
     </div>
     <div class="panel" id="panel" hidden>
-      <p class="small" id="keyWhat">A key kept in this browser writes your entries. Each one costs 0.25 CSD. Send CSD to it from any wallet:</p>
+      <p class="small" id="keyWhat">A key kept in this browser writes your entries. Each one costs <span class="price">0.25</span> CSD. Send CSD to it from any wallet:</p>
       <div class="row"><code id="addr" style="flex:1"></code><button class="link" id="copy">Copy</button></div>
       <div class="row"><input id="invite" placeholder="Or paste an invite link" aria-label="Invite link"><button id="claim">Use</button></div>
       <p class="small">Clearing this site's data loses the key and its CSD, so keep small amounts here. <button class="link" id="backup">Copy key</button></p>
@@ -186,14 +186,17 @@
   };
   $("give").onclick = async () => {
     say("Leaving invites…");
-    try { await makeInvites(net, me, { topic: INVITES, count: 5, each: 1 }); say("Left 5 invites. They're open from the next block, in about two minutes."); setTimeout(() => { showKey(); showWaiting(); }, 130_000); }
+    try { await makeInvites(net, me, { topic: INVITES, count: 5 }); say("Left 5 invites. They're open from the next block, in about two minutes."); setTimeout(() => { showKey(); showWaiting(); }, 130_000); }
     catch (e) { say(/NOT_ENOUGH/.test(String(e.message)) ? "Your writing key needs a little over 5.25 CSD for that." : String(e.message ?? e)); }
   };
 
   if (!me.kept) say("This browser won't keep the key (a private window?), so it lasts this visit only.");
   // someone new, with nothing on their key: take one of the invites left for newcomers
   else if (!invited) welcome(net, me, INVITES).then(r => { if (r) { say(`Welcome! Someone left you ${r.csd} CSD to write with. It's ready in about two minutes.`); setTimeout(showKey, 130_000); } }).catch(() => {});
-  if (me.doorway) $("keyWhat").textContent = "Doorway's key writes your entries: each one is approved in Doorway, and costs 0.25 CSD. Send CSD to it from any wallet:";
+  if (me.doorway) $("keyWhat").innerHTML = 'Doorway\'s key writes your entries: each one is approved in Doorway, and costs <span class="price">0.25</span> CSD. Send CSD to it from any wallet:';
+  // What a post costs: 0.25 CSD today. The network is due to replace that fixed fee, and from
+  // then a post costs what the node asks (net.rules()), so the page says what the node says.
+  net.rules().then(r => { if (r?.newRules) document.querySelectorAll(".price").forEach(e => { e.textContent = String(Number(r.minFeeTx) / 1e8); }); }).catch(() => {});
   $("keyToggle").onclick = () => { const p = $("panel"); p.hidden = !p.hidden; $("keyToggle").setAttribute("aria-expanded", String(!p.hidden)); };
   showKey();
   showWaiting();

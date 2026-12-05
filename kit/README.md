@@ -30,7 +30,8 @@ in it) and open `http://localhost:8000`; opened straight from disk, the browser 
   (a post, a move in a game, a claim) is up to the code that reads it. Write those rules down, so anyone can
   read the same records and get the same answer.
 - **Writing costs a little CSD.** 0.25 CSD for a proposal, 0.05 CSD for an attestation. CSD isn't a
-  currency: it measures the cost of recording. Reading is free.
+  currency: it measures the cost of recording. Reading is free. (The network is due to replace
+  those two fixed fees, at a block height still to be set: see "When the network's rules change".)
 - **Nothing has to be trusted.** `read` checks every record in the page itself: its bytes hash to its id,
   its author's signature holds, and it sits in a block with the network's proof-of-work above it. A node
   can refuse to answer, but it can't feed you a false record.
@@ -109,7 +110,7 @@ it opens your page. For a newcomer, writing just works.
 
 ```js
 // you, once in a while (from any key holding CSD):
-await makeInvites(net, myKey, { count: 10, each: 1 });
+await makeInvites(net, myKey, { count: 10 });
 // every visitor's page:
 await welcome(net, me);   // takes one when this key has never held CSD
 ```
@@ -142,13 +143,14 @@ someone presses *Buy with 1 USDC*: posting with no CSD shows the three ways to g
 | `connect({ node?, fetch? })` | a network handle; `node` defaults to a public node |
 | `net.read(domain, { limit?, check? })` | a topic's newest records, each with `id`, `text`, `height`, `time`, and (when checked, the default) `author`; records that don't prove are left out |
 | `net.check(id)` | prove one record: `{ ok, author, height, depth }` or `{ ok: false, reason }` |
-| `net.write(signer, domain, text, { payloadHash?, fee? })` | write a record; returns its id. It shows from the next block, about 2 minutes |
-| `net.attest(signer, id, score, { confidence?, fee? })` | attest to a record with a number your app gives meaning to |
+| `net.write(signer, domain, text, { payloadHash?, fee? })` | write a record; returns its id. It shows from the next block, about 2 minutes. Without `fee` it pays the least there is |
+| `net.attest(signer, id, score, { confidence?, fee? })` | attest to a record with a number your app gives meaning to. Its fee is its weight; without `fee` it pays the least there is |
+| `net.rules()` | the rules the next block is under, as the node says them: `newRules`, and then `minFeeTx`, `minFeePerByte`, `minOutput`. `null` from a node that doesn't say: today's rules |
 | `net.balance(address)` | CSD at an address |
 | `writingKey(app?)` | Doorway's key when the page was opened through Doorway, else `browserKey(app)` (async) |
 | `browserKey(app?)` | the writing key this browser keeps for your app: `address`, `signer(net)`, `backup()`, `restore(hex)`, `forget()`, and `kept` (false in a private window) |
 | `claimInvite(net, link, address)` | move an invite link's CSD onto an address; a link like `…/#/invite/<code>`, as Commonplace makes, or the bare code |
-| `makeInvites(net, key, { topic, count, each })` | split `each` CSD into `count` invites (up to 10) off a key you hold, and list them under `topic` in the same transaction |
+| `makeInvites(net, key, { topic, count, each? })` | split `each` CSD into `count` invites (up to 10) off a key you hold, and list them under `topic` in the same transaction. Without `each`, enough for a start: `inviteSize(await net.rules())` |
 | `openInvites(net, topic)` | the invites listed under `topic` that still hold CSD (Commonplace's `cp.invites` too) |
 | `welcome(net, me, topic)` | once per browser: if this writing key has never held CSD, take one of those invites onto it |
 | `liveDoors(net, { most?, also? })` | the doors that have a live channel: the node you read from and those announced on the network, each asked |
@@ -160,6 +162,30 @@ someone presses *Buy with 1 USDC*: posting with no CSD shows the three ways to g
 
 Underneath, everything is exported too: transactions, signing, the node's HTTP API (`net.api`), and the
 light client (`lightClient`).
+
+## When the network's rules change
+
+At a block height still to be set, the network adds a second kind of signature, SLH-DSA
+(FIPS 205), which does not rest on elliptic curves, and replaces its two fixed fees. Nothing
+below takes effect until a node says the new rules apply to the next block (`net.rules()`), and
+the kit asks by itself, so a page built on it today keeps working across that height unchanged.
+
+- **What writing costs.** The fixed 0.25 and 0.05 go. A transaction then pays what the node it
+  is sent through asks: 0.001 CSD by default, and 10 base units a byte once it is over 10,000
+  bytes. `write` and `attest` pay that when you name no fee, and what you name when it is more.
+  If you show a price or count what someone has left, take it from `net.rules()` and not from
+  `MIN_FEE_PROPOSE`.
+- **Keys.** A key your page holds keeps signing as it does today. An address can be bound to a
+  new key by a key record (`keyRecord`), and from that height only the new key spends from it:
+  `newKeyFromSeed(seed48, address)` makes one, and `signTx`, `sendAs` and the three builders take
+  either kind. Doorway does all of this for the people who use it.
+- **Who wrote a record.** `read` and `check` already name the author by the coin the record's
+  first input spends, which is the network's rule from that height, whatever signed it. If you
+  read a topic's raw events yourself, use `authorsOn(net.api)`: it gives the rule (`of(tx, place)`)
+  and how far it can be applied yet (`readTo`).
+- **Building transactions yourself.** `buildAppTx`, `buildSendTx` and `buildSplitTx` take the
+  node's rules as a last argument and then pay a fee that follows the transaction's size and
+  make no output under 0.0001 CSD. `sendAs(net, key, app, fee)` does the whole of it.
 
 ## Which node
 
